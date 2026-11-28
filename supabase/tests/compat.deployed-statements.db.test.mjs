@@ -55,7 +55,9 @@ const HISTORICAL_IMPORT_RELEASE_STATEMENTS = [
   "hist_order_info", "hist_resolve_flag", "hist_set_attachment_class", "hist_set_group_customer", "hist_set_order_items", "hist_set_row_decision", "hist_stage_batch",
   "hist_store_attachment", "hist_unmerge_group", "hist_update_row", "order_origin",
 ];
-const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS];
+/** The one statement the sorted Customers list (20261129120000) adds: search, sort, count and one page of customers. Earlier websites never call it (they use search_customers, unchanged). */
+const CUSTOMERS_LIST_RELEASE_STATEMENTS = ["list_customers_page"];
+const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS];
 
 /** Keys the pricing release adds to the read answers (additive; the deployed pages ignore keys they do not know). */
 const ADDED_KEYS = new Set([

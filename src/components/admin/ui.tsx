@@ -3,7 +3,7 @@
  * returned. Money arrives as integer minor units and is formatted here with the shared formatter, never with floats.
  */
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { formatQar } from "@/lib/platform/money";
 import { statusTone, type Tone } from "@/lib/staff/format";
 
@@ -118,6 +118,10 @@ export interface Column<T> {
  */
 const TABLE_FROM = { md: "md:block", xl: "xl:block" } as const;
 const CARDS_UNTIL = { md: "md:hidden", xl: "xl:hidden" } as const;
+/**
+ * `groupOf` is optional: when a table's rows come in groups (the Customers page's default sort), it names each row's group, and a small heading is drawn
+ * wherever the group changes, and at the top. The heading is a plain row of the same table (and a plain line above the cards), never a second table.
+ */
 export function DataTable<T>({
   rows,
   columns,
@@ -125,6 +129,7 @@ export function DataTable<T>({
   rowHref,
   empty,
   cardsBelow = "md",
+  groupOf,
 }: {
   rows: readonly T[];
   columns: readonly Column<T>[];
@@ -132,10 +137,19 @@ export function DataTable<T>({
   rowHref?: (row: T) => string;
   empty: ReactNode;
   cardsBelow?: "md" | "xl";
+  groupOf?: (row: T) => { key: string; label: string } | null;
 }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   const primary = columns.find((c) => c.primary) ?? columns[0];
   const others = columns.filter((c) => c !== primary && !c.hideOnCard);
+  /** The heading that opens row `index`, or null when it continues the group above it (or the table has no groups). */
+  const headingFor = (index: number): { key: string; label: string; first: boolean } | null => {
+    if (!groupOf) return null;
+    const group = groupOf(rows[index]);
+    if (!group) return null;
+    const above = index > 0 ? groupOf(rows[index - 1]) : null;
+    return !above || above.key !== group.key ? { ...group, first: index === 0 } : null;
+  };
   return (
     <>
       <div className={`hidden overflow-x-auto ${TABLE_FROM[cardsBelow]}`}>
@@ -150,46 +164,75 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={rowKey(row)} className="group">
-                {columns.map((c, index) => (
-                  <td key={c.key} className={`border-b border-border/60 px-3 py-3 align-middle text-text-secondary group-hover:bg-white/[0.03] ${c.align === "right" ? "text-right" : "text-left"}`}>
-                    {index === 0 && rowHref ? (
-                      <Link href={rowHref(row)} className="font-medium text-white hover:text-accent focus-visible:outline-2">
-                        {c.cell(row, "table")}
-                      </Link>
-                    ) : (
-                      c.cell(row, "table")
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
+            {rows.map((row, rowIndex) => {
+              const heading = headingFor(rowIndex);
+              return (
+                <Fragment key={rowKey(row)}>
+                  {heading ? (
+                    <tr data-group-row={heading.key}>
+                      <th
+                        scope="colgroup"
+                        colSpan={columns.length}
+                        data-group={heading.key}
+                        className={`border-b border-border/60 px-3 pb-1.5 text-left text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted ${heading.first ? "pt-1" : "pt-5"}`}
+                      >
+                        {heading.label}
+                      </th>
+                    </tr>
+                  ) : null}
+                  <tr className="group">
+                    {columns.map((c, index) => (
+                      <td key={c.key} className={`border-b border-border/60 px-3 py-3 align-middle text-text-secondary group-hover:bg-white/[0.03] ${c.align === "right" ? "text-right" : "text-left"}`}>
+                        {index === 0 && rowHref ? (
+                          <Link href={rowHref(row)} className="font-medium text-white hover:text-accent focus-visible:outline-2">
+                            {c.cell(row, "table")}
+                          </Link>
+                        ) : (
+                          c.cell(row, "table")
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
       <ul className={`flex flex-col gap-3 ${CARDS_UNTIL[cardsBelow]}`}>
-        {rows.map((row) => (
-          <li key={rowKey(row)} className="rounded-glass-sm border border-border bg-white/[0.025] p-4">
-            <div className="mb-3 text-sm font-semibold text-white">
-              {rowHref ? (
-                <Link href={rowHref(row)} className="hover:text-accent">
-                  {primary.cell(row, "card")}
-                </Link>
-              ) : (
-                primary.cell(row, "card")
-              )}
-            </div>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-              {others.map((c) => (
-                <div key={c.key} className="flex min-w-0 flex-col gap-0.5">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">{c.header}</dt>
-                  <dd className="min-w-0 break-words text-sm text-text-secondary">{c.cell(row, "card")}</dd>
+        {rows.map((row, rowIndex) => {
+          const heading = headingFor(rowIndex);
+          return (
+            <Fragment key={rowKey(row)}>
+              {heading ? (
+                <li className={`list-none px-1 ${heading.first ? "" : "pt-3"}`}>
+                  <h3 data-group={heading.key} className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
+                    {heading.label}
+                  </h3>
+                </li>
+              ) : null}
+              <li className="rounded-glass-sm border border-border bg-white/[0.025] p-4">
+                <div className="mb-3 text-sm font-semibold text-white">
+                  {rowHref ? (
+                    <Link href={rowHref(row)} className="hover:text-accent">
+                      {primary.cell(row, "card")}
+                    </Link>
+                  ) : (
+                    primary.cell(row, "card")
+                  )}
                 </div>
-              ))}
-            </dl>
-          </li>
-        ))}
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+                  {others.map((c) => (
+                    <div key={c.key} className="flex min-w-0 flex-col gap-0.5">
+                      <dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">{c.header}</dt>
+                      <dd className="min-w-0 break-words text-sm text-text-secondary">{c.cell(row, "card")}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            </Fragment>
+          );
+        })}
       </ul>
     </>
   );

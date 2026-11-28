@@ -2,7 +2,7 @@
 import "server-only";
 import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } from "./gateway";
 import type {
-  AuditRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, DashboardSummary, DepositPreview, FinancialReport,
+  AuditRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile,
 } from "./types";
@@ -46,6 +46,8 @@ export function staffApi(staff: VerifiedStaff) {
     previewDeposit: (totalMinor: number) => call<DepositPreview>("preview_deposit", [totalMinor]),
 
     searchCustomers: (query: string, limit = 25) => call<CustomerListRow[]>("search_customers", [query, limit]),
+    // The Customers page: one page of customers, searched, sorted and counted by the database (historical customers first by default).
+    listCustomersPage: (o: { search: string | null; sort: CustomersSort; page: number; pageSize: number }) => call<CustomersPage>("list_customers_page", [o.search, o.sort, o.page, o.pageSize]),
     getCustomer: (id: string) => call<CustomerDetail>("get_customer", [id]),
     createCustomer: (c: { fullName: string; phone: string | null; email: string | null; source: string; language: string; address: string | null }) =>
       call<string>("create_customer", [c.fullName, c.phone, c.email, c.source, c.language, c.address]),

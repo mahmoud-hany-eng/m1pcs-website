@@ -309,3 +309,40 @@ select count(*) from private.security_audit();                                  
 ```
 
 **Production is not touched by any of this.** A real import needs the Production migrations, the website and the owner in the dashboard; none of them has been authorized.
+
+## The sorted Customers list (PLAT-0007-a7): one migration
+
+`20261129120000_customers_sorted_list.sql` **adds two functions and changes nothing else**: `private.customer_name_key(text)` (the deterministic name key) and `admin.list_customers_page(text, text, integer, integer)` (search, sort, count and one page of customers; customers.read first; total spent only with orders.read). No table, column, index, constraint, trigger or policy is touched; no data is written; it is rerunnable (`create or replace`) and ends with the platform's security audit. `admin.search_customers` is not touched.
+Design and rules: `docs/project-memory/architecture/CUSTOMERS_LIST.md`.
+
+### Compatibility, and why the order matters
+
+* **Database first.** The new website calls `admin.list_customers_page`; without the migration the Customers page would show its error screen.
+* **The old website keeps working on the migrated database** (it only calls `search_customers`, which is unchanged); the compatibility tests list the new statement among those earlier websites never call.
+* **Undo:** nothing to roll back in data. If the website must be reverted, the two new functions are harmless to leave in place.
+
+### The staged plan (each stage needs its own owner authorization; this branch stops before stage 1)
+
+| Stage | Action | Needs |
+| --- | --- | --- |
+| 0 | **Local (done):** the migration, website and tests, one local commit. | — |
+| 1 | **Preflight on DEV:** worktree clean, HEAD is the approved commit, DEV is at `20261128120100_historical_import_functions.sql`; record a recovery baseline (a logical export of the business rows, **not** a backup) and the function fingerprints and data digests of every table. | owner authorization |
+| 2 | **Apply to DEVELOPMENT only**, through the Supabase migration tool, the one file **unchanged**; verify (below): the recorded statement's md5 equals the file's; the function fingerprint differs by exactly **two** added definitions and no existing definition; the table fingerprint and every table's data digest are unchanged. | the same |
+| 3 | **One normal, non-force push** of the approved commit; wait for CI and the Vercel Preview; confirm it is Ready, in `bom1`, and that no Production deployment occurred. | owner approval |
+| 4 | **Owner acceptance on DEV:** open Customers; the default is Historical first; try each of the seven sorts, a search with a sort, and Previous / Next if more than 50 customers match; confirm a customer's Since for a historical customer is the purchase date, not the import day. | owner |
+| 5 | **Production, later and separately authorized:** the same baseline and fingerprints; apply the one migration; verify as in stage 2; deploy the website (database first). | a separate owner authorization |
+
+Read-only checks after the migration (expect the stated results):
+
+```sql
+select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'admin' and p.proname = 'list_customers_page';                                  -- 1
+select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'private' and p.proname = 'customer_name_key';                                 -- 1
+select has_function_privilege('anon', 'admin.list_customers_page(text, text, integer, integer)', 'execute');                                                                  -- false
+select has_function_privilege('service_role', 'admin.list_customers_page(text, text, integer, integer)', 'execute');                                                          -- false
+select has_function_privilege('authenticated', 'admin.list_customers_page(text, text, integer, integer)', 'execute');                                                         -- true (the function refuses without customers.read and the second factor)
+select has_function_privilege('authenticated', 'private.customer_name_key(text)', 'execute');                                                                                 -- false
+select prosecdef, proconfig from pg_proc where oid = 'admin.list_customers_page(text, text, integer, integer)'::regprocedure;                                               -- true, {search_path=""}
+select count(*) from private.security_audit();                                                                                                                                 -- 0
+```
+
+**Production is not touched by any of this.**

@@ -51,6 +51,34 @@ export interface CustomerListRow {
   order_count: number;
   linked_accounts: number;
 }
+/** The Customers page's sorts (admin.list_customers_page). The two total-spent sorts reveal the size of order prices, so they need orders.read. */
+export type CustomersSort = "historical_first" | "oldest" | "newest" | "name_asc" | "name_desc" | "spent_desc" | "spent_asc";
+/** A customer in the sorted Customers list: everything CustomerListRow has, plus how the list was ordered. `created_at` is the profile's own creation time and is never changed. */
+export interface CustomerListEntry extends CustomerListRow {
+  /** The effective "customer since": the completion date of the earliest historical order for a historical customer, the profile's creation time for everyone else. */
+  customer_since: string;
+  /** At least one imported historical order. Permanent: a later website account or order never changes it. */
+  is_historical: boolean;
+  /** The sum of the customer's final net order prices (cancelled orders excluded; payments are never added). Present only for a person who may read orders. */
+  total_spent_minor?: number;
+}
+/** One page of the Customers list, searched, sorted and counted by the database. */
+export interface CustomersPage {
+  /** Customers that match the search, across ALL pages. */
+  total: number;
+  /** The page actually returned (the database moves a page past the end back to the last one). */
+  page: number;
+  pages: number;
+  page_size: number;
+  /** 1-based position of the first and last row shown ("Showing 1–50 of 120"); both 0 when nothing matches. */
+  first: number;
+  last: number;
+  sort: CustomersSort;
+  search: string;
+  /** True for a person who may read orders: the total-spent figures and sorts are available. */
+  can_see_spend: boolean;
+  rows: CustomerListEntry[];
+}
 export interface CustomerOrderRow {
   id: string;
   order_ref: string;

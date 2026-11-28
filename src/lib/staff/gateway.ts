@@ -88,6 +88,8 @@ const CALLS = {
   dashboard_summary: "select admin.dashboard_summary() as r",
   preview_deposit: "select admin.preview_deposit($1::bigint) as r",
   search_customers: "select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb) as r from admin.search_customers($1::text, $2::integer) t",
+  // The Customers page: search, sort (historical first by default), count and page, all in the database (admin.list_customers_page). Total spent only for a person who may read orders.
+  list_customers_page: "select admin.list_customers_page($1::text, $2::text, $3::integer, $4::integer) as r",
   get_customer: "select admin.get_customer($1::uuid) as r",
   create_customer: "select admin.create_customer($1::text, $2::text, $3::text, $4::text, $5::text, $6::text) as r",
   issue_claim_code: "select admin.issue_claim_code($1::uuid, $2::integer) as r",

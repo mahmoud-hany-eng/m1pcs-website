@@ -48,6 +48,8 @@ const NEW_STATEMENTS = [
   "hist_order_info", "hist_resolve_flag", "hist_set_attachment_class", "hist_set_group_customer", "hist_set_order_items", "hist_set_row_decision", "hist_stage_batch",
   "hist_store_attachment", "hist_unmerge_group", "hist_update_row", "order_origin",
 ],
+  // the sorted, searched and paged Customers list (20261129120000; earlier websites keep using search_customers, which is unchanged)
+  "list_customers_page",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);
