@@ -167,6 +167,14 @@ const CALLS = {
   hist_set_order_items: "select admin.hist_set_order_items($1::uuid, $2::jsonb, $3::text) as r",
   // What an order is (platform, or a historical import) and the date it is listed by: for any staff member who may read orders.
   order_origin: "select admin.order_origin($1::uuid) as r",
+  // SYNTHETIC DEV ONLY. These functions exist only in a database where supabase/dev-only/synthetic-cleanup/install.sql was run by hand (never a migration), and they refuse
+  // unless the owner holds synthetic.cleanup, has the second factor, and the database's own marker is enabled. The two previews are read only (STABLE in the database).
+  // The two deletes take the preview's fingerprint and the typed confirmation, recompute the impact under a lock and delete in ONE transaction.
+  synthetic_status: "select admin.synthetic_cleanup_status() as r",
+  synthetic_customer_preview: "select admin.synthetic_customer_preview($1::uuid) as r",
+  synthetic_batch_preview: "select admin.synthetic_batch_preview($1::uuid) as r",
+  synthetic_customer_delete: "select admin.synthetic_customer_delete($1::uuid, $2::text, $3::text, $4::boolean) as r",
+  synthetic_batch_delete: "select admin.synthetic_batch_delete($1::uuid, $2::text, $3::text, $4::boolean) as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -181,6 +189,8 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items",
+  // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
+  "synthetic_customer_delete", "synthetic_batch_delete",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([

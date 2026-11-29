@@ -346,3 +346,35 @@ select count(*) from private.security_audit();                                  
 ```
 
 **Production is not touched by any of this.**
+
+## Synthetic test-data cleanup (DEV ONLY): **not a migration**
+
+`supabase/dev-only/synthetic-cleanup/` is a set of scripts for the **synthetic DEV database only**. It is **never a migration**, **never part of a release**, and nothing in this guide's stages for Production includes it:
+`supabase db push` and every other path read `supabase/migrations` only, a static test (`synthetic-cleanup.static.test.mjs`) fails if a migration ever mentions it, and the scripts are applied **by hand** by an approved person.
+Design, the safety argument, what a deletion means for rows / sign-in accounts / files / audit records, and the expected impact: `docs/project-memory/architecture/SYNTHETIC_CLEANUP.md`. Install / enable / use / disable / uninstall: `supabase/dev-only/README.md`.
+
+### The staged plan (each stage needs its own owner authorization; this branch stops before stage 1: nothing is applied, pushed, deployed or deleted)
+
+| Stage | Action | Needs |
+| --- | --- | --- |
+| 0 | **Local (done):** the scripts, the website, the tests, one local commit. | — |
+| 1 | **Preflight on DEV (read only):** worktree clean, HEAD is the approved commit; the DEV baseline counts (27 orders of which 25 imported, 21 customers of which 19 imported, 27 order items, 27 loyalty entries and 10,632 imported points, 2 payments, 2 sign-in links); a logical recovery export of the business rows (**not** a backup); the function fingerprints; confirm no external storage is used (`storage.objects` / `storage.buckets` are empty) and that the owner has no other session open. | owner approval |
+| 2 | **Push the website** (one normal, non-force push), wait for CI and the Preview. The Test data pages stay **closed** (404): the website's switch is off and the database has no tool yet. | owner approval |
+| 3 | **Install on DEV only:** run `install.sql` (with its attestation statement, in one transaction). It installs **disabled**; its own self-checks run in the same transaction (the platform security audit, dependency coverage, the capability to switch a guard off and on). Verify: 5 `admin.synthetic_*` functions, the marker table (disabled), the permission held by the owner role only. **No data row changes.** | owner approval |
+| 4 | **Dry run only:** set `SYNTHETIC_CLEANUP_ENABLED=true` and `SYNTHETIC_CLEANUP_PROJECT_REF=<the DEV project id>` on the **Preview** only, run `enable.sql`, sign in as the owner with the second factor, and read the batch preview. Compare it with the expected impact (below). Nothing is deleted at this stage. | owner approval |
+| 5 | **First real deletion, on a throw-away record:** create one test customer with a throw-away sign-in account on the Preview, preview it, delete it (this proves the individual path, the account deletion and the audit entry end to end on the hosted database before anything of value is touched). | owner approval |
+| 6 | **Only after the customer-claiming and loyalty acceptance tests are complete** (the synthetic fixture must be preserved until then): the batch preview again (fresh fingerprint), then the batch deletion with the typed confirmation. Verify the report on screen and the read-only checks below. | a separate owner authorization |
+| 7 | **Close:** `disable.sql`, remove the two website variables, and (when no longer needed) `uninstall.sql`. | owner |
+| — | **Production is never part of this.** The scripts are not applied there, the permission does not exist there, and the website refuses to show or run the tool on a Production deployment even if the variables are set. | — |
+
+Read-only checks after stage 3 (expect the stated results):
+
+```sql
+select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'admin' and p.proname like 'synthetic\_%';   -- 5
+select enabled from private.synthetic_environment;                                                                                          -- false (until enable.sql)
+select string_agg(role_code, ',') from private.role_permissions where permission_code = 'synthetic.cleanup';                                -- owner
+select count(*) from private.security_audit();                                                                                              -- 0
+select count(*) from pg_trigger where not tgisinternal and tgenabled <> 'O';                                                                -- 0 (every guard is on)
+```
+
+Read-only checks after a deletion: the counts above fall by exactly the preview's numbers; the two website orders, their payments, the two sign-in links, their loyalty entries and balances are unchanged; `select count(*) from pg_trigger where not tgisinternal and tgenabled <> 'O'` is 0; one new row in `private.audit_log` with action `synthetic_cleanup.batch_deleted`.

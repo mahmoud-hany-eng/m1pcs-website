@@ -57,7 +57,9 @@ const HISTORICAL_IMPORT_RELEASE_STATEMENTS = [
 ];
 /** The one statement the sorted Customers list (20261129120000) adds: search, sort, count and one page of customers. Earlier websites never call it (they use search_customers, unchanged). */
 const CUSTOMERS_LIST_RELEASE_STATEMENTS = ["list_customers_page"];
-const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS];
+/** The five statements of the synthetic test-data cleanup (DEV only; supabase/dev-only/synthetic-cleanup, NOT a migration). Earlier websites never call them, and they exist only where that script was run by hand. */
+const SYNTHETIC_CLEANUP_STATEMENTS = ["synthetic_batch_delete", "synthetic_batch_preview", "synthetic_customer_delete", "synthetic_customer_preview", "synthetic_status"];
+const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS, ...SYNTHETIC_CLEANUP_STATEMENTS];
 
 /** Keys the pricing release adds to the read answers (additive; the deployed pages ignore keys they do not know). */
 const ADDED_KEYS = new Set([

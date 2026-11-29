@@ -31,6 +31,8 @@ export type StaffFormState =
       href?: string;
       /** A secret shown exactly once, such as a claim code. It is never stored or logged. */
       secret?: string;
+      /** What was done and verified, one true sentence per line (the result of a permanent cleanup). Plain text, never HTML. */
+      details?: string[];
       /** The authenticator-app enrolment: a QR image and the factor it belongs to (shown only to the person enrolling). */
       enrol?: { factorId: string; qr: string; setupKey: string };
     };

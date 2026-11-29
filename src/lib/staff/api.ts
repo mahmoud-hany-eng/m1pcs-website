@@ -10,6 +10,7 @@ import type {
   AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
 } from "./historical/types";
 import type { StagePayload, DbRow } from "./historical/payload";
+import type { CleanupPreview, CleanupResult, CleanupStatus } from "./synthetic-cleanup";
 
 export interface NewOrderItem {
   kind: "component" | "build_service" | "delivery" | "discount" | "other";
@@ -107,6 +108,15 @@ export function staffApi(staff: VerifiedStaff) {
       call<{ order_id: string; lines: number }>("hist_set_order_items", [orderId, JSON.stringify(items), reason]),
     // What an order is and the date it is listed by: for any staff member who may read orders.
     orderOrigin: (orderId: string) => call<OrderOrigin>("order_origin", [orderId]),
+    // SYNTHETIC DEV ONLY: preview (read only) and permanent deletion of synthetic test records. The database refuses everything unless the owner holds synthetic.cleanup
+    // with the second factor and its own marker is enabled; the deletes need the preview's fingerprint and the typed confirmation, and run in one transaction.
+    syntheticStatus: () => call<CleanupStatus>("synthetic_status"),
+    syntheticCustomerPreview: (customerId: string) => call<CleanupPreview>("synthetic_customer_preview", [customerId]),
+    syntheticBatchPreview: (batchId: string) => call<CleanupPreview>("synthetic_batch_preview", [batchId]),
+    syntheticCustomerDelete: (customerId: string, fingerprint: string, confirmation: string, acknowledgeNonSynthetic: boolean) =>
+      call<CleanupResult>("synthetic_customer_delete", [customerId, fingerprint, confirmation, acknowledgeNonSynthetic]),
+    syntheticBatchDelete: (batchId: string, fingerprint: string, confirmation: string, acknowledgeNonSynthetic: boolean) =>
+      call<CleanupResult>("synthetic_batch_delete", [batchId, fingerprint, confirmation, acknowledgeNonSynthetic]),
     // The idempotency key is chosen once per intended action and reused by every retry of it: a repeat returns the same order.
     createOrder: async (customerId: string, items: readonly NewOrderItem[], deliveryMethod: string | null, deliveryAddress: string | null, idempotencyKey: string): Promise<KeyedResult> => {
       const { value, replayed } = await staffCallMeta<string>(staff, "create_order", [customerId, JSON.stringify(items), deliveryMethod, deliveryAddress, idempotencyKey]);

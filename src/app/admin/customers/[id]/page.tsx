@@ -10,6 +10,7 @@ import { StaffOperationError } from "@/lib/staff/gateway";
 import { isUuid } from "@/lib/staff/validation";
 import { requireStaff } from "@/lib/staff/session";
 import { settle } from "@/lib/staff/settle";
+import { SYNTHETIC_CLEANUP_PERMISSION, isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
 import type { ClaimCodeRow, CustomerDetail } from "@/lib/staff/types";
 
 const CODE_TONE = { active: "progress", used: "done", revoked: "cancelled", expired: "neutral" } as const;
@@ -34,6 +35,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   // The full history (final net payable, payments, items with the discount and credit spread over them, tracking) needs the right to read orders.
   // A person without it keeps the summary table the page always had. Neither ever carries a cost, a margin or a supplier.
   const history = can("orders.read") ? await settle(() => api.customerOrders(id, 25, 0)) : null;
+  // SYNTHETIC DEV ONLY: the owner's way into the deletion preview (never shown on Production, and never to anyone without synthetic.cleanup).
+  const deletable = can(SYNTHETIC_CLEANUP_PERMISSION) && isSyntheticCleanupAvailable(process.env);
   return (
     <AdminShell
       active="customers"
@@ -42,7 +45,18 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
       title={customer.full_name}
       description={`Customer ${customer.customer_code}`}
       previewLabel={process.env.CUSTOMER_ACCOUNTS_PREVIEW_LABEL?.slice(0, 160) ?? null}
-      actions={can("orders.create") ? <LinkButton href={`/admin/orders/new?customer=${customer.id}`} variant="red">New order</LinkButton> : undefined}
+      actions={
+        can("orders.create") || deletable ? (
+          <>
+            {deletable ? <LinkButton href={`/admin/test-data/customers/${customer.id}`}>Delete test customer…</LinkButton> : null}
+            {can("orders.create") ? (
+              <LinkButton href={`/admin/orders/new?customer=${customer.id}`} variant="red">
+                New order
+              </LinkButton>
+            ) : null}
+          </>
+        ) : undefined
+      }
     >
       <div className="grid gap-6 xl:grid-cols-[1.1fr_1fr]">
         <Section title="Profile">

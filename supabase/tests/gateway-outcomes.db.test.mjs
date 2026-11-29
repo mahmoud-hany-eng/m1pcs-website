@@ -629,7 +629,13 @@ suite("the website's own gateway code, over a real connection: accurate messages
       assert.ok(calls.length >= 20);
       const volatile = new Set(h.read(`select p.proname from pg_proc p where p.pronamespace = 'admin'::regnamespace and p.proname in (${calls.map((c) => `'${c}'`).join(",")}) and p.provolatile = 'v'`).split("\n").filter(Boolean));
       const byName = Object.fromEntries([...GATEWAY_SOURCE.matchAll(/^\s*([a-z_]+): "[^"]*?\badmin\.([a-z_]+)\(/gm)].map((m) => [m[1], m[2]]));
+      // The five functions of the synthetic test-data cleanup exist ONLY where supabase/dev-only/synthetic-cleanup/install.sql was run by hand, never on a database built from the
+      // migrations (which is what Production is). This database is built from the migrations, so they must be ABSENT here; their read/write classification against the real
+      // functions is proved in synthetic-cleanup.db.test.mjs and synthetic-cleanup.static.test.mjs.
+      const DEV_ONLY = new Set(["synthetic_cleanup_status", "synthetic_customer_preview", "synthetic_batch_preview", "synthetic_customer_delete", "synthetic_batch_delete"]);
+      assert.equal(h.read(`select count(*) from pg_proc p where p.pronamespace = 'admin'::regnamespace and p.proname like 'synthetic%'`).trim(), "0", "a migrations-only database has none of the DEV-only functions");
       for (const [callName, fn] of Object.entries(byName)) {
+        if (DEV_ONLY.has(fn)) continue;
         const isWrite = gateway.isWriteCall(callName);
         // A volatile function that only reads (the staff-membership helpers) may be called a read; a function that writes must be a write.
         if (isWrite) assert.ok(volatile.has(fn), `${callName} is classified as a write, so admin.${fn} must be volatile`);

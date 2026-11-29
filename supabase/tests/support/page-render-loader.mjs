@@ -38,6 +38,7 @@ const ACTION_MODULES = new Map([
   ["@/lib/staff/actions", join(ROOT, "src", "lib", "staff", "actions.ts")],
   ["@/lib/staff/mfa-actions", join(ROOT, "src", "lib", "staff", "mfa-actions.ts")],
   ["@/lib/staff/historical/actions", join(ROOT, "src", "lib", "staff", "historical", "actions.ts")],
+  ["@/lib/staff/synthetic-actions", join(ROOT, "src", "lib", "staff", "synthetic-actions.ts")],
   ["@/lib/accounts/server/actions", join(ROOT, "src", "lib", "accounts", "server", "actions.ts")],
 ]);
 
