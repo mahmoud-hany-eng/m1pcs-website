@@ -43,11 +43,11 @@ describe("the staff call for the sorted Customers list", () => {
       for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
         const rel = join(dir, e.name);
         if (e.isDirectory()) walk(rel);
-        else if (/\.(ts|tsx)$/.test(e.name) && /list_customers_page|listCustomersPage/.test(read(rel))) users.push(rel);
+        else if (/\.(ts|tsx)$/.test(e.name) && /list_customers_page|listCustomersPage/.test(strip(read(rel)))) users.push(rel);
       }
     };
     walk("src");
-    assert.deepEqual(users.sort(), ["src/app/admin/customers/page.tsx", "src/lib/staff/api.ts", "src/lib/staff/gateway.ts", "src/lib/staff/types.ts"], "the page, the wrapper, the fixed statement and the type that names it");
+    assert.deepEqual(users.sort(), ["src/app/admin/customers/page.tsx", "src/lib/staff/api.ts", "src/lib/staff/gateway.ts"], "the page, the wrapper and the fixed statement (code only: comments may name it)");
   });
 });
 
@@ -111,6 +111,47 @@ describe("the Customers page, toolbar, pager and rules file", () => {
     assert.match(ui, /if \(!groupOf\) return null;/);
     const others = ["src/app/admin/orders/page.tsx", "src/app/admin/payments/page.tsx", "src/app/admin/loyalty/page.tsx"].filter((p) => existsSync(join(ROOT, p)));
     for (const rel of others) assert.doesNotMatch(read(rel), /groupOf/, `${rel} does not use groups`);
+  });
+});
+
+describe("Customer since is the same rule on every screen", () => {
+  it("the staff's customer page and the customer's profile take the date from the one shared rule, not from customers.created_at", () => {
+    const rule = "src/lib/platform/customer-since.ts";
+    assert.ok(existsSync(join(ROOT, rule)), "the shared rule exists");
+    assert.match(read(rule), /export function effectiveCustomerSince\(/);
+    const staff = read("src/app/admin/customers/[id]/page.tsx");
+    assert.match(staff, /import \{ effectiveCustomerSince \} from "@\/lib\/platform\/customer-since";/);
+    assert.match(staff, /const since = effectiveCustomerSince\(customer\.created_at, orders\);/);
+    assert.match(staff, /\{ label: "Customer since", value: formatDay\(since\) \}/);
+    assert.doesNotMatch(staff, /label: "Customer since", value: formatDay\(customer\.created_at\)/, "the import day is no longer shown as Customer since");
+    const profile = read("src/app/account/profile/page.tsx");
+    assert.match(profile, /loadEarliestHistoricalOrder\(supabase, customer\.id\)/);
+    assert.match(profile, /const since = effectiveCustomerSince\(customer\.created_at, earliest \? \[earliest\] : \[\]\);/);
+    assert.match(profile, /\{formatDate\(since\)\}/);
+    assert.doesNotMatch(profile, /formatDate\(customer\.created_at\)/, "the import day is no longer shown on the customer's profile");
+  });
+
+  it("the rule only chooses which date to SHOW: nothing in it, or in the customer's read, writes anything or touches customers.created_at", () => {
+    const rule = strip(read("src/lib/platform/customer-since.ts"));
+    assert.doesNotMatch(rule, /\.(insert|update|upsert|delete|rpc)\(|created_at\s*=/);
+    const data = read("src/lib/accounts/server/data.ts");
+    const fn = /export async function loadEarliestHistoricalOrder[\s\S]*?\n\}\n/.exec(data)[0];
+    assert.match(fn, /\.from\("orders"\)\s*\.select\("origin, order_date"\)/);
+    assert.doesNotMatch(fn, /\.(insert|update|upsert|delete|rpc)\(/);
+    assert.doesNotMatch(fn, /cost|profit|receipt|supplier|note|payment/i, "only two columns of the customer's own orders are read");
+  });
+
+  it("no other screen shows a 'since' date from customers.created_at", () => {
+    const found = [];
+    const walk = (dir) => {
+      for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+        const rel = join(dir, e.name);
+        if (e.isDirectory()) walk(rel);
+        else if (/\.(ts|tsx)$/.test(e.name) && /Customer since|Member since/i.test(strip(read(rel)))) found.push(rel);
+      }
+    };
+    walk("src");
+    assert.deepEqual(found.sort(), ["src/app/account/profile/page.tsx", "src/app/admin/customers/[id]/page.tsx"]);
   });
 });
 

@@ -5,6 +5,7 @@ import { CustomerOrderHistory } from "@/components/admin/finance";
 import { IssueClaimCodeForm, RevokeClaimCodeForm } from "@/components/admin/forms";
 import { Notice } from "@/components/account/ui";
 import { formatDay, formatWhen, orderDateParts, sourceLabel } from "@/lib/staff/format";
+import { effectiveCustomerSince } from "@/lib/platform/customer-since";
 import { StaffOperationError } from "@/lib/staff/gateway";
 import { isUuid } from "@/lib/staff/validation";
 import { requireStaff } from "@/lib/staff/session";
@@ -27,6 +28,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const manage = can("customers.manage");
   const codes: ClaimCodeRow[] = manage ? await api.claimCodes(id) : [];
   const orders = customer.orders ?? [];
+  // The same "customer since" the Customers list shows: the first historical purchase for an imported customer, the profile's creation otherwise.
+  // (The orders are only sent to a person who may read orders; without them the profile's creation date is shown.)
+  const since = effectiveCustomerSince(customer.created_at, orders);
   // The full history (final net payable, payments, items with the discount and credit spread over them, tracking) needs the right to read orders.
   // A person without it keeps the summary table the page always had. Neither ever carries a cost, a margin or a supplier.
   const history = can("orders.read") ? await settle(() => api.customerOrders(id, 25, 0)) : null;
@@ -49,7 +53,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               { label: "Source", value: sourceLabel(customer.source) },
               { label: "Language", value: customer.preferred_language === "ar" ? "Arabic" : "English" },
               { label: "Delivery address", value: customer.delivery_address ?? "—" },
-              { label: "Customer since", value: formatDay(customer.created_at) },
+              { label: "Customer since", value: formatDay(since) },
               { label: "Website account", value: customer.linked_accounts > 0 ? <Badge tone="done">Linked ({customer.linked_accounts})</Badge> : <Badge>Not linked</Badge> },
               { label: "Loyalty points", value: customer.loyalty_points ?? "—" },
             ]}

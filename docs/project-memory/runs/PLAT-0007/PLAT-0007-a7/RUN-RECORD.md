@@ -37,6 +37,12 @@ no financial calculation, loyalty balance, Workflow V2 default, `main`, `claude-
 **Mutation check:** sixteen deliberate breaks of the migration (website first, since from creation, since from the latest purchase, cancelled counted, gross instead of net, no id tie-breaker, total shown to everyone, spend sort not refused, vowel marks kept, page off by one, count ignoring order numbers,
 no `customers.read`, function open to `anon`, descending name not reversed, newest not descending, a cost key in the rows): **16 of 16 caught.**
 
+## Correction made before the DEV release: Customer since on the two detail screens
+
+The owner's pre-release check asked whether the staff's customer page and the customer's own profile show the same effective date as the list. They did not: both showed `customers.created_at` (the import day for an imported customer). The owner chose the website-only correction (no database change, the migration and its MD5 unchanged):
+one shared rule `src/lib/platform/customer-since.ts`; the staff page derives it from the orders it already receives; the profile reads the customer's own earliest historical order (`loadEarliestHistoricalOrder`, row level security). Tests: `customer-since.test.mjs` (9), `customer-since-rls.db.test.mjs` (4: a customer reads exactly their own, and the list and the profile give the same instant),
+`customer-since.pages.db.test.mjs` (6: every customer's page equals the list, for every kind of customer; **2 of them fail against the old page**), three static checks. See [CUSTOMERS_LIST.md](../../../architecture/CUSTOMERS_LIST.md).
+
 ## Verification
 
 | Check | Result |
@@ -45,6 +51,6 @@ no `customers.read`, function open to `anon`, descending name not reversed, newe
 | `npm run lint` | 0 errors (the warnings that remain are in files this change did not touch) |
 | `npm run ops:validate` | OK (the one existing OPS-0006 warning) |
 | `npm run ops:test` | 563 of 563 pass |
-| `npm run test:db` | **1624 of 1624 pass**, 0 skipped (1,529 before: +95 new tests in four files; the existing static, release and compatibility files now cover the new migration; the first full run found one real problem in this change's own tests, phone numbers outside the repository's synthetic range, fixed and rerun) |
-| `npm run test:browser` | **382 of 382 pass**, 0 skipped (includes the 55 new layout tests) |
+| `npm run test:db` | **1646 of 1646 pass**, 0 skipped (1,529 before this change: +95 for the sorting and +22 for the Customer since correction; the first full run found fixture phone numbers outside the repository's synthetic range, fixed and rerun) |
+| `npm run test:browser` | **376 of 377 in the full run; the one failure was a timing-sensitive measurement in the new layout file** (a click nudging the page's scroll under heavy machine load looked like the list moving). It now measures the list's position in the document, and the file passes 55 of 55 in three further runs; every other test passed. (377 without screenshot mode; 382 with `M1_SCREENSHOT_DIR`, which adds a few screenshot tests.) |
 | `npm run build` | succeeds (56 static pages; `/admin/customers` in the build) |

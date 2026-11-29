@@ -17,6 +17,7 @@ import type {
   OrderTrackingEventRow,
   PaymentRow,
 } from "@/lib/platform/database.types";
+import type { DatedOrder } from "@/lib/platform/customer-since";
 import type { AppSupabaseClient } from "./client";
 
 /** A read failed. The message is generic on purpose; the detail is not shown to the customer. */
@@ -60,6 +61,28 @@ export async function loadCustomers(supabase: AppSupabaseClient, userId: string)
   if (customers.error) fail("customer profiles", customers.error);
   const byId = new Map((customers.data ?? []).map((c) => [c.id, c]));
   return links.data.map((l) => byId.get(l.customer_id)).filter((c): c is CustomerRow => Boolean(c));
+}
+
+/**
+ * The earliest historical purchase of ONE customer record (its `order_date`: the day the purchase was completed), or null, for "Customer since" on the profile:
+ * a record created by the owner's import is only as old as the import, but the customer has been buying since that first purchase. One row, read with the
+ * customer's own session: row level security returns only their own orders, so the id (of a record this server already loaded for them) cannot reach anyone else's.
+ * Showing a date is not worth a broken page: if the read fails (or the database predates the import and has no such column), the profile falls back to the
+ * creation date, and only the error code is logged.
+ */
+export async function loadEarliestHistoricalOrder(supabase: AppSupabaseClient, customerId: string): Promise<DatedOrder | null> {
+  const result = await supabase
+    .from("orders")
+    .select("origin, order_date")
+    .eq("customer_id", customerId)
+    .eq("origin", "historical_import")
+    .order("order_date", { ascending: true })
+    .limit(1);
+  if (result.error) {
+    console.error(`[accounts] earliest historical order failed${result.error.code ? ` (${result.error.code})` : ""}`);
+    return null;
+  }
+  return result.data?.[0] ?? null;
 }
 
 export async function loadStatuses(supabase: AppSupabaseClient): Promise<OrderStatusRow[]> {

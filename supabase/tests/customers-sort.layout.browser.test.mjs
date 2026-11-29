@@ -281,16 +281,18 @@ suite("the Customers page in a real browser: desktop, laptop, tablet and phone w
         const { page: p, close } = await open("name", viewport);
         try {
           const row = firstRow(viewport);
-          await p.locator(T("customers-sort-button")).scrollIntoViewIfNeeded(); // clicking would scroll the page; settle it first so the list can be measured
-          const before = await box(p, row);
+          // Where the list sits IN THE DOCUMENT (its position plus the page's scroll), so a click that nudges the page's scroll cannot look like the list moving.
+          const placed = (selector) => p.locator(selector).first().evaluate((el) => ({ y: el.getBoundingClientRect().top + window.scrollY, height: el.getBoundingClientRect().height }));
+          await p.locator(T("customers-sort-button")).scrollIntoViewIfNeeded();
+          const before = await placed(row);
           assert.ok(!(await isOpen(p, T("customers-sort-menu"))), "closed until clicked");
           await p.locator(T("customers-sort-button")).click();
           assert.ok(await isOpen(p, T("customers-sort-menu")));
           const panel = await box(p, T("customers-sort-panel"));
           inside(panel, viewport, "the sort menu");
           assert.ok(panel.width >= 240, `wide enough to read (${Math.round(panel.width)}px)`);
-          const after = await box(p, row);
-          assert.ok(Math.abs(after.y - before.y) < 1.5 && Math.abs(after.height - before.height) < 1.5, "the list did not move: the menu overlays it");
+          const after = await placed(row);
+          assert.ok(Math.abs(after.y - before.y) < 1.5 && Math.abs(after.height - before.height) < 1.5, `the list did not move: the menu overlays it (${JSON.stringify(before)} then ${JSON.stringify(after)})`);
           const items = await p.locator(`${T("customers-sort-panel")} a`).evaluateAll((els) => els.map((el) => ({ text: el.innerText.trim(), h: el.getBoundingClientRect().height, w: el.scrollWidth - el.clientWidth, current: el.getAttribute("aria-current") })));
           assert.deepEqual(items.map((i) => i.text), SEVEN);
           for (const i of items) {

@@ -70,6 +70,20 @@ The page never loads customers to sort or slice them.
 The function is a `security definer` with `search_path = ''`, asks for `customers.read` first, is closed to `anon`, `PUBLIC` and `service_role`, and returns **no cost, profit, margin, receipt, supplier or note data to anyone**
 (an answer scan in the tests looks for those words as keys and values).
 
+### Customer since on every screen (found in the pre-release check)
+
+The effective date was first applied only to the list. The pre-release consistency check found the other two places that say "Customer since" still showed `customers.created_at`, which for an imported customer is the day the owner imported the record. They now use the **same rule**
+(`src/lib/platform/customer-since.ts`: the earliest historical purchase's `order_date`, which for a historical order is its completion date; else the profile's creation date):
+
+| Screen | How it gets the date |
+| --- | --- |
+| Customers list | the database (`admin.list_customers_page`: `min(completed_at)` of the historical orders) |
+| Staff's customer page (`/admin/customers/[id]`) | the orders `admin.get_customer` already returns (with `origin` and `order_date`) to a person who may read orders; no database change |
+| The customer's own profile (`/account/profile`) | one read of their own earliest historical order (`origin`, `order_date`, row level security: only their own orders), falling back to the creation date if the read fails |
+
+Known gap, by design: a staff member who may read customers but **not** orders (no real role) is not sent the orders, so their customer page can only show the creation date. Closing it would need `customer_since` added to `admin.get_customer` (a second migration), which was not part of this release.
+`customers.created_at` is never changed.
+
 ## 5. Compatibility and the DEV release order
 
 * `admin.search_customers`, `admin.get_customer` and every other existing function are **untouched** (the tests fingerprint every function, column, index, constraint, trigger and policy before and after the migration: exactly two

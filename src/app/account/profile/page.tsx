@@ -1,11 +1,16 @@
 import { AccountShell } from "@/components/account/AccountShell";
 import { ProfileForm } from "@/components/account/forms";
 import { Panel } from "@/components/account/ui";
+import { loadEarliestHistoricalOrder } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
 import { formatDate } from "@/lib/accounts/shared/view-models";
+import { effectiveCustomerSince } from "@/lib/platform/customer-since";
 
 export default async function ProfilePage() {
-  const { user, customer } = await requireLinkedCustomer("/account/profile");
+  const { user, supabase, customer } = await requireLinkedCustomer("/account/profile");
+  // "Customer since" is the date of the first purchase for a customer whose record came from the owner's import (the record itself is only as old as the import).
+  const earliest = await loadEarliestHistoricalOrder(supabase, customer.id);
+  const since = effectiveCustomerSince(customer.created_at, earliest ? [earliest] : []);
   return (
     <AccountShell active="profile" email={user.email} title="My profile" description="The details M1 uses to contact you and deliver your orders.">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -35,7 +40,7 @@ export default async function ProfilePage() {
             </div>
             <div>
               <dt className="text-text-muted">Customer since</dt>
-              <dd className="mt-0.5 text-white">{formatDate(customer.created_at)}</dd>
+              <dd className="mt-0.5 text-white">{formatDate(since)}</dd>
             </div>
           </dl>
           <p className="mt-5 text-xs text-text-muted">Quote the customer number if you message M1 about an order. Your sign-in email is changed by contacting M1.</p>
