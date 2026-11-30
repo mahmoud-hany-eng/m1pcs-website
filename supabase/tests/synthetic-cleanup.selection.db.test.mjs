@@ -668,6 +668,87 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
       assert.deepEqual(o.left, { batch: 0, orders: 0, rows: 0, groups: 0, attachments: 0, customers: 0, imported_orders_of_batch: 0 });
     });
 
+    /**
+     * The import's LIVE data (what the import page reads: admin.hist_get_batch) after a partial removal, checked against figures worked out from OTHER tables
+     * (the orders and the loyalty ledger), and then the deletion of what is left of the import, in one rolled-back transaction.
+     */
+    const liveAfterRemoval = ({ batch, customers = [], orders = [] }) => {
+      const mine = `(select order_id from private.historical_orders where batch_id = '${batch}')`;
+      const out = tx(`
+        ${AS.olivia}select admin.synthetic_selection_preview(${arr(customers)}, ${arr(orders)}) as pv \\gset
+        select admin.synthetic_selection_delete(${arr(customers)}, ${arr(orders)}, (:'pv'::jsonb) ->> 'fingerprint', (:'pv'::jsonb) ->> 'confirm_phrase', false) as res \\gset
+        select admin.hist_get_batch('${batch}')::text as live \\gset
+        select admin.hist_list_batches()::text as listing \\gset
+        reset role;
+        select jsonb_build_object('live', :'live'::jsonb, 'listing', :'listing'::jsonb, 'oracle', jsonb_build_object(
+          'orders', (select count(*) from private.historical_orders where batch_id = '${batch}'),
+          'points', (select coalesce(sum(l.points), 0) from public.loyalty_ledger l where l.entry_type = 'award' and l.order_id in ${mine}),
+          'customers', (select count(distinct o.customer_id) from public.orders o where o.id in ${mine}),
+          'imported_rows_without_order', (select count(*) from private.historical_import_rows r where r.batch_id = '${batch}' and r.kind = 'purchase' and r.status = 'imported' and r.order_id is null),
+          'orders_without_row', (select count(*) from private.historical_orders ho where ho.batch_id = '${batch}' and not exists (select 1 from private.historical_import_rows r where r.order_id = ho.order_id)),
+          'groups_without_rows', (select count(*) from private.historical_import_groups g where g.batch_id = '${batch}'
+              and not exists (select 1 from private.historical_import_rows r join private.historical_import_groups rg on rg.id = r.group_id where coalesce(rg.merged_into, rg.id) = g.id)),
+          'groups_of_missing_customers', (select count(*) from private.historical_import_groups g where g.batch_id = '${batch}' and g.customer_choice = 'new' and not exists (select 1 from public.customers c where c.id = g.customer_id))))::text;`);
+      return J(out);
+    };
+
+    it("after partial removals the import's LIVE data is correct (totals agree with the orders and the ledger, no row or order without its partner, no group of a deleted customer) and a re-read works", () => {
+      const mine = importedOrdersOf(customerByName("CYRUS SAMPLE"));
+      assert.ok(mine.length >= 2);
+      // one imported ORDER of a customer who stays + one imported CUSTOMER (with its orders), removed together
+      const o = liveAfterRemoval({ batch: batch1, customers: [customerByName("ELIO PLACEHOLDER")], orders: [mine[0]] });
+      const t = o.live.totals;
+      assert.equal(t.orders, o.oracle.orders, "the import page's order count is the number of orders the import still has");
+      assert.equal(t.points, o.oracle.points, "its points are the award entries of those orders in the ledger");
+      assert.equal(t.customers, o.oracle.customers, "its customers are the customers of those orders");
+      assert.equal(o.oracle.imported_rows_without_order, 0);
+      assert.equal(o.oracle.orders_without_row, 0);
+      assert.equal(o.oracle.groups_of_missing_customers, 0);
+      assert.equal(o.oracle.groups_without_rows, 0, "no import group is left without rows");
+      assert.equal(o.live.rows.filter((r) => r.kind === "purchase" && r.status === "imported" && !r.order_ref).length, 0, "every imported row shows its order");
+      assert.equal(o.live.groups.length, o.live.groups.filter((g) => g.orders > 0).length, "every customer group listed has orders");
+      assert.equal(o.live.batch.status, "committed", "the import is still a committed import");
+      assert.ok(o.live.result, "the committed report (a snapshot) is still there");
+      assert.ok(Array.isArray(o.listing) || o.listing, "the list of imports can still be read");
+    });
+
+    it("an existing profile whose imported orders are ALL removed: the import page shows exactly the customers the import still has (the provenance group of the kept profile is hidden by the page itself), and totals still agree", () => {
+      const hybrid = importedOrdersOf(P.hybrid);
+      assert.equal(hybrid.length, 2);
+      const o = liveAfterRemoval({ batch: batch2, orders: hybrid });
+      assert.equal(o.live.totals.orders, o.oracle.orders);
+      assert.equal(o.live.totals.points, o.oracle.points);
+      assert.equal(o.live.totals.customers, o.oracle.customers);
+      assert.equal(o.oracle.orders, 1, "the second import's other customer and its order stay");
+      // The group record of the kept profile stays (the profile took part in the import) and has no order; the import page lists only groups with orders (or merged ones)
+      // (src/components/admin/historical-review.tsx: `batch.groups.filter((g) => g.orders > 0 || g.merged_into)`), so what the owner sees is exactly the customers that still have orders.
+      const empty = o.live.groups.filter((g) => g.orders === 0);
+      assert.equal(empty.length, o.oracle.groups_without_rows, "an empty group is only ever the kept profile's own provenance group");
+      assert.deepEqual(empty.map((g) => g.existing_customer_id), [P.hybrid]);
+      const shown = o.live.groups.filter((g) => g.orders > 0 || g.merged_into);
+      assert.equal(shown.length, o.oracle.customers, "one listed customer per customer the import still has");
+    });
+
+    it("what is left of the import after order-only removals can be deleted as a whole, and nothing of the import remains", () => {
+      const mine = importedOrdersOf(customerByName("CYRUS SAMPLE"));
+      const out = tx(`
+        ${AS.olivia}select admin.synthetic_selection_preview(${arr([])}, ${arr(mine)}) as pv \\gset
+        select admin.synthetic_selection_delete(${arr([])}, ${arr(mine)}, (:'pv'::jsonb) ->> 'fingerprint', (:'pv'::jsonb) ->> 'confirm_phrase', false) as res \\gset
+        select admin.synthetic_batch_preview('${batch1}')::text as bp \\gset
+        select admin.synthetic_batch_delete('${batch1}', (:'bp'::jsonb) ->> 'fingerprint', (:'bp'::jsonb) ->> 'confirm_phrase', false) as bres \\gset
+        reset role;
+        select jsonb_build_object('bp', :'bp'::jsonb, 'left', jsonb_build_object(
+          'batch', (select count(*) from private.historical_import_batches where id = '${batch1}'),
+          'orders', (select count(*) from private.historical_orders where batch_id = '${batch1}'),
+          'rows', (select count(*) from private.historical_import_rows where batch_id = '${batch1}'),
+          'groups', (select count(*) from private.historical_import_groups where batch_id = '${batch1}'),
+          'attachments', (select count(*) from private.historical_import_attachments where batch_id = '${batch1}'),
+          'customers', (select count(*) from private.historical_customers where batch_id = '${batch1}')))::text;`);
+      const o = J(out);
+      assert.equal(o.bp.can_execute, true);
+      assert.deepEqual(o.left, { batch: 0, orders: 0, rows: 0, groups: 0, attachments: 0, customers: 0 });
+    });
+
     it("selecting EVERY imported customer of an import through the selection deletes the same orders as the whole-import tool, and leaves the (now empty) import record", () => {
       const ids = lines(tx(`select customer_id from private.historical_customers where batch_id = '${batch1}' order by customer_id;`));
       assert.equal(ids.length, 19);
