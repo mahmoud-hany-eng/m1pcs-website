@@ -1,8 +1,10 @@
 -- =====================================================================================================================================================
 -- SYNTHETIC DEV ONLY. THIS IS NOT A MIGRATION AND MUST NEVER BECOME ONE.
 --
--- Safe, owner-only, dry-run-first deletion of SYNTHETIC test records: (A) one test customer with the test data that belongs to it, or (B) one whole
--- synthetic historical import batch with the orders, loyalty awards and customer profiles that only it created.
+-- Safe, owner-only, dry-run-first deletion of SYNTHETIC test records: (A) one test customer with the test data that belongs to it, (B) one whole
+-- synthetic historical import batch with the orders, loyalty awards and customer profiles that only it created, or (C) a SELECTION ticked on the Customers
+-- and Orders pages: any mix of customers and orders, imported or not, in one combined, atomic plan. Removing an imported customer or order never needs the
+-- whole import to go: only the rows, orders, customers and points of what was selected leave it, and the rest of the import and its provenance stays exactly as it was.
 --
 -- Why this file is outside supabase/migrations:
 --   * `supabase db push` and every release path read ONLY supabase/migrations. Nothing here can ride along to Production by accident, and a static test
@@ -103,8 +105,12 @@ revoke all on function private.synthetic_cleanup_guard() from public;
 --    One list serves the count, the fingerprint, the delete and the dependency checks, so they can never disagree.
 --      $1 customers being deleted   $2 orders being deleted   $3 sign-in accounts being deleted   $4 import batch being deleted (or null)
 --      $5 loyalty entries that belong to the import (its awards); for a single customer, that customer's own entries.
---    A loyalty entry is selected ONLY by its owner (customer_id) or as an award of the import, never because it points at a selected order: an entry of another
---    customer that refers to a selected order is an outside reference and blocks the cleanup.
+--    A loyalty entry is selected ONLY by its owner (customer_id) or by the plan ($5: an award of the import, or an entry that belongs to a deleted order of a
+--    profile that stays), never merely because it points at a selected order: an entry of ANOTHER customer that refers to a selected order is an outside
+--    reference and blocks the cleanup.
+--    The import tables are selected by the whole batch ($4) OR, for a partial removal, by the orders and customers being deleted ($1, $2): an imported order takes
+--    its provenance row, its import row and the attachments of that row with it, a deleted customer takes its import groups and their rows, and everything else
+--    of the import (the batch, its decisions, the other rows, groups, orders and customers) stays exactly as it was.
 --    A table that refers to any of these tables and is not listed here blocks the cleanup (synthetic_coverage_gaps).
 -- ---------------------------------------------------------------------------------------------------------------
 create or replace function private.synthetic_registry()
@@ -134,13 +140,15 @@ as $$
     (52, 'private.tracking_event_retractions',     'Tracking retractions', 'event_id in (select id from public.order_tracking_events where order_id = any($2))'),
     (53, 'public.order_tracking_events',           'Tracking events', 'order_id = any($2)'),
     (60, 'private.loyalty_entry_reasons',          'Loyalty entry reasons', 'entry_id in (select id from public.loyalty_ledger where customer_id = any($1) or id = any($5))'),
-    (61, 'private.historical_orders',              'Import order records', 'batch_id = $4'),
+    (61, 'private.historical_orders',              'Import order records', 'batch_id = $4 or order_id = any($2)'),
     (62, 'public.loyalty_ledger',                  'Loyalty entries', 'customer_id = any($1) or id = any($5)'),
-    (70, 'private.historical_import_attachments',  'Import attachments (files stored in the database)', 'batch_id = $4'),
+    (70, 'private.historical_import_attachments',  'Import attachments (files stored in the database)',
+         'batch_id = $4 or row_id in (select id from private.historical_import_rows where order_id = any($2) or group_id in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1))))'),
     (71, 'private.historical_import_resolutions',  'Import decisions', 'batch_id = $4'),
-    (72, 'private.historical_import_rows',         'Import rows', 'batch_id = $4'),
-    (73, 'private.historical_import_groups',       'Import customer groups', 'batch_id = $4'),
-    (74, 'private.historical_customers',           'Import customer provenance', 'batch_id = $4'),
+    (72, 'private.historical_import_rows',         'Import rows',
+         'batch_id = $4 or order_id = any($2) or group_id in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1)))'),
+    (73, 'private.historical_import_groups',       'Import customer groups', 'batch_id = $4 or customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1))'),
+    (74, 'private.historical_customers',           'Import customer provenance', 'batch_id = $4 or customer_id = any($1)'),
     (80, 'public.orders',                          'Orders', 'id = any($2)'),
     (81, 'public.quotation_lines',                 'Quotation lines', 'quotation_id in (select id from public.quotations where customer_id = any($1))'),
     (82, 'private.quotation_internal',             'Quotation internal data', 'quotation_id in (select id from public.quotations where customer_id = any($1))'),
@@ -360,6 +368,33 @@ begin
 end;
 $$;
 revoke all on function private.synthetic_unrelated_digest(uuid[], uuid[], uuid[]) from public;
+
+-- Every row of every table the cleanup may delete from that is NOT being deleted, as one digest per table (the registry's own predicates, so it can never disagree
+-- with the deletes). Taken before and after a run: they must be identical. This is what proves that the part of a historical import that stays (its other rows,
+-- groups, orders, customers and attachments), the other orders of a profile that stays and every other record are exactly as they were.
+create or replace function private.synthetic_remainder_digest(p_customers uuid[], p_orders uuid[], p_users uuid[], p_batch uuid, p_ledger uuid[])
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  reg record;
+  dg text;
+  res jsonb := '{}'::jsonb;
+begin
+  for reg in select * from private.synthetic_registry() order by step loop
+    execute format(
+      'select coalesce(md5(string_agg(md5((to_jsonb(t) - ''content'')::text), '','' order by md5((to_jsonb(t) - ''content'')::text))), '''') from %s t where not coalesce((%s), false)',
+      reg.tbl, reg.pred)
+      into dg using p_customers, p_orders, p_users, p_batch, p_ledger;
+    res := res || jsonb_build_object(reg.tbl, dg);
+  end loop;
+  return res;
+end;
+$$;
+revoke all on function private.synthetic_remainder_digest(uuid[], uuid[], uuid[], uuid, uuid[]) from public;
 
 -- Rows that refer to a missing row, per foreign key (all foreign keys of schemas public and private). Taken before and after: no key may get worse.
 create or replace function private.synthetic_orphan_counts()
@@ -736,9 +771,247 @@ $$;
 revoke all on function private.synthetic_plan_batch(uuid) from public;
 
 -- ---------------------------------------------------------------------------------------------------------------
+-- 8b. The plan for a SELECTION: any mix of customers and orders the owner ticked on the Customers and Orders pages (plan, preview and delete are one unit).
+--     * A selected CUSTOMER is deleted with everything that belongs to it, including ALL of its orders (they are listed, never hidden). An imported customer is
+--       allowed: only ITS rows, groups, orders and points leave the import; the rest of the import and its provenance stays.
+--     * A selected ORDER is deleted with its own payments, items, costs, receipts, tracking and status history, the loyalty entries recorded against it, and (when it was
+--       imported) its provenance row, its import row and that row's attachments. Its customer profile and every other order of that profile STAY. The profile's points
+--       balance changes by exactly the entries removed, and a balance that would go negative blocks.
+--     * Nothing is deleted that was not named, except what cannot exist without it (the customer's own orders, loyalty entries, sign-in links, claim codes, notes and
+--       quotations; the order's own children). Every such record is in the preview.
+--     * One combined plan, no double counting: every id is de-duplicated first, and a record shared by two selected items is counted once.
+--     * If anything blocks, nothing is deleted at all (never a partial deletion).
+-- ---------------------------------------------------------------------------------------------------------------
+create or replace function private.synthetic_plan_selection(p_customers uuid[], p_orders uuid[])
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  c_max constant integer := 500;
+  v_sel_customers uuid[];
+  v_sel_orders uuid[];
+  v_cust uuid[];
+  v_orders uuid[];
+  v_kept uuid[];
+  v_affected uuid[];
+  v_ledger uuid[];
+  v_groups uuid[];
+  v_users uuid[] := '{}';
+  blockers jsonb := '[]'::jsonb;
+  warnings jsonb := '[]'::jsonb;
+  people jsonb := '[]'::jsonb;
+  accounts jsonb := '[]'::jsonb;
+  imports jsonb;
+  c record;
+  u record;
+  reasons jsonb;
+  looks boolean;
+  any_unlooking boolean := false;
+  scope jsonb;
+  fin jsonb;
+  needs_ack boolean;
+  phrase text;
+  subject text;
+  fp text;
+  ids jsonb;
+  audit_ids text[];
+  removed_points bigint;
+  balance bigint;
+  n_orders integer;
+  n_cust integer;
+  n_own integer;
+  missing integer;
+begin
+  v_sel_customers := coalesce(array(select distinct x from unnest(p_customers) x where x is not null order by x), '{}'::uuid[]);
+  v_sel_orders := coalesce(array(select distinct x from unnest(p_orders) x where x is not null order by x), '{}'::uuid[]);
+  if cardinality(v_sel_customers) + cardinality(v_sel_orders) = 0 then
+    raise exception 'nothing is selected' using errcode = '22023';
+  end if;
+  if cardinality(v_sel_customers) > c_max or cardinality(v_sel_orders) > c_max then
+    raise exception 'too many records are selected at once (at most % customers and % orders). Narrow the selection and try again. Nothing was deleted.', c_max, c_max using errcode = '22023';
+  end if;
+
+  v_cust := array(select cu.id from public.customers cu where cu.id = any(v_sel_customers) order by cu.id);
+  missing := (cardinality(v_sel_customers) - cardinality(v_cust)) + (cardinality(v_sel_orders) - (select count(*) from public.orders o where o.id = any(v_sel_orders))::integer);
+  if missing > 0 then
+    raise exception '% of the selected records no longer exist (someone may already have deleted them). Reload the page and select again. Nothing was deleted.', missing using errcode = 'P0002';
+  end if;
+
+  -- the orders that go: the ones ticked, and every order of a customer that goes
+  v_orders := array(select o.id from public.orders o where o.id = any(v_sel_orders) or o.customer_id = any(v_cust) order by o.id);
+  -- the profiles that STAY although one of their orders goes
+  v_kept := array(select distinct o.customer_id from public.orders o where o.id = any(v_orders) and o.customer_id <> all(v_cust) order by o.customer_id);
+  v_affected := array(select x from (select unnest(v_cust) as x union select unnest(v_kept)) s order by x);
+
+  -- loyalty entries that go: ALL entries of a customer that goes; of a profile that stays, only the entries recorded against a deleted order (and the entries that reverse them)
+  v_ledger := array(
+    with recursive l(id) as (
+      select e.id from public.loyalty_ledger e
+       where e.customer_id = any(v_cust) or (e.order_id = any(v_orders) and e.customer_id = any(v_kept))
+      union
+      select r.id from public.loyalty_ledger r join l on r.reverses_entry_id = l.id where r.customer_id = any(v_affected))
+    select id from l order by id);
+
+  -- the import customer groups that go with the customers that go (and the groups merged into them)
+  v_groups := array(
+    select g.id from private.historical_import_groups g
+     where g.customer_id = any(v_cust) or g.existing_customer_id = any(v_cust)
+        or g.merged_into in (select g2.id from private.historical_import_groups g2 where g2.customer_id = any(v_cust) or g2.existing_customer_id = any(v_cust))
+     order by g.id);
+
+  -- the sign-in accounts of the customers that go: deleted only when nothing else uses them (never a staff account, never the account in use, never one linked to a profile that stays)
+  for u in
+    select ca.user_id,
+           (array_agg(au.email))[1] as email,
+           array_agg(distinct cu.customer_code order by cu.customer_code) as codes,
+           exists (select 1 from private.staff_members s where s.user_id = ca.user_id) as is_staff,
+           (select count(*) from public.customer_accounts x where x.user_id = ca.user_id and x.customer_id <> all(v_cust)) as other_links,
+           ca.user_id = (select auth.uid()) as is_self
+    from public.customer_accounts ca
+    join public.customers cu on cu.id = ca.customer_id
+    left join auth.users au on au.id = ca.user_id
+    where ca.customer_id = any(v_cust)
+    group by ca.user_id
+    order by ca.user_id
+  loop
+    if not u.is_staff and u.other_links = 0 and not u.is_self then
+      v_users := v_users || u.user_id;
+      accounts := accounts || jsonb_build_array(jsonb_build_object('user_id', u.user_id, 'email_masked', private.synthetic_mask_email(u.email), 'customer_code', array_to_string(u.codes, ', '),
+        'action', 'delete', 'why', 'Sign-in account used only by the customer(s) being deleted: it is deleted with its sessions and sign-in identities.'));
+    else
+      accounts := accounts || jsonb_build_array(jsonb_build_object('user_id', u.user_id, 'email_masked', private.synthetic_mask_email(u.email), 'customer_code', array_to_string(u.codes, ', '),
+        'action', 'keep',
+        'why', case when u.is_staff then 'Staff account: it is NEVER deleted. Only its link to the customer is removed.'
+                    when u.is_self then 'This is the account you are signed in with: it is never deleted. Only its link to the customer is removed.'
+                    else 'This account is also linked to ' || u.other_links || ' other customer profile(s) that stay: it is kept. Only its link to the deleted customer is removed.' end));
+    end if;
+  end loop;
+
+  -- the customers that go
+  for c in select cu.* from public.customers cu where cu.id = any(v_cust) order by cu.created_at, cu.id loop
+    reasons := '[]'::jsonb;
+    n_own := (select count(*) from public.orders o where o.customer_id = c.id)::integer;
+    if n_own > 0 then
+      reasons := reasons || to_jsonb(n_own || ' order(s) of this customer are deleted with it.');
+    end if;
+    if exists (select 1 from private.historical_customers h where h.customer_id = c.id)
+       or exists (select 1 from public.orders o where o.customer_id = c.id and o.origin = 'historical_import')
+       or exists (select 1 from private.historical_import_groups g where g.customer_id = c.id or g.existing_customer_id = c.id) then
+      reasons := reasons || to_jsonb('Part of a historical import: only this customer''s rows, orders and points leave the import. The rest of the import stays.'::text);
+    end if;
+    looks := private.synthetic_looks_synthetic(c.phone, c.email,
+      array(select au.email from public.customer_accounts ca join auth.users au on au.id = ca.user_id where ca.customer_id = c.id));
+    if not looks then any_unlooking := true; end if;
+    people := people || jsonb_build_array(jsonb_build_object('id', c.id, 'code', c.customer_code, 'name', c.full_name, 'action', 'delete', 'looks_synthetic', looks, 'reasons', reasons,
+      'orders', n_own, 'balance_points', coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id), 0)));
+  end loop;
+
+  -- the profiles that stay: what changes for them (points) and what to know before confirming
+  for c in select cu.* from public.customers cu where cu.id = any(v_kept) order by cu.created_at, cu.id loop
+    n_own := (select count(*) from public.orders o where o.customer_id = c.id and o.id = any(v_orders))::integer;
+    removed_points := coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id and l.id = any(v_ledger)), 0);
+    balance := coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id), 0);
+    reasons := jsonb_build_array('The profile stays: only ' || n_own || ' order(s) are removed from it. Its other orders, payments and details are not touched.');
+    if balance - removed_points < 0 then
+      blockers := blockers || jsonb_build_array(jsonb_build_object('code', 'kept_balance_negative', 'rows', 1,
+        'message', 'Removing the loyalty entries of the selected order(s) would leave ' || c.customer_code || ' with a negative points balance (' || (balance - removed_points) || '). Nothing can be deleted.'));
+    end if;
+    if exists (select 1 from public.customer_accounts ca where ca.customer_id = c.id) then
+      warnings := warnings || jsonb_build_array(jsonb_build_object('code', 'kept_profile_has_account', 'rows', 1,
+        'message', c.customer_code || ' is linked to a sign-in account: the selected order(s) will no longer appear in that customer''s account.'));
+    end if;
+    if removed_points > 0 and exists (select 1 from public.loyalty_ledger l where l.customer_id = c.id and l.points < 0 and l.id <> all(v_ledger)) then
+      warnings := warnings || jsonb_build_array(jsonb_build_object('code', 'points_spent_elsewhere', 'rows', 1,
+        'message', c.customer_code || ' has spent or lost points on other records. The balance stays at or above zero after this deletion, but part of the removed points may already have been used.'));
+    end if;
+    looks := private.synthetic_looks_synthetic(c.phone, c.email,
+      array(select au.email from public.customer_accounts ca join auth.users au on au.id = ca.user_id where ca.customer_id = c.id));
+    if not looks then any_unlooking := true; end if;
+    people := people || jsonb_build_array(jsonb_build_object('id', c.id, 'code', c.customer_code, 'name', c.full_name, 'action', 'keep', 'looks_synthetic', looks, 'reasons', reasons,
+      'orders', n_own, 'balance_points', balance, 'award_points', removed_points));
+  end loop;
+
+  scope := private.synthetic_scope(v_cust, v_orders, v_users, null, v_ledger);
+  blockers := blockers || (scope -> 'blockers');
+  fin := private.synthetic_financials(v_orders, v_ledger);
+  needs_ack := any_unlooking;
+
+  n_orders := cardinality(v_orders);
+  n_cust := cardinality(v_cust);
+  subject := case
+    when cardinality(v_sel_customers) = 1 and cardinality(v_sel_orders) = 0 then 'CUSTOMER ' || (select cu.customer_code from public.customers cu where cu.id = v_cust[1])
+    when cardinality(v_sel_customers) = 0 and cardinality(v_sel_orders) = 1 then 'ORDER ' || (select o.order_ref from public.orders o where o.id = v_orders[1])
+    when n_cust = 0 then n_orders || case when n_orders = 1 then ' ORDER' else ' ORDERS' end
+    when n_orders = 0 then n_cust || case when n_cust = 1 then ' CUSTOMER' else ' CUSTOMERS' end
+    else n_orders || case when n_orders = 1 then ' ORDER ' else ' ORDERS ' end || n_cust || case when n_cust = 1 then ' CUSTOMER' else ' CUSTOMERS' end end;
+  phrase := 'DELETE ' || case when needs_ack then 'NON-SYNTHETIC ' else '' end || subject;
+
+  -- what each historical import loses (and keeps): a removal never needs the whole import to go
+  imports := coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'batch_id', b.id, 'label', b.source_label, 'status', b.status,
+             'orders_removed', (select count(*) from private.historical_orders h where h.batch_id = b.id and h.order_id = any(v_orders)),
+             'orders_remaining', (select count(*) from private.historical_orders h where h.batch_id = b.id and h.order_id <> all(v_orders)),
+             'customers_removed', (select count(*) from private.historical_customers hc where hc.batch_id = b.id and hc.customer_id = any(v_cust)),
+             'customers_remaining', (select count(*) from private.historical_customers hc where hc.batch_id = b.id and hc.customer_id <> all(v_cust)),
+             'rows_removed', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and (r.order_id = any(v_orders) or r.group_id = any(v_groups))),
+             'rows_remaining', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and not (coalesce(r.order_id = any(v_orders), false) or coalesce(r.group_id = any(v_groups), false))),
+             'groups_removed', (select count(*) from private.historical_import_groups g where g.batch_id = b.id and g.id = any(v_groups))) order by b.created_at, b.id)
+    from private.historical_import_batches b
+    where b.id in (
+      select h.batch_id from private.historical_orders h where h.order_id = any(v_orders)
+      union select hc.batch_id from private.historical_customers hc where hc.customer_id = any(v_cust)
+      union select r.batch_id from private.historical_import_rows r where r.order_id = any(v_orders) or r.group_id = any(v_groups)
+      union select g.batch_id from private.historical_import_groups g where g.id = any(v_groups))), '[]'::jsonb);
+
+  ids := jsonb_build_object('customers', to_jsonb(v_cust), 'affected', to_jsonb(v_affected), 'orders', to_jsonb(v_orders), 'users', to_jsonb(v_users),
+                            'ledger', to_jsonb(v_ledger), 'awards', '[]'::jsonb);
+  fp := md5(jsonb_build_object('v', 1, 'kind', 'selection', 'ids', ids, 'tables', scope -> 'tables', 'needs_ack', needs_ack, 'people', people, 'accounts', accounts,
+                               'imports', imports, 'warnings', warnings)::text);
+
+  audit_ids := array(select x::text from unnest(v_affected) x) || array(select x::text from unnest(v_orders) x)
+               || array(select p.id::text from public.payments p where p.order_id = any(v_orders));
+  return jsonb_build_object(
+    'kind', 'selection',
+    'target', jsonb_build_object('customers_selected', cardinality(v_sel_customers), 'orders_selected', cardinality(v_sel_orders), 'orders_total', n_orders, 'customers_total', n_cust),
+    'ids', ids,
+    'customers', people,
+    'customers_deleted', n_cust,
+    'customers_kept', cardinality(v_kept),
+    'accounts', accounts,
+    'orders_total', n_orders,
+    'orders', coalesce((select jsonb_agg(jsonb_build_object('order_ref', o.order_ref, 'status', o.status, 'origin', o.origin, 'customer_code', cu.customer_code, 'customer_name', cu.full_name,
+                          'completed_at', o.completed_at, 'total_minor', o.total_minor, 'net_payable_minor', o.net_payable_minor, 'paid_minor', o.amount_paid_minor,
+                          'items', (select count(*) from public.order_items i where i.order_id = o.id),
+                          'payments', (select count(*) from public.payments p where p.order_id = o.id),
+                          'with_customer', o.customer_id = any(v_cust)) order by o.created_at, o.id)
+                        from (select * from public.orders where id = any(v_orders) order by created_at, id limit 100) o join public.customers cu on cu.id = o.customer_id), '[]'::jsonb),
+    'imports', imports,
+    'audit_imports', coalesce((select jsonb_agg(e - 'label') from jsonb_array_elements(imports) e), '[]'::jsonb),
+    'financials', fin,
+    'loyalty', jsonb_build_object('entries', cardinality(v_ledger), 'points_net', (fin ->> 'loyalty_points_net')::bigint,
+                                  'points_awarded', (fin ->> 'loyalty_points_awarded')::bigint, 'points_deducted', (fin ->> 'loyalty_points_deducted')::bigint),
+    'scope', scope,
+    'audit', jsonb_build_object(
+      'entries_kept', (select count(*) from private.audit_log a where a.entity_id = any(audit_ids)),
+      'entries_with_typed_text', (select count(*) from private.audit_log a where a.entity_id = any(audit_ids) and (a.details ? 'reason' or a.details ? 'file_name'))),
+    'blockers', blockers,
+    'warnings', warnings,
+    'needs_ack', needs_ack,
+    'confirm_phrase', phrase,
+    'fingerprint', fp,
+    'can_execute', jsonb_array_length(blockers) = 0);
+end;
+$$;
+revoke all on function private.synthetic_plan_selection(uuid[], uuid[]) from public;
+
+-- ---------------------------------------------------------------------------------------------------------------
 -- 9. The execution. ONE transaction (the caller's), all of it or none of it.
 -- ---------------------------------------------------------------------------------------------------------------
-create or replace function private.synthetic_execute(p_kind text, p_target uuid, p_fingerprint text, p_confirm text, p_ack boolean)
+create or replace function private.synthetic_run(p_kind text, p_target uuid, p_customers uuid[], p_orders uuid[], p_fingerprint text, p_confirm text, p_ack boolean)
 returns jsonb
 language plpgsql
 volatile
@@ -775,6 +1048,11 @@ declare
   all_ledger uuid[];
   balances_before jsonb;
   balances_after jsonb;
+  remainder_before jsonb;
+  remainder_after jsonb;
+  kept_rows_before text;
+  kept_rows_after text;
+  extra jsonb;
   kept jsonb := '[]'::jsonb;
   k text;
   fk text;
@@ -784,7 +1062,7 @@ declare
   summary jsonb;
 begin
   perform private.synthetic_cleanup_guard();
-  if p_kind not in ('customer', 'batch') then
+  if p_kind not in ('customer', 'batch', 'selection') then
     raise exception 'unknown cleanup kind' using errcode = '22023';
   end if;
   -- ONE cleanup at a time, in the whole database: a second one does not wait, it is told.
@@ -800,7 +1078,8 @@ begin
   end;
 
   -- the impact, recomputed UNDER the lock: nobody can change these tables until this transaction ends
-  plan := case p_kind when 'customer' then private.synthetic_plan_customer(p_target) else private.synthetic_plan_batch(p_target) end;
+  plan := case p_kind when 'customer' then private.synthetic_plan_customer(p_target) when 'batch' then private.synthetic_plan_batch(p_target)
+                      else private.synthetic_plan_selection(p_customers, p_orders) end;
   if jsonb_array_length(plan -> 'blockers') > 0 then
     raise exception 'this cleanup is blocked: %', (select string_agg(distinct e ->> 'message', ' | ') from jsonb_array_elements(plan -> 'blockers') e) using errcode = '55000';
   end if;
@@ -826,6 +1105,10 @@ begin
   trig_before := private.synthetic_trigger_state();
   orphans_before := private.synthetic_orphan_counts();
   unrelated_before := private.synthetic_unrelated_digest(v_affected, v_orders, v_users);
+  -- and every row of every listed table that is NOT being deleted (the part of an import that stays, the other orders of a profile that stays, ...)
+  remainder_before := private.synthetic_remainder_digest(v_customers, v_orders, v_users, v_batch, v_ledger);
+  select coalesce(md5(string_agg(md5(to_jsonb(cu)::text), ',' order by cu.id)), '') into kept_rows_before
+    from public.customers cu where cu.id = any(v_affected) and cu.id <> all(v_customers);
   all_orders := array(select o.id from public.orders o);
   all_ledger := array(select l.id from public.loyalty_ledger l);
   totals_before := private.synthetic_financials(all_orders, all_ledger);
@@ -897,6 +1180,17 @@ begin
     select string_agg(x.key, ', ') into bad from jsonb_each_text(unrelated_before) x where unrelated_after ->> x.key is distinct from x.value;
     raise exception 'an unrelated record changed (%). Everything was rolled back.', bad using errcode = '55000';
   end if;
+  remainder_after := private.synthetic_remainder_digest(v_customers, v_orders, v_users, v_batch, v_ledger);
+  if remainder_after is distinct from remainder_before then
+    select string_agg(x.key, ', ') into bad from jsonb_each_text(remainder_before) x where remainder_after ->> x.key is distinct from x.value;
+    raise exception 'an unrelated record changed (%). Everything was rolled back.', bad using errcode = '55000';
+  end if;
+  -- a profile that stays is the same profile: its own row is untouched (only its points balance moves, by exactly the removed entries, checked next)
+  select coalesce(md5(string_agg(md5(to_jsonb(cu)::text), ',' order by cu.id)), '') into kept_rows_after
+    from public.customers cu where cu.id = any(v_affected) and cu.id <> all(v_customers);
+  if kept_rows_after is distinct from kept_rows_before then
+    raise exception 'a customer profile that stays was changed. Everything was rolled back.' using errcode = '55000';
+  end if;
   -- profiles that stay: balance after = balance before - the awards that were removed (exactly)
   select coalesce(jsonb_object_agg(x.id::text, x.bal), '{}'::jsonb) into balances_after
     from (select cu.id, coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = cu.id), 0) as bal
@@ -917,18 +1211,41 @@ begin
   end loop;
   reporting := jsonb_build_object('before', totals_before, 'removed', removed, 'after', totals_after);
 
+  extra := case when p_kind = 'selection'
+                then jsonb_build_object('customers_selected', plan #> '{target,customers_selected}', 'orders_selected', plan #> '{target,orders_selected}', 'imports', plan -> 'audit_imports')
+                else '{}'::jsonb end;
   summary := jsonb_build_object('kind', p_kind, 'fingerprint', plan ->> 'fingerprint', 'rows_deleted', (select coalesce(sum((e ->> 'rows')::bigint), 0) from jsonb_array_elements(deleted) e),
                                 'tables', jsonb_array_length(deleted), 'orders', cardinality(v_orders), 'customers_deleted', cardinality(v_customers),
                                 'customers_kept', cardinality(v_affected) - cardinality(v_customers), 'accounts_deleted', cardinality(v_users),
                                 'revenue_minor', removed ->> 'recognised_revenue_minor', 'cost_minor', removed ->> 'direct_cost_minor', 'profit_minor', removed ->> 'profit_minor',
                                 'points_removed', removed ->> 'loyalty_points_net');
   -- the audit evidence: identifiers and counts only. No name, phone number or address of anyone.
-  perform private.audit('synthetic_cleanup.' || p_kind || '_deleted', case p_kind when 'customer' then 'customer' else 'import_batch' end, p_target::text, summary);
+  perform private.audit('synthetic_cleanup.' || p_kind || '_deleted', case p_kind when 'customer' then 'customer' when 'batch' then 'import_batch' else 'selection' end,
+                        coalesce(p_target::text, left(plan ->> 'fingerprint', 32)), summary || extra);
 
-  return jsonb_build_object('ok', true, 'kind', p_kind, 'summary', summary, 'deleted', deleted,
+  return jsonb_build_object('ok', true, 'kind', p_kind, 'summary', summary || extra, 'deleted', deleted,
     'verification', jsonb_build_object('rows_match_preview', true, 'selected_rows_remaining', 0, 'new_orphans', 0, 'guards_restored', true,
                                        'unrelated_unchanged', true, 'unrelated_tables_checked', (select jsonb_agg(x order by x) from jsonb_object_keys(unrelated_after) x),
+                                       'remainder_tables_checked', (select count(*) from jsonb_object_keys(remainder_after)), 'kept_profile_rows_unchanged', true,
                                        'kept_profiles', kept, 'reporting', reporting));
+end;
+$$;
+revoke all on function private.synthetic_run(text, uuid, uuid[], uuid[], text, text, boolean) from public;
+
+-- The original executor, now a thin wrapper: one customer or one whole import batch, exactly as before (the same plan, the same checks, the same answer).
+create or replace function private.synthetic_execute(p_kind text, p_target uuid, p_fingerprint text, p_confirm text, p_ack boolean)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.synthetic_cleanup_guard();
+  if p_kind not in ('customer', 'batch') then
+    raise exception 'unknown cleanup kind' using errcode = '22023';
+  end if;
+  return private.synthetic_run(p_kind, p_target, '{}'::uuid[], '{}'::uuid[], p_fingerprint, p_confirm, p_ack);
 end;
 $$;
 revoke all on function private.synthetic_execute(text, uuid, text, text, boolean) from public;
@@ -945,7 +1262,8 @@ set search_path = ''
 as $$
 begin
   perform private.require_permission('synthetic.cleanup');
-  return jsonb_build_object('installed', true, 'enabled', coalesce((select e.enabled from private.synthetic_environment e where e.singleton and e.kind = 'synthetic_dev'), false));
+  return jsonb_build_object('installed', true, 'enabled', coalesce((select e.enabled from private.synthetic_environment e where e.singleton and e.kind = 'synthetic_dev'), false),
+                            'selection', true);
 end;
 $$;
 
@@ -999,13 +1317,40 @@ begin
 end;
 $$;
 
+-- The Customers and Orders pages: a preview and a deletion of a SELECTION (any mix of customers and orders, at most 500 of each).
+create or replace function admin.synthetic_selection_preview(p_customer_ids uuid[], p_order_ids uuid[])
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform private.synthetic_cleanup_guard();
+  return private.synthetic_plan_selection(p_customer_ids, p_order_ids) - 'ids';
+end;
+$$;
+
+create or replace function admin.synthetic_selection_delete(p_customer_ids uuid[], p_order_ids uuid[], p_fingerprint text, p_confirm text, p_ack_non_synthetic boolean default false)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  return private.synthetic_run('selection', null, p_customer_ids, p_order_ids, p_fingerprint, p_confirm, p_ack_non_synthetic);
+end;
+$$;
+
 do $grants$
 declare
   f text;
 begin
   foreach f in array array[
     'admin.synthetic_cleanup_status()', 'admin.synthetic_customer_preview(uuid)', 'admin.synthetic_batch_preview(uuid)',
-    'admin.synthetic_customer_delete(uuid, text, text, boolean)', 'admin.synthetic_batch_delete(uuid, text, text, boolean)'] loop
+    'admin.synthetic_customer_delete(uuid, text, text, boolean)', 'admin.synthetic_batch_delete(uuid, text, text, boolean)',
+    'admin.synthetic_selection_preview(uuid[], uuid[])', 'admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)'] loop
     execute format('revoke all on function %s from public, anon, service_role', f);
     execute format('grant execute on function %s to authenticated, m1_staff_gateway', f);
   end loop;
@@ -1036,7 +1381,8 @@ begin
   end if;
   foreach f in array array[
     'admin.synthetic_cleanup_status()', 'admin.synthetic_customer_preview(uuid)', 'admin.synthetic_batch_preview(uuid)',
-    'admin.synthetic_customer_delete(uuid, text, text, boolean)', 'admin.synthetic_batch_delete(uuid, text, text, boolean)'] loop
+    'admin.synthetic_customer_delete(uuid, text, text, boolean)', 'admin.synthetic_batch_delete(uuid, text, text, boolean)',
+    'admin.synthetic_selection_preview(uuid[], uuid[])', 'admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)'] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('service_role', f, 'execute') or not has_function_privilege('m1_staff_gateway', f, 'execute') then
       raise exception '% has the wrong privileges', f;
     end if;
@@ -1044,7 +1390,7 @@ begin
       raise exception '% must be security definer', f;
     end if;
   end loop;
-  foreach f in array array['admin.synthetic_cleanup_status()', 'admin.synthetic_customer_preview(uuid)', 'admin.synthetic_batch_preview(uuid)'] loop
+  foreach f in array array['admin.synthetic_cleanup_status()', 'admin.synthetic_customer_preview(uuid)', 'admin.synthetic_batch_preview(uuid)', 'admin.synthetic_selection_preview(uuid[], uuid[])'] loop
     if (select provolatile from pg_proc where oid = f::regprocedure) <> 's' then
       raise exception '% must be STABLE (a preview can never write)', f;
     end if;

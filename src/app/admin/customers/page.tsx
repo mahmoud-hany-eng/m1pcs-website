@@ -2,9 +2,12 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { CustomersPager } from "@/components/admin/customers-pager";
 import { CustomersToolbar } from "@/components/admin/customers-toolbar";
+import { DeletionHost, RowDelete, RowSelect, ScopeGuard, SelectModeButton, SelectPageBox, SelectableRegion, SelectionBar } from "@/components/admin/selection/controls";
 import { DataTable, LinkButton, Money, Section, type Column } from "@/components/admin/ui";
 import { GROUP_LABELS, PAGE_SIZE, isSpendSort, parseCustomersListQuery, summaryText } from "@/lib/staff/customers-list";
 import { formatDay, sourceLabel } from "@/lib/staff/format";
+import { deletionControlsAvailable } from "@/lib/staff/deletion-controls";
+import { customersScopeKey } from "@/lib/staff/selection";
 import { requireStaff } from "@/lib/staff/session";
 import type { CustomerListEntry } from "@/lib/staff/types";
 
@@ -16,6 +19,9 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const query = parseCustomersListQuery(await searchParams, { canSeeSpend: can("orders.read") });
   const page = await api.listCustomersPage({ search: query.q || null, sort: query.sort, page: query.page, pageSize: PAGE_SIZE });
   const showSpend = isSpendSort(page.sort) && page.can_see_spend;
+  // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
+  const deletable = await deletionControlsAvailable({ api, can });
+  const pageIds = page.rows.map((r) => r.id);
   // The default sort shows two quiet headings inside the one table; every other sort is one combined list with none.
   const grouped = page.sort === "historical_first";
 
@@ -32,6 +38,22 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     { key: "since", header: "Since", cell: (r) => formatDay(r.customer_since) },
   ];
 
+  const table = (
+    <DataTable
+      rows={page.rows}
+      rowKey={(r) => r.id}
+      rowHref={(r) => `/admin/customers/${r.id}`}
+      empty={query.q ? "No customer matches that search." : "No customers yet."}
+      columns={columns}
+      // Eight columns (with Total spent) need the room of a desktop; below 1280px that sort shows one card per customer, like the Orders page. The default keeps its table from 768px.
+      cardsBelow={showSpend ? "xl" : "md"}
+      groupOf={grouped ? (r) => (r.is_historical ? { key: "historical", label: GROUP_LABELS.historical } : { key: "website", label: GROUP_LABELS.website }) : undefined}
+      rowSelect={deletable ? (r) => <RowSelect kind="customers" id={r.id} label={`${r.full_name} (${r.customer_code})`} /> : undefined}
+      selectHeader={deletable ? <SelectPageBox kind="customers" pageIds={pageIds} /> : undefined}
+      rowActions={deletable ? (r) => <RowDelete kind="customers" id={r.id} label={`${r.full_name} (${r.customer_code})`} /> : undefined}
+    />
+  );
+
   return (
     <AdminShell
       active="customers"
@@ -40,23 +62,24 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       title="Customers"
       description="Search by name, code, phone or email."
       previewLabel={process.env.CUSTOMER_ACCOUNTS_PREVIEW_LABEL?.slice(0, 160) ?? null}
-      actions={can("customers.manage") ? <LinkButton href="/admin/customers/new" variant="red">New customer</LinkButton> : undefined}
+      actions={
+        deletable || can("customers.manage") ? (
+          <>
+            {deletable ? <SelectModeButton kind="customers" /> : null}
+            {can("customers.manage") ? <LinkButton href="/admin/customers/new" variant="red">New customer</LinkButton> : null}
+          </>
+        ) : undefined
+      }
     >
       <Section title={query.q ? `Results for “${query.q}”` : "All customers"} aside={<span className="text-xs text-text-muted" data-testid="customers-summary">{summaryText(page)}</span>}>
         <div className="mb-4">
           <CustomersToolbar query={query} canSeeSpend={page.can_see_spend} />
         </div>
-        <DataTable
-          rows={page.rows}
-          rowKey={(r) => r.id}
-          rowHref={(r) => `/admin/customers/${r.id}`}
-          empty={query.q ? "No customer matches that search." : "No customers yet."}
-          columns={columns}
-          // Eight columns (with Total spent) need the room of a desktop; below 1280px that sort shows one card per customer, like the Orders page. The default keeps its table from 768px.
-          cardsBelow={showSpend ? "xl" : "md"}
-          groupOf={grouped ? (r) => (r.is_historical ? { key: "historical", label: GROUP_LABELS.historical } : { key: "website", label: GROUP_LABELS.website }) : undefined}
-        />
+        {deletable ? <ScopeGuard kind="customers" scope={customersScopeKey(query)} /> : null}
+        {deletable ? <SelectionBar kind="customers" pageIds={pageIds} total={page.total} filters={{ q: query.q }} /> : null}
+        {deletable ? <SelectableRegion kind="customers">{table}</SelectableRegion> : table}
         <CustomersPager query={query} page={page} />
+        {deletable ? <DeletionHost kind="customers" /> : null}
       </Section>
     </AdminShell>
   );

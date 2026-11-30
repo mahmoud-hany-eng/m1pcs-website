@@ -10,13 +10,19 @@ import "server-only";
  *      the impact, the confirmation phrase and every decision are the DATABASE's, recomputed under a lock;
  *   4. calls ONE function through the staff gateway, which authorizes again in PostgreSQL (permission, second factor, enabled marker);
  *   5. answers with a fixed sentence or a business-rule message written for staff, never a raw database error.
- * There is no bulk action, no "delete all" and no way to name a table, a column or a set of ids: one customer or one import batch per call.
+ * There is no "delete all" and no way to name a table or a column. The Customers and Orders pages (PLAT-0010) add three more actions, with the same five rules: a PREVIEW of a
+ * selection (read only), a RESOLVER that turns "select all matching" into an explicit list of ids (read only: it only reads the same list the page shows), and the
+ * DELETION of a selection, which names its ids explicitly (at most 500 customers and 500 orders), carries the preview's fingerprint and the typed words, and is
+ * recomputed, checked and done in ONE transaction by the database: all of it or none of it.
  */
 import { revalidatePath } from "next/cache";
 import { requireStaff, type StaffContext } from "./session";
 import { echoValues, type StaffFormState } from "./form-state";
 import { DENIED, failureState } from "./outcomes";
-import { GATE_MESSAGE, SYNTHETIC_CLEANUP_PERMISSION, describeResult, readDeletionForm, syntheticCleanupGate } from "./synthetic-cleanup";
+import { GATE_MESSAGE, SYNTHETIC_CLEANUP_PERMISSION, describeResult, readDeletionForm, readSelectionDeletionForm, syntheticCleanupGate, type CleanupPreview } from "./synthetic-cleanup";
+import { cleanSelection, MAX_SELECTION, RESOLVE_PAGE_SIZE } from "./selection";
+import { parseCustomersListQuery } from "./customers-list";
+import { ORDER_STATUS_OPTIONS, parseOrdersListQuery } from "./orders-list";
 
 const BAD_FORM: StaffFormState = { status: "error", message: "The form was incomplete. Nothing was deleted." };
 
@@ -56,6 +62,85 @@ export async function deleteImportBatchAction(_previous: StaffFormState, formDat
   return run(`/admin/test-data/batches/${form?.id ?? ""}`, formData, async ({ api }) => {
     if (!form) return BAD_FORM;
     const result = await api.syntheticBatchDelete(form.id, form.fingerprint, form.typed, form.acknowledge);
+    refreshEverything();
+    return { status: "success", ...describeResult(result) };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// The Customers and Orders pages: select, preview, delete
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+export type SelectionPreviewState = { ok: true; preview: CleanupPreview } | { ok: false; message: string };
+export type ResolveMatchingState = { ok: true; ids: string[]; total: number } | { ok: false; message: string };
+
+const BAD_SELECTION = `The selection was empty or too large. At most ${MAX_SELECTION} customers and ${MAX_SELECTION} orders can be deleted at once.`;
+
+/** The same four checks as `run()`, for the two read-only actions that answer with data instead of a form state. */
+async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: StaffContext) => Promise<T>): Promise<T | { ok: false; message: string }> {
+  const ctx = await requireStaff(nextPath);
+  const gate = syntheticCleanupGate(process.env);
+  if (!gate.available) return { ok: false, message: GATE_MESSAGE[gate.reason] };
+  if (!ctx.can(SYNTHETIC_CLEANUP_PERMISSION)) return { ok: false, message: DENIED };
+  try {
+    return await work(ctx);
+  } catch (error) {
+    const failed = failureState(error);
+    return { ok: false, message: failed.status === "error" && failed.message ? failed.message : "Something went wrong. Nothing was changed." };
+  }
+}
+
+/** What deleting these customers and orders would do, exactly. Read only: nothing is changed by asking. */
+export async function previewSelectionAction(customerIds: unknown, orderIds: unknown): Promise<SelectionPreviewState> {
+  return guarded("/admin/customers", async ({ api }) => {
+    const ids = cleanSelection(customerIds, orderIds);
+    if (!ids) return { ok: false as const, message: BAD_SELECTION };
+    return { ok: true as const, preview: await api.syntheticSelectionPreview(ids.customers, ids.orders) };
+  });
+}
+
+const CUSTOMER_FILTER_KEYS = ["q"] as const;
+const ORDER_FILTER_KEYS = ["q", "status", "year", "month", "from", "to"] as const;
+const TOO_MANY = (total: number) => `${total.toLocaleString("en-US")} records match. At most ${MAX_SELECTION} can be selected at once: narrow the search or the filters first.`;
+
+/**
+ * "Select all N matching": the ids of EVERY record the list shows for this search and these filters, read page by page through the same database function the page uses (so the
+ * two can never disagree), and handed back as an explicit list. Nothing is selected by a rule: the browser holds these ids, shows how many there are, and the deletion names them.
+ */
+export async function resolveMatchingAction(kind: unknown, filters: unknown): Promise<ResolveMatchingState> {
+  return guarded(kind === "orders" ? "/admin/orders" : "/admin/customers", async ({ api, can }) => {
+    if ((kind !== "customers" && kind !== "orders") || typeof filters !== "object" || filters === null) return { ok: false as const, message: "That request was not understood. Nothing was selected." };
+    const keys: readonly string[] = kind === "customers" ? CUSTOMER_FILTER_KEYS : ORDER_FILTER_KEYS;
+    const raw: Record<string, string> = {};
+    for (const [key, value] of Object.entries(filters as Record<string, unknown>)) if (keys.includes(key) && typeof value === "string" && value.length <= 120) raw[key] = value;
+
+    type PageOf = { total: number; pages: number; rows: { id: string }[] };
+    let fetchPage: (page: number) => Promise<PageOf>;
+    if (kind === "customers") {
+      const query = parseCustomersListQuery(raw, { canSeeSpend: can("orders.read") });
+      fetchPage = (page) => api.listCustomersPage({ search: query.q || null, sort: "oldest", page, pageSize: RESOLVE_PAGE_SIZE });
+    } else {
+      const { query, error } = parseOrdersListQuery(raw, ORDER_STATUS_OPTIONS.map(([code]) => code), { canSeeFinance: can("finance.read") });
+      if (error) return { ok: false as const, message: error };
+      fetchPage = (page) =>
+        api.listOrdersOverview({ search: query.q || null, status: query.status || null, year: query.year, month: query.month, from: query.from, to: query.to, sort: "oldest", page, pageSize: RESOLVE_PAGE_SIZE });
+    }
+    const first = await fetchPage(1);
+    if (first.total === 0) return { ok: false as const, message: "Nothing matches, so nothing was selected." };
+    if (first.total > MAX_SELECTION) return { ok: false as const, message: TOO_MANY(first.total) };
+    const ids = new Set(first.rows.map((row) => row.id));
+    for (let page = 2; page <= first.pages; page += 1) for (const row of (await fetchPage(page)).rows) ids.add(row.id);
+    // The list can change between two page reads (a record added or removed): then the number would not be true, so nothing is selected.
+    if (ids.size !== first.total) return { ok: false as const, message: "The list changed while it was being read. Nothing was selected; try again." };
+    return { ok: true as const, ids: [...ids], total: first.total };
+  });
+}
+
+/** Permanently deletes the selection the person previewed and confirmed. All of it or none of it. */
+export async function deleteSelectionAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const form = readSelectionDeletionForm(formData);
+  return run("/admin/customers", formData, async ({ api }) => {
+    if (!form) return BAD_FORM;
+    const result = await api.syntheticSelectionDelete(form.customers, form.orders, form.fingerprint, form.typed, form.acknowledge);
     refreshEverything();
     return { status: "success", ...describeResult(result) };
   });

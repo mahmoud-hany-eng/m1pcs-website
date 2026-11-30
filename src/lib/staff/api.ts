@@ -117,6 +117,10 @@ export function staffApi(staff: VerifiedStaff) {
       call<CleanupResult>("synthetic_customer_delete", [customerId, fingerprint, confirmation, acknowledgeNonSynthetic]),
     syntheticBatchDelete: (batchId: string, fingerprint: string, confirmation: string, acknowledgeNonSynthetic: boolean) =>
       call<CleanupResult>("synthetic_batch_delete", [batchId, fingerprint, confirmation, acknowledgeNonSynthetic]),
+    // The Customers and Orders pages: one combined plan for the ticked customers and orders (PLAT-0010).
+    syntheticSelectionPreview: (customerIds: readonly string[], orderIds: readonly string[]) => call<CleanupPreview>("synthetic_selection_preview", [customerIds, orderIds]),
+    syntheticSelectionDelete: (customerIds: readonly string[], orderIds: readonly string[], fingerprint: string, confirmation: string, acknowledgeNonSynthetic: boolean) =>
+      call<CleanupResult>("synthetic_selection_delete", [customerIds, orderIds, fingerprint, confirmation, acknowledgeNonSynthetic]),
     // The idempotency key is chosen once per intended action and reused by every retry of it: a repeat returns the same order.
     createOrder: async (customerId: string, items: readonly NewOrderItem[], deliveryMethod: string | null, deliveryAddress: string | null, idempotencyKey: string): Promise<KeyedResult> => {
       const { value, replayed } = await staffCallMeta<string>(staff, "create_order", [customerId, JSON.stringify(items), deliveryMethod, deliveryAddress, idempotencyKey]);

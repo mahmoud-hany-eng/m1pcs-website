@@ -14,6 +14,7 @@
  * enabled, and the permission synthetic.cleanup is owner-only with a second factor). A static test proves no migration can carry the tool anywhere.
  */
 import { formatQar } from "@/lib/platform/money";
+import { cleanSelection } from "./selection";
 import { isUuid } from "./validation";
 
 export type EnvSource = Readonly<Record<string, string | undefined>>;
@@ -82,7 +83,10 @@ export interface CleanupCustomerLine {
   looks_synthetic: boolean;
   reasons: string[];
   balance_points?: number;
+  /** For a profile that stays: the net points of the loyalty entries that leave with the orders removed from it (can be negative when points had been spent on them). */
   award_points?: number;
+  /** How many orders of this customer are involved (deleted with it, or removed from a profile that stays). */
+  orders?: number;
 }
 export interface CleanupAccountLine {
   user_id: string;
@@ -103,6 +107,9 @@ export interface CleanupOrderLine {
   paid_minor?: number;
   items?: number;
   payments?: number;
+  customer_name?: string;
+  /** True when the order is deleted because its customer was selected (it was not ticked on its own). */
+  with_customer?: boolean;
 }
 export interface CleanupFinancials {
   orders: number;
@@ -122,9 +129,46 @@ export interface CleanupFinancials {
   loyalty_points_awarded: number;
   loyalty_points_deducted: number;
 }
+/** What a deletion does to ONE historical import: how much of it leaves and how much stays. A removal never needs the whole import to go. */
+export interface CleanupImportEffect {
+  batch_id: string;
+  label?: string | null;
+  status: string;
+  orders_removed: number;
+  orders_remaining: number;
+  customers_removed: number;
+  customers_remaining: number;
+  rows_removed: number;
+  rows_remaining: number;
+  groups_removed: number;
+}
+/** Something to know before confirming that does not block (for example: a profile that stays is linked to a sign-in account). */
+export interface CleanupWarning {
+  code: string;
+  message: string;
+  rows: number;
+}
 export interface CleanupPreview {
-  kind: "customer" | "batch";
-  target: { id: string; code?: string; name?: string; phone_masked?: string | null; email_masked?: string | null; source?: string; created_at: string; label?: string; status?: string; committed_at?: string | null };
+  kind: "customer" | "batch" | "selection";
+  target: {
+    id?: string;
+    code?: string;
+    name?: string;
+    phone_masked?: string | null;
+    email_masked?: string | null;
+    source?: string;
+    created_at?: string;
+    label?: string;
+    status?: string;
+    committed_at?: string | null;
+    /** A selection: how many customers and orders were ticked, and how many orders and customers the plan deletes in all. */
+    customers_selected?: number;
+    orders_selected?: number;
+    orders_total?: number;
+    customers_total?: number;
+  };
+  warnings?: CleanupWarning[];
+  imports?: CleanupImportEffect[];
   customers: CleanupCustomerLine[];
   customers_deleted?: number;
   customers_kept?: number;
@@ -132,7 +176,7 @@ export interface CleanupPreview {
   orders_total: number;
   orders: CleanupOrderLine[];
   financials: CleanupFinancials;
-  loyalty: { balance_points?: number; entries?: number; awards?: number; points_awarded?: number };
+  loyalty: { balance_points?: number; entries?: number; awards?: number; points_awarded?: number; points_net?: number; points_deducted?: number };
   scope: { tables: CleanupTableRow[]; blockers: CleanupBlocker[]; guards: CleanupGuard[] };
   audit: { entries_kept: number; entries_with_typed_text: number };
   blockers: CleanupBlocker[];
@@ -143,7 +187,7 @@ export interface CleanupPreview {
 }
 export interface CleanupResult {
   ok: true;
-  kind: "customer" | "batch";
+  kind: "customer" | "batch" | "selection";
   summary: {
     kind: string;
     fingerprint: string;
@@ -157,6 +201,9 @@ export interface CleanupResult {
     cost_minor: string;
     profit_minor: string;
     points_removed: string;
+    orders_selected?: number;
+    customers_selected?: number;
+    imports?: Omit<CleanupImportEffect, "label">[];
   };
   deleted: { table: string; label: string; rows: number }[];
   verification: {
@@ -167,12 +214,16 @@ export interface CleanupResult {
     unrelated_unchanged: boolean;
     unrelated_tables_checked: string[];
     kept_profiles: { code: string; balance_before: number; awards_removed: number; balance_after: number }[];
+    remainder_tables_checked?: number;
+    kept_profile_rows_unchanged?: boolean;
     reporting: { before: CleanupFinancials; removed: CleanupFinancials; after: CleanupFinancials };
   };
 }
 export interface CleanupStatus {
   installed: boolean;
   enabled: boolean;
+  /** The installed version has the selection functions (the Customers and Orders pages' Select and Delete). Absent on an earlier install. */
+  selection?: boolean;
 }
 
 const qar = (minor: number): string => formatQar(minor);
@@ -188,13 +239,21 @@ export function describeResult(result: CleanupResult): { message: string; detail
   const details: string[] = [];
   details.push(`${plural(s.rows_deleted, "row was", "rows were")} permanently deleted from ${plural(s.tables, "table", "tables")}, in one step: all of it or none of it.`);
   details.push(`${plural(s.orders, "order", "orders")}, ${plural(s.customers_deleted, "customer profile", "customer profiles")} and ${plural(s.accounts_deleted, "sign-in account", "sign-in accounts")} were removed.`);
-  if (s.customers_kept > 0) details.push(`${plural(s.customers_kept, "customer profile stays", "customer profiles stay")} because other records use them; only the imported orders and points were removed from them.`);
+  if (result.kind === "selection") {
+    if (s.customers_kept > 0) details.push(`${plural(s.customers_kept, "customer profile stays", "customer profiles stay")}: only the selected ${s.customers_kept === 1 ? "order was" : "orders were"} removed from ${s.customers_kept === 1 ? "it" : "them"}. Every other order, payment and detail of ${s.customers_kept === 1 ? "that profile" : "those profiles"} is unchanged.`);
+    for (const effect of s.imports ?? []) {
+      details.push(`A historical import lost ${plural(effect.orders_removed, "order", "orders")} and ${plural(effect.customers_removed, "customer", "customers")}. The rest of it stays: ${plural(effect.orders_remaining, "order", "orders")} and ${plural(effect.customers_remaining, "customer", "customers")}.`);
+    }
+  } else if (s.customers_kept > 0) {
+    details.push(`${plural(s.customers_kept, "customer profile stays", "customer profiles stay")} because other records use them; only the imported orders and points were removed from them.`);
+  }
   details.push(
     `Reported revenue removed: ${qar(minorOf(s.revenue_minor))}. Direct costs removed: ${qar(minorOf(s.cost_minor))}. Profit removed: ${qar(minorOf(s.profit_minor))}. Loyalty points removed: ${minorOf(s.points_removed).toLocaleString("en-US")}.`,
   );
   if (v.rows_match_preview) details.push("Every table lost exactly the number of rows the preview promised, and none of the selected rows is left.");
   if (v.new_orphans === 0) details.push("No orphaned record was created: every link between records still points at a record that exists.");
   if (v.unrelated_unchanged) details.push(`Every unrelated record and loyalty balance is identical to what it was before (${plural(v.unrelated_tables_checked.length, "table", "tables")} compared).`);
+  if (v.remainder_tables_checked) details.push(`Every record of the ${plural(v.remainder_tables_checked, "table", "tables")} this tool can touch that was not selected is identical to what it was before.`);
   if (v.guards_restored) details.push("The protections that normally forbid deleting these records were switched back on, and their state was checked to be exactly as before.");
   if (v.reporting) details.push("The reporting totals add up: after = before - removed, for every figure.");
   for (const k of v.kept_profiles) details.push(`${k.code} stays: balance ${k.balance_before.toLocaleString("en-US")} before, ${k.awards_removed.toLocaleString("en-US")} imported points removed, ${k.balance_after.toLocaleString("en-US")} after.`);
@@ -241,4 +300,23 @@ export function readDeletionForm(formData: FormData, idName: string): DeletionFo
   const typed = field(formData, "typed_confirmation", 200);
   if (!id || !isUuid(id) || !fingerprint || !isFingerprint(fingerprint) || typed === null) return null;
   return { id, fingerprint, typed, acknowledge: formData.get("acknowledge") === "yes" };
+}
+
+/**
+ * What a SELECTION deletion form may carry: the ids ticked (repeated `customer_id` and `order_id` fields), the preview's fingerprint, the words typed and one
+ * acknowledgement. Anything malformed, empty or longer than the limit is refused before a database call; nothing here is trusted (the database recomputes everything).
+ */
+export interface SelectionDeletionForm {
+  customers: string[];
+  orders: string[];
+  fingerprint: string;
+  typed: string;
+  acknowledge: boolean;
+}
+export function readSelectionDeletionForm(formData: FormData): SelectionDeletionForm | null {
+  const ids = cleanSelection(formData.getAll("customer_id"), formData.getAll("order_id"));
+  const fingerprint = field(formData, "fingerprint", 64);
+  const typed = field(formData, "typed_confirmation", 200);
+  if (!ids || !fingerprint || !isFingerprint(fingerprint) || typed === null) return null;
+  return { customers: ids.customers, orders: ids.orders, fingerprint, typed, acknowledge: formData.get("acknowledge") === "yes" };
 }

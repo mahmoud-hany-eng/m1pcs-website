@@ -117,6 +117,9 @@ export interface Column<T> {
  * (the default) or, for a table with many columns that needs the room beside the dashboard's sidebar, from the extra-large width.
  */
 const TABLE_FROM = { md: "md:block", xl: "xl:block" } as const;
+/** The two optional columns: shown according to the `group/sel` region's `data-select` flag (see DataTable). Outside such a region both are simply shown. */
+const SELECT_CELL = "group-data-[select=off]/sel:hidden";
+const ACTIONS_CELL = "group-data-[select=on]/sel:hidden";
 const CARDS_UNTIL = { md: "md:hidden", xl: "xl:hidden" } as const;
 /**
  * `groupOf` is optional: when a table's rows come in groups (the Customers page's default sort), it names each row's group, and a small heading is drawn
@@ -130,6 +133,9 @@ export function DataTable<T>({
   empty,
   cardsBelow = "md",
   groupOf,
+  rowSelect,
+  selectHeader,
+  rowActions,
 }: {
   rows: readonly T[];
   columns: readonly Column<T>[];
@@ -138,6 +144,14 @@ export function DataTable<T>({
   empty: ReactNode;
   cardsBelow?: "md" | "xl";
   groupOf?: (row: T) => { key: string; label: string } | null;
+  /**
+   * Optional selection column (a checkbox in front of each row, a "select this page" box in the header) and optional actions column (a delete icon at the end of each row). Both are
+   * drawn by the caller; the table only gives them a place, in the table and on the phone card. Inside a `group/sel` region that carries `data-select="on"|"off"` the selection column is
+   * hidden while the page is not in selection mode and the actions column is hidden while it is, so a plain page keeps exactly the columns it always had.
+   */
+  rowSelect?: (row: T, view: "table" | "card") => ReactNode;
+  selectHeader?: ReactNode;
+  rowActions?: (row: T, view: "table" | "card") => ReactNode;
 }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   const primary = columns.find((c) => c.primary) ?? columns[0];
@@ -156,11 +170,22 @@ export function DataTable<T>({
         <table className="w-full min-w-[30rem] border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
+              {rowSelect ? (
+                <th scope="col" className={`${SELECT_CELL} w-10 border-b border-border px-3 py-2.5 text-left`}>
+                  <span className="sr-only">Select</span>
+                  {selectHeader}
+                </th>
+              ) : null}
               {columns.map((c) => (
                 <th key={c.key} scope="col" className={`border-b border-border px-3 py-2.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted ${c.align === "right" ? "text-right" : "text-left"}`}>
                   {c.header}
                 </th>
               ))}
+              {rowActions ? (
+                <th scope="col" className={`${ACTIONS_CELL} w-12 border-b border-border px-3 py-2.5`}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -172,7 +197,7 @@ export function DataTable<T>({
                     <tr data-group-row={heading.key}>
                       <th
                         scope="colgroup"
-                        colSpan={columns.length}
+                        colSpan={columns.length + (rowSelect ? 1 : 0) + (rowActions ? 1 : 0)}
                         data-group={heading.key}
                         className={`border-b border-border/60 px-3 pb-1.5 text-left text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted ${heading.first ? "pt-1" : "pt-5"}`}
                       >
@@ -181,6 +206,7 @@ export function DataTable<T>({
                     </tr>
                   ) : null}
                   <tr className="group">
+                    {rowSelect ? <td className={`${SELECT_CELL} border-b border-border/60 px-3 py-3 align-middle group-hover:bg-white/[0.03]`}>{rowSelect(row, "table")}</td> : null}
                     {columns.map((c, index) => (
                       <td key={c.key} className={`border-b border-border/60 px-3 py-3 align-middle text-text-secondary group-hover:bg-white/[0.03] ${c.align === "right" ? "text-right" : "text-left"}`}>
                         {index === 0 && rowHref ? (
@@ -192,6 +218,7 @@ export function DataTable<T>({
                         )}
                       </td>
                     ))}
+                    {rowActions ? <td className={`${ACTIONS_CELL} border-b border-border/60 px-3 py-3 text-right align-middle group-hover:bg-white/[0.03]`}>{rowActions(row, "table")}</td> : null}
                   </tr>
                 </Fragment>
               );
@@ -212,14 +239,18 @@ export function DataTable<T>({
                 </li>
               ) : null}
               <li className="rounded-glass-sm border border-border bg-white/[0.025] p-4">
-                <div className="mb-3 text-sm font-semibold text-white">
-                  {rowHref ? (
-                    <Link href={rowHref(row)} className="hover:text-accent">
-                      {primary.cell(row, "card")}
-                    </Link>
-                  ) : (
-                    primary.cell(row, "card")
-                  )}
+                <div className="mb-3 flex items-start gap-3">
+                  {rowSelect ? <div className={`${SELECT_CELL} -m-1 shrink-0`}>{rowSelect(row, "card")}</div> : null}
+                  <div className="min-w-0 flex-1 text-sm font-semibold text-white">
+                    {rowHref ? (
+                      <Link href={rowHref(row)} className="hover:text-accent">
+                        {primary.cell(row, "card")}
+                      </Link>
+                    ) : (
+                      primary.cell(row, "card")
+                    )}
+                  </div>
+                  {rowActions ? <div className={`${ACTIONS_CELL} -m-1 shrink-0`}>{rowActions(row, "card")}</div> : null}
                 </div>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                   {others.map((c) => (

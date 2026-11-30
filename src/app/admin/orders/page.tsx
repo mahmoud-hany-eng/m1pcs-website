@@ -4,38 +4,21 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { Badge, DataTable, LinkButton, Money, type Column } from "@/components/admin/ui";
 import { FinancialPerformance } from "@/components/admin/finance";
+import { DeletionHost, RowDelete, RowSelect, ScopeGuard, SelectModeButton, SelectPageBox, SelectableRegion, SelectionBar } from "@/components/admin/selection/controls";
 import { OrdersPager } from "@/components/admin/orders-pager";
 import { OrdersToolbar } from "@/components/admin/orders-toolbar";
 import { ReceiptsCell } from "@/components/admin/receipts";
 import { Notice } from "@/components/account/ui";
 import { parseReportParams } from "@/lib/staff/finance";
 import { formatDay } from "@/lib/staff/format";
-import { hasActiveFilters, ordersHiddenFields, ordersHref, parseOrdersListQuery, periodWords, summaryText } from "@/lib/staff/orders-list";
+import { hasActiveFilters, ORDER_STATUS_OPTIONS, ordersHiddenFields, ordersHref, parseOrdersListQuery, periodWords, summaryText } from "@/lib/staff/orders-list";
+import { deletionControlsAvailable } from "@/lib/staff/deletion-controls";
+import { ordersScopeKey } from "@/lib/staff/selection";
 import { settle } from "@/lib/staff/settle";
 import { requireStaff } from "@/lib/staff/session";
 import type { FinancialReport, OrdersOverview, OverviewOrderRow } from "@/lib/staff/types";
 
-// The filter lists every status an order can have, in the owner's order, then the two that only orders on the earlier workflow use.
-const STATUSES: [string, string][] = [
-  ["", "All statuses"],
-  ["pending_confirmation", "Order received"],
-  ["awaiting_deposit", "Awaiting deposit"],
-  ["deposit_received", "Deposit confirmed"],
-  ["order_confirmed", "Order confirmed"],
-  ["live_tracking", "Live tracking"],
-  ["arrived_in_qatar", "Order arrived in Qatar"],
-  ["carrier_delivering", "Carrier delivering order to M1"],
-  ["building", "M1 is building your PC"],
-  ["quality_check", "Final quality checks"],
-  ["items_arrived", "Items arrived at M1"],
-  ["awaiting_scheduling", "Awaiting scheduling for pickup or delivery"],
-  ["ready_for_delivery", "Ready for delivery or pickup"],
-  ["delivered", "Delivered / Collected"],
-  ["on_hold", "On hold"],
-  ["cancelled", "Cancelled"],
-  ["sourcing", "Sourcing (earlier workflow)"],
-  ["in_transit", "In transit (earlier workflow)"],
-];
+const STATUSES = ORDER_STATUS_OPTIONS as [string, string][];
 const first = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? "";
 
 type OrdersSearch = Record<string, string | string[] | undefined>;
@@ -77,6 +60,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         ),
     financeAllowed ? settle<FinancialReport>(() => api.financialReport(period.year, period.month)) : null,
   ]);
+  // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
+  const deletable = await deletionControlsAvailable({ api, can });
   const report = reportResult?.ok ? reportResult.value : null;
   const reportError = reportResult && !reportResult.ok ? reportResult.error : null;
   const page = pageResult?.ok ? pageResult.value : null;
@@ -134,6 +119,21 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     }
   }
 
+  const table = page ? (
+    <DataTable
+      rows={page.rows}
+      rowKey={(r) => r.id}
+      rowHref={(r) => `/admin/orders/${r.id}`}
+      empty="No orders match these filters."
+      columns={columns}
+      // Up to seven columns need the width of a full desktop beside the sidebar; narrower screens get one card per order.
+      cardsBelow="xl"
+      rowSelect={deletable ? (r) => <RowSelect kind="orders" id={r.id} label={r.order_ref} /> : undefined}
+      selectHeader={deletable ? <SelectPageBox kind="orders" pageIds={page.rows.map((r) => r.id)} /> : undefined}
+      rowActions={deletable ? (r) => <RowDelete kind="orders" id={r.id} label={r.order_ref} /> : undefined}
+    />
+  ) : null;
+
   return (
     <AdminShell
       active="orders"
@@ -145,6 +145,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       actions={
         <>
         {can("import.manage") ? <LinkButton href="/admin/import">Import historical orders</LinkButton> : null}
+        {deletable ? <SelectModeButton kind="orders" /> : null}
         {can("orders.create") ? <LinkButton href="/admin/orders/new" variant="red">New order</LinkButton> : null}
       </>
       }
@@ -173,16 +174,18 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 </Link>
               ) : null}
             </div>
-            <DataTable
-              rows={page.rows}
-              rowKey={(r) => r.id}
-              rowHref={(r) => `/admin/orders/${r.id}`}
-              empty="No orders match these filters."
-              columns={columns}
-              // Up to seven columns need the width of a full desktop beside the sidebar; narrower screens get one card per order.
-              cardsBelow="xl"
-            />
+            {deletable ? <ScopeGuard kind="orders" scope={ordersScopeKey(query)} /> : null}
+            {deletable ? (
+              <SelectionBar
+                kind="orders"
+                pageIds={page.rows.map((r) => r.id)}
+                total={page.total}
+                filters={{ q: query.q, status: query.status, year: query.year === null ? "" : String(query.year), month: query.month === null ? "" : String(query.month), from: query.from ?? "", to: query.to ?? "" }}
+              />
+            ) : null}
+            {deletable ? <SelectableRegion kind="orders">{table}</SelectableRegion> : table}
             <OrdersPager query={query} page={page} reportParams={reportParams} />
+            {deletable ? <DeletionHost kind="orders" /> : null}
           </>
         ) : null}
       </section>

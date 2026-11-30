@@ -33,6 +33,27 @@ export const ORDER_SORTS: readonly { value: OrdersSort; label: string; needsFina
 export const sortsFor = (canSeeFinance: boolean): readonly { value: OrdersSort; label: string; needsFinance: boolean }[] => ORDER_SORTS.filter((s) => canSeeFinance || !s.needsFinance);
 /** The Sort button's wording for a sort that was chosen: always the label of the sort in force, never a fixed phrase. */
 export const sortLabel = (sort: OrdersSort): string => ORDER_SORTS.find((s) => s.value === sort)?.label ?? ORDER_SORTS[0].label;
+/** The filter lists every status an order can have, in the owner's order, then the two that only orders on the earlier workflow use. Shared by the page and by "Select all matching". */
+export const ORDER_STATUS_OPTIONS: readonly (readonly [string, string])[] = [
+  ["", "All statuses"],
+  ["pending_confirmation", "Order received"],
+  ["awaiting_deposit", "Awaiting deposit"],
+  ["deposit_received", "Deposit confirmed"],
+  ["order_confirmed", "Order confirmed"],
+  ["live_tracking", "Live tracking"],
+  ["arrived_in_qatar", "Order arrived in Qatar"],
+  ["carrier_delivering", "Carrier delivering order to M1"],
+  ["building", "M1 is building your PC"],
+  ["quality_check", "Final quality checks"],
+  ["items_arrived", "Items arrived at M1"],
+  ["awaiting_scheduling", "Awaiting scheduling for pickup or delivery"],
+  ["ready_for_delivery", "Ready for delivery or pickup"],
+  ["delivered", "Delivered / Collected"],
+  ["on_hold", "On hold"],
+  ["cancelled", "Cancelled"],
+  ["sourcing", "Sourcing (earlier workflow)"],
+  ["in_transit", "In transit (earlier workflow)"],
+];
 export const PAGE_SIZES: readonly number[] = [5, 10, 25];
 export const DEFAULT_PAGE_SIZE = 5;
 export const MIN_YEAR = 2020;
