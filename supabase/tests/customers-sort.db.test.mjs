@@ -464,16 +464,23 @@ suite("the Customers page: sorted, searched and paged by the database", () => {
 
   // ===================================================================================================================
   describe("F. search first, then sort, then page", () => {
-    const QUERIES = ["", "Test", "historic", "web", "5555710", "+974 5555 7001", "carol", "zzz-nothing", "O-2611", "أحمد", "100%", "_"];
+    // An order number starts with the Qatar year and month the order was PLACED in (O-YYMM-...), so the search text is taken from a real order rather than written down:
+    // a fixed month would only be right during that month. (Read when the test runs: the database does not exist yet while the suite is being defined.)
+    const orderPrefix = () => {
+      const prefix = read(`select left(order_ref, 6) from public.orders where order_ref like 'O-%' order by created_at desc, order_ref desc limit 1`).trim();
+      assert.match(prefix, /^O-\d{4}$/, "the fixtures include a website order");
+      return prefix;
+    };
     const matchIds = (search) => (search === "" ? ids(all("oldest")) : ids(all("oldest", search)));
 
     it("the search finds exactly the customers the earlier admin.search_customers finds (name, code, phone digits, email, order number)", () => {
+      const QUERIES = ["", "Test", "historic", "web", "5555710", "+974 5555 7001", "carol", "zzz-nothing", orderPrefix(), "أحمد", "100%", "_"];
       for (const search of QUERIES) {
         const earlier = JSON.parse(read(`select coalesce(jsonb_agg(id order by id), '[]'::jsonb)::text from admin.search_customers(${lit(search)}, 100)`, AS.olivia));
         assert.deepEqual([...matchIds(search)].sort(), earlier, `search "${search}"`);
         assert.equal(list({ search, size: 100 }).total, earlier.length, `total for "${search}"`);
       }
-      assert.ok(list({ search: "O-2611" }).total >= 1, "an order number finds its customer");
+      assert.ok(list({ search: orderPrefix() }).total >= 1, "an order number finds its customer");
     });
 
     it("every sort of a search is the oracle's sort of exactly the matches (search narrows first, then the sort applies to ALL of them)", () => {
