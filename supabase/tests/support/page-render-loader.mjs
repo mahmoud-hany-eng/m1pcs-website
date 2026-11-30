@@ -24,6 +24,8 @@ const ts = createRequire(import.meta.url)("typescript");
 
 const FILE_STUBS = new Map([
   ["next/link", join(HERE, "next-link-stub.mjs")],
+  // revalidatePath of the server actions: records the paths (globalThis.__M1_REVALIDATED__) instead of talking to a running Next.js server.
+  ["next/cache", join(HERE, "next-cache-stub.mjs")],
   ["@/lib/staff/session", join(HERE, "staff-session-stub.mjs")],
   // Server pages and routes of the sign-in router and the header (unified-nav.server.test.mjs): where a visitor is sent, the cookies, the verified session and the customer's name.
   ["next/navigation", join(HERE, "next-navigation-stub.mjs")],
@@ -95,6 +97,10 @@ export async function resolve(specifier, context, nextResolve) {
   }
   resolved ??= await aliasResolve(specifier, context, nextResolve);
 
+  // The staff session, wherever it is imported from: the server actions import it as "./session", the pages as "@/lib/staff/session".
+  if (resolved.url.startsWith("file:") && pathOf(resolved.url) === join(ROOT, "src", "lib", "staff", "session.ts")) {
+    return { url: pathToFileURL(join(HERE, "staff-session-stub.mjs")).href, shortCircuit: true };
+  }
   // The Supabase client of the account server code, wherever it is imported from (the actions import it as "./client"): a stand-in the test controls.
   if (resolved.url.startsWith("file:") && pathOf(resolved.url) === join(ROOT, "src", "lib", "accounts", "server", "client.ts")) {
     return { url: pathToFileURL(join(HERE, "accounts-client-stub.mjs")).href, shortCircuit: true };

@@ -55,13 +55,16 @@ const FNS = {
   batchPreview: "admin.synthetic_batch_preview(uuid)",
   customerDelete: "admin.synthetic_customer_delete(uuid, text, text, boolean)",
   batchDelete: "admin.synthetic_batch_delete(uuid, text, text, boolean)",
+  selectionPreview: "admin.synthetic_selection_preview(uuid[], uuid[])",
+  selectionDelete: "admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)",
 };
 const PRIVATE_HELPERS = [
   "private.synthetic_cleanup_guard()", "private.synthetic_registry()", "private.synthetic_allowed_guards()", "private.synthetic_coverage_gaps()",
   "private.synthetic_scope(uuid[], uuid[], uuid[], uuid, uuid[])", "private.synthetic_financials(uuid[], uuid[])", "private.synthetic_unrelated_digest(uuid[], uuid[], uuid[])",
   "private.synthetic_orphan_counts()", "private.synthetic_trigger_state()", "private.synthetic_uuids(jsonb, text[])", "private.synthetic_mask_email(text)",
   "private.synthetic_mask_phone(text)", "private.synthetic_looks_synthetic(text, text, text[])", "private.synthetic_plan_customer(uuid)", "private.synthetic_plan_batch(uuid)",
-  "private.synthetic_execute(text, uuid, text, text, boolean)",
+  "private.synthetic_execute(text, uuid, text, text, boolean)", "private.synthetic_run(text, uuid, uuid[], uuid[], text, text, boolean)",
+  "private.synthetic_plan_selection(uuid[], uuid[])", "private.synthetic_remainder_digest(uuid[], uuid[], uuid[], uuid, uuid[])",
 ];
 
 // ---- the people (all synthetic) -------------------------------------------------------------------------------------------------------------------------
@@ -255,7 +258,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       assert.ok(again.ok, again.err);
       assert.equal(count(`select count(*) from private.synthetic_environment where enabled`), 0, "a reinstall switches it off");
       refuses("select admin.synthetic_cleanup_status();", /permission denied|not enabled/, AS.oliviaAal1);
-      assert.equal(scalar(`select admin.synthetic_cleanup_status()::text`, AS.olivia), '{"enabled": false, "installed": true}', "the owner can see that it is off");
+      assert.equal(scalar(`select admin.synthetic_cleanup_status()::text`, AS.olivia), '{"enabled": false, "installed": true, "selection": true}', "the owner can see that it is off");
       const on = db.cluster.psql(`begin;\n${sqlFile("enable.sql")}\ncommit;`);
       assert.ok(on.ok, on.err);
       assert.equal(count(`select count(*) from private.synthetic_environment where enabled`), 1);
@@ -361,7 +364,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       };
       const status = call(h.OLIVIA, "synthetic_status", []);
       assert.equal(status.ok, true);
-      assert.deepEqual(status.json, { installed: true, enabled: true });
+      assert.deepEqual(status.json, { installed: true, enabled: true, selection: true });
       const batch = call(h.OLIVIA, "synthetic_batch_preview", [BATCH()]);
       assert.equal(batch.ok, true);
       assert.equal(batch.json.orders_total, 25);
@@ -382,7 +385,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
           const r = h.attempt(AS.olivia, sql);
           assert.match(r, /^REFUSED: .*not enabled in this database/, r);
         }
-        assert.equal(scalar(`select admin.synthetic_cleanup_status()::text`, AS.olivia), '{"enabled": false, "installed": true}');
+        assert.equal(scalar(`select admin.synthetic_cleanup_status()::text`, AS.olivia), '{"enabled": false, "installed": true, "selection": true}');
       } finally {
         db.commit(sqlFile("enable.sql"));
       }

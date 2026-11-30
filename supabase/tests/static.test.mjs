@@ -338,7 +338,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       const text = read(p);
       if (!/^\s*["']use client["']/.test(text)) continue;
       seen += 1;
-      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|synthetic-(?:actions|cleanup)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
       assert.doesNotMatch(text, /from\s+["']pg["']/, p);
     }
     assert.ok(seen >= 8);
@@ -365,9 +365,9 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       migrations.flatMap((p) => [...read(p).matchAll(/create\s+(?:or\s+replace\s+)?function\s+admin\.([a-z_]+)\(/gi)].map((m) => m[1])),
     );
     assert.ok(called.size >= 20, `expected the full staff surface, saw ${called.size}`);
-    // The five functions of the synthetic test-data cleanup are DEV-only on purpose: defined by supabase/dev-only/synthetic-cleanup/install.sql and by NO migration, so Production
-    // never has them. This exception names exactly those five, proves no migration defines any of them, and proves the DEV-only script does.
-    const DEV_ONLY = ["synthetic_cleanup_status", "synthetic_customer_preview", "synthetic_batch_preview", "synthetic_customer_delete", "synthetic_batch_delete"];
+    // The seven functions of the synthetic test-data cleanup are DEV-only on purpose: defined by supabase/dev-only/synthetic-cleanup/install.sql and by NO migration, so Production
+    // never has them. This exception names exactly those seven, proves no migration defines any of them, and proves the DEV-only script does.
+    const DEV_ONLY = ["synthetic_cleanup_status", "synthetic_customer_preview", "synthetic_batch_preview", "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_preview", "synthetic_selection_delete"];
     const devOnlyScript = read("supabase/dev-only/synthetic-cleanup/install.sql");
     for (const name of DEV_ONLY) {
       assert.ok(!defined.has(name), `admin.${name} must not be defined by a migration (it is DEV-only)`);

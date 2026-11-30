@@ -36,7 +36,7 @@ describe("it can never ride along with a release", () => {
     const migrations = walk("supabase/migrations", (p) => p.endsWith(".sql"));
     assert.ok(migrations.length > 25, "the scan found the migrations");
     for (const m of migrations) {
-      assert.doesNotMatch(read(m), /synthetic[._]cleanup|synthetic_(customer|batch|scope|plan|execute|registry|environment)|install_synthetic_cleanup|supabase\/dev-only/i, m);
+      assert.doesNotMatch(read(m), /synthetic[._]cleanup|synthetic_(customer|batch|scope|plan|execute|registry|environment|selection|run|remainder)|install_synthetic_cleanup|supabase\/dev-only/i, m);
     }
   });
 
@@ -91,14 +91,14 @@ describe("the DEV-only SQL has its guards", () => {
   it("every function pins its search path; every staff-facing and executing function is security definer; previews and the plan helpers are STABLE; only the executor and the three wrappers are volatile", () => {
     const blocks = [...INSTALL_CODE.matchAll(/create or replace function ((?:admin|private)\.[a-z_]+)\(([\s\S]*?)\)\s*returns ([\s\S]*?)\$\$/g)];
     assert.ok(blocks.length >= 20, `found ${blocks.length} functions`);
-    const volatile = new Set(["private.synthetic_execute", "admin.synthetic_customer_delete", "admin.synthetic_batch_delete"]);
+    const volatile = new Set(["private.synthetic_execute", "private.synthetic_run", "admin.synthetic_customer_delete", "admin.synthetic_batch_delete", "admin.synthetic_selection_delete"]);
     for (const [head, name] of blocks) {
       assert.match(head, /set search_path = ''/, `${name} pins its search path`);
       if (name.startsWith("admin.")) assert.match(head, /security definer/, `${name} is security definer`);
       if (volatile.has(name)) assert.match(head, /\bvolatile\b/, `${name} is volatile`);
       else if (/preview|plan_|scope|financials|digest|orphan|trigger_state|status|coverage|guard\b/.test(name)) assert.match(head, /\b(stable|immutable)\b/, `${name} is read only`);
     }
-    for (const preview of ["admin.synthetic_cleanup_status", "admin.synthetic_customer_preview", "admin.synthetic_batch_preview"]) {
+    for (const preview of ["admin.synthetic_cleanup_status", "admin.synthetic_customer_preview", "admin.synthetic_batch_preview", "admin.synthetic_selection_preview"]) {
       const head = blocks.find((b) => b[1] === preview)[0];
       assert.match(head, /\bstable\b/, `${preview} is STABLE: PostgreSQL itself refuses a write inside it`);
     }
@@ -106,11 +106,13 @@ describe("the DEV-only SQL has its guards", () => {
 
   it("every function that does work starts by asking for the permission and the enabled marker", () => {
     assert.match(INSTALL_CODE, /create or replace function private\.synthetic_cleanup_guard\(\)[\s\S]*?perform private\.require_permission\('synthetic\.cleanup'\);[\s\S]*?where singleton and kind = 'synthetic_dev' and enabled/);
-    for (const name of ["admin.synthetic_customer_preview", "admin.synthetic_batch_preview"]) {
+    for (const name of ["admin.synthetic_customer_preview", "admin.synthetic_batch_preview", "admin.synthetic_selection_preview"]) {
       const m = new RegExp(`function ${name.replace(".", "\\.")}\\([\\s\\S]*?begin\\s+perform private\\.synthetic_cleanup_guard\\(\\);`).exec(INSTALL_CODE);
       assert.ok(m, `${name} starts with the guard`);
     }
     assert.match(INSTALL_CODE, /create or replace function private\.synthetic_execute\([\s\S]*?begin\s+perform private\.synthetic_cleanup_guard\(\);/);
+    assert.match(INSTALL_CODE, /create or replace function private\.synthetic_run\([\s\S]*?begin\s+perform private\.synthetic_cleanup_guard\(\);/, "the shared executor asks for the guard itself, whoever calls it");
+    assert.match(INSTALL_CODE, /create or replace function admin\.synthetic_selection_delete\([\s\S]*?return private\.synthetic_run\('selection'/, "the selection delete goes through the shared executor and nothing else");
     assert.match(INSTALL_CODE, /create or replace function admin\.synthetic_cleanup_status\(\)[\s\S]*?begin\s+perform private\.require_permission\('synthetic\.cleanup'\);/);
   });
 
@@ -147,10 +149,10 @@ describe("the DEV-only SQL has its guards", () => {
   });
 
   it("the executor locks, rechecks and verifies: one cleanup at a time, tables locked against writers, impact recomputed under the lock, fingerprint and confirmation checked, rows counted against the preview, guards restored and proven, orphans and unrelated records compared", () => {
-    const body = /create or replace function private\.synthetic_execute\([\s\S]*?\n\$\$;/.exec(INSTALL_CODE)[0];
+    const body = /create or replace function private\.synthetic_run\([\s\S]*?\n\$\$;/.exec(INSTALL_CODE)[0];
     const order = [
-      "synthetic_cleanup_guard", "pg_try_advisory_xact_lock", "lock_timeout", "lock table", "synthetic_plan_customer", "the cleanup is blocked|this cleanup is blocked",
-      "the impact has changed", "does not look like synthetic data", "the confirmation does not match", "synthetic_trigger_state", "synthetic_orphan_counts", "synthetic_unrelated_digest",
+      "synthetic_cleanup_guard", "pg_try_advisory_xact_lock", "lock_timeout", "lock table", "synthetic_plan_customer", "synthetic_plan_selection", "the cleanup is blocked|this cleanup is blocked",
+      "the impact has changed", "does not look like synthetic data", "the confirmation does not match", "synthetic_trigger_state", "synthetic_orphan_counts", "synthetic_unrelated_digest", "synthetic_remainder_digest",
       "disable trigger", "delete from %s t where %s", "enable", "a guard trigger was not restored", "delete from auth.users", "the cleanup would leave orphaned rows",
       "an unrelated record changed", "does not add up", "private.audit",
     ];
@@ -216,7 +218,11 @@ describe("the website's side", () => {
   it("the actions file is a server-actions module that exports only async actions", () => {
     assert.match(actions.trimStart(), /^"use server";\s*import "server-only";/);
     const exported = [...actionsCode.matchAll(/^export (async function|const|function|class|let|var|type|interface|\{)([^\n]*)/gm)].map((m) => `${m[1]}${m[2]}`.trim());
-    assert.deepEqual(exported.map((e) => e.replace(/\(.*$/, "")), ["async function deleteTestCustomerAction", "async function deleteImportBatchAction"]);
+    assert.deepEqual(
+      exported.map((e) => e.replace(/\(.*$/, "").replace(/ =.*$/, "")),
+      ["async function deleteTestCustomerAction", "async function deleteImportBatchAction", "type SelectionPreviewState", "type ResolveMatchingState", "async function previewSelectionAction", "async function resolveMatchingAction", "async function deleteSelectionAction"],
+      "async actions only, plus two type declarations (erased at build time)",
+    );
   });
 
   it("every action goes through run(): requireStaff first, then the environment gate, then the permission, and only then the database", () => {
@@ -267,14 +273,14 @@ describe("the website's side", () => {
     assert.doesNotMatch(strip(forms), /process\.env/);
   });
 
-  it("the one pure module the client form imports (the delete button's rule) is safe to ship to the browser: no server-only, no driver, no gateway, no environment read of its own, only the money formatter and the id check", () => {
+  it("the one pure module the client form imports (the delete button's rule) is safe to ship to the browser: no server-only, no driver, no gateway, no environment read of its own, only the money formatter, the id check and the selection rules (themselves pure)", () => {
     const form = read("src/components/admin/synthetic-forms.tsx");
     assert.match(form, /import \{ isDeletionReady \} from "@\/lib\/staff\/synthetic-cleanup";/);
     const pure = strip(read("src/lib/staff/synthetic-cleanup.ts"));
     assert.doesNotMatch(pure, /server-only|from\s+["']pg["']|staff\/(?:gateway|session)|process\.env|STAFF_GATEWAY|SERVICE_ROLE|\bfetch\(/);
-    assert.deepEqual([...pure.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]).sort(), ["./validation", "@/lib/platform/money"]);
-    // and the existing rule that keeps staff code out of client components names exactly these two modules (the server actions and this pure module) as the additions
-    assert.match(read("supabase/tests/static.test.mjs"), /synthetic-\(\?:actions\|cleanup\)\(\?=\["'\]\)/);
+    assert.deepEqual([...pure.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]).sort(), ["./selection", "./validation", "@/lib/platform/money"]);
+    // and the existing rule that keeps staff code out of client components names exactly these three modules (the server actions, this pure module and the selection rules) as the additions
+    assert.match(read("supabase/tests/static.test.mjs"), /\(\?:synthetic-\(\?:actions\|cleanup\)\|selection\)\(\?=\["'\]\)/);
   });
 
   it("the new environment variables are SERVER variables, documented by name only, and appear in the source only in the gate", () => {

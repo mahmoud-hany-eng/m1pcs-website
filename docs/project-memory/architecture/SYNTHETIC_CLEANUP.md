@@ -1,4 +1,4 @@
-# Synthetic test-data cleanup (DEV only): deleting a test customer, or a whole synthetic import batch
+# Synthetic test-data cleanup (DEV only): deleting test customers, test orders, or a whole synthetic import batch
 
 Status: implemented locally on `claude/plat-0004-order-hardening`; **nothing is applied to a hosted database, pushed, deployed or deleted.** There is **no migration**: the database side is a set of
 hand-applied scripts under `supabase/dev-only/synthetic-cleanup/`. The website side only shows the tool when its own gate is open. Staged DEV plan: `supabase/release/README.md`. How to install,
@@ -134,7 +134,7 @@ import or an order that is not imported (the profile **stays**); points that wer
 | `synthetic-cleanup.layout.browser.test.mjs` | 30 (6 checks at each of 5 widths) | a real browser at 1280, 1024, 768, 390 and 360: nothing scrolls sideways (with every list opened), the form is last, the danger button and phrase box are whole and tall enough to tap and the button is disabled, a blocker is above the form, the acknowledgement precedes the phrase, links are tappable |
 | `synthetic-cleanup-lib.test.mjs` | 20 | the website's pure rules: the gate (every closed reason, never on Production), the form reader, the delete button's rule, what the screen says after a deletion |
 | `synthetic-cleanup.static.test.mjs` | 27 | no migration mentions the tool; the scripts keep their guards; the gateway statements; the actions check gate and permission before the database; no table name or `where` in the website; the env example names only |
-| `mutation/run-synthetic-cleanup-mutations.mjs` | 54 breaks (32 in the SQL, 22 in the website): **54 of 54 caught** | deliberately breaks one safety rule at a time in a copy of the tree and requires a suite to fail |
+| `mutation/run-synthetic-cleanup-mutations.mjs` | 65 breaks (40 in the SQL, 25 in the website; 11 added by PLAT-0010): **65 of 65 caught** | deliberately breaks one safety rule at a time in a copy of the tree and requires a suite to fail |
 
 The database suite also holds **three fault-injection tests**: inside a rolled-back transaction the registry is patched to over-delete a kept profile's loyalty, a rewrite rule silently skips a delete, and a reporting helper is made to drift. The executor's own verification must refuse each one with its own message and roll everything back (they are the only tests that reach those second-line checks, because with a correct registry they can never fire).
 
@@ -149,3 +149,84 @@ Three existing tests were **adjusted, not weakened**, because they compare the g
 3. **Non-synthetic-looking records are not blocked, they need a second acknowledgement.** The database cannot prove a record is a test (one website customer on DEV does not match the synthetic phone/e-mail pattern). A hard block would make the tool useless on DEV; a silent pass would be unsafe.
 4. **The website gate and the database gate are independent.** Either one closing stops the tool; neither is a substitute for the other.
 5. **Only a committed import can be removed with this tool.** A staged import is discarded in the import wizard.
+
+## 10. PLAT-0010: Select and Delete on the Customers and Orders pages
+
+Status: implemented locally on `claude/plat-0010-integrated-deletion` (from the approved `4633d1d`); **nothing is applied to a hosted database, pushed, deployed or deleted.** The Test data pages and the two
+original deletions (one customer, one whole import) are unchanged and keep working; this adds the everyday way to do it, where the records are.
+
+### 10.1 What the owner gets
+
+* **Customers page and Orders page** (owner only, only while the cleanup is switched on, only on the synthetic DEV database; anywhere else both pages are byte-for-byte what they were):
+  a **delete icon** on every row, a **Select** button next to *New customer* / *New order*.
+* **Select mode:** a box on every row (the delete icons give way), a bar with the counter, **Select all on this page (N)**, **Select all N matching**, **Deselect all**, a red **Delete selected (n)** and **Exit selection**. On a phone the
+  bar is a normal block and a compact strip with the count and the red button stays at the bottom of the screen.
+* **A confirmation dialog** for one record and for a selection, the same dialog: it first asks the database what would happen and shows it (orders, customer profiles deleted and kept, payments, reported revenue, direct costs, profit, loyalty
+  points and the new balance of every profile that stays, sign-in accounts, the part of a historical import that leaves and the part that stays, every order with the ones that go *with their customer* marked, every table's row count) and
+  anything that **blocks**. Then the typed words (the database chooses them: `DELETE ORDER O-2611-00003`, `DELETE CUSTOMER C-2611-00004`, `DELETE 4 ORDERS 2 CUSTOMERS`, with `NON-SYNTHETIC` and an extra acknowledgement for a record that does not
+  look like test data). The words, the acknowledgement and the red button stay pinned at the bottom of the dialog. Escape, Cancel and closing delete nothing.
+* **Predictable selection:** changing the page or the sort keeps what is ticked (the counter says how many are on the page you are looking at); a new search reloads the page and clears it; a changed filter clears it and says so;
+  a reload clears it (ids live in memory only, so a selection can never come back unseen; only "Select mode is on" is remembered). **Select all on this page** and **Select all N matching** are two different buttons with their numbers.
+  "Select all N matching" fetches the ids of the records the list shows (through the page's own database function, page by page) and keeps them as an explicit list; more than **500** is refused with the number and a hint to narrow the search.
+* After a deletion the lists, totals, reports, loyalty balances and the import detail are refreshed (every list path is revalidated and the page re-renders).
+
+### 10.2 What a selection deletes (and keeps)
+
+One combined plan for any mix of customers and orders, de-duplicated first (a record shared by two selected items is counted once), **all or none**.
+
+| Selected | Deleted | Stays |
+| --- | --- | --- |
+| a **customer** | the profile, **all of its orders** (listed, never hidden) and everything that belongs to them, its own loyalty entries, claim codes, notes, quotations, sign-in links; its sign-in account only when nothing else uses it (never staff, never the account in use) | everything else |
+| an **order** | the order, its items, costs and cost revisions, payments and their internal details, receipts, notes, tracking, discounts, status history, completion record, the saved request keys, **the loyalty entries recorded against it** (an award, a redemption, and entries that reverse them), and, for an imported order, its provenance row, its import row and that row's attachments | **the customer profile and every other order, payment, note and detail of that profile**; the profile's points balance moves by exactly the entries removed |
+| an **imported customer** | as for a customer, plus its import groups (and groups merged into them), their rows, orders, awards and the provenance of the customer | **the import itself**: its batch record, decisions, other rows, groups, orders, customers, attachments and provenance |
+
+Blockers (nothing at all is deleted if there is one): an outside reference (a record not in the selection still refers to one that would go: for example another customer's loyalty entry that points at a selected order), an unreviewed table
+or delete trigger, a profile that stays whose balance would become negative, a selection of more than 500 customers or 500 orders, a record that no longer exists. A profile that stays and is linked to a sign-in account is a **warning**, not a
+blocker (the order will no longer appear in that customer's account), and so is "points were spent elsewhere".
+
+### 10.3 How it is built
+
+* **One executor.** `private.synthetic_run(kind, target, customers, orders, fingerprint, confirm, ack)` is the original executor, generalised: the same advisory lock, table locks, recompute under the lock, fingerprint, phrase and acknowledgement
+  checks, allowlisted guard switch-off, exact row count per registry step, FK enforcement, guard restoration, verification and audit. `private.synthetic_execute(...)` (customer, batch) is now a thin wrapper, so the original deletions are the same
+  code path. `private.synthetic_plan_selection(customers, orders)` is the new planner; `admin.synthetic_selection_preview` (STABLE) and `admin.synthetic_selection_delete` are the two new staff functions (owner, second factor, marker).
+* **Partial import removal needs no new tables:** the registry (still 36 steps, same order) learned that the import tables can be matched by the orders and customers being deleted *or* by the whole batch (`batch_id = $4 or ...`). A full-batch
+  deletion therefore matches exactly the rows it always matched.
+* **Two new verifications:** a digest of **every row of every registry table that is not being deleted**, before and after (this is what proves the rest of an import, the other orders of a profile that stays and every other record are
+  unchanged), and a digest of the profiles that stay (their own rows are untouched; only the points balance moves, by exactly the entries removed).
+* **Audit:** one entry, `synthetic_cleanup.selection_deleted`, entity `selection`, identifiers and counts only (which imports were touched, by id, with counts; no name, phone, address or file label).
+* **Website:** two fixed gateway statements (`synthetic_selection_preview/delete`, ids as bound `uuid[]` parameters; the delete is a write call and never replayed), three server actions behind the same `requireStaff` -> gate -> permission order
+  (`previewSelectionAction`, `resolveMatchingAction`, `deleteSelectionAction`), `deletion-controls.ts` (the pages draw the controls only if the gate, the permission **and** the database status say yes, including `selection: true` so an install from before
+  PLAT-0010 simply shows nothing), and client components that can reach only the actions (the boxes, icons and bar only open the dialog; only the dialog's own form submits).
+
+### 10.4 Releasing it to DEV Preview (each step needs the owner's separate authorization; none is part of this change)
+
+1. Push `claude/plat-0010-integrated-deletion`; CI runs the new suites. The Preview of that branch needs the two `SYNTHETIC_CLEANUP_*` variables scoped to that branch (they are scoped to `claude/plat-0004-order-hardening` today).
+2. On the synthetic DEV database, **re-install** the upgraded `install.sql` (one transaction, with the attestation). It is a **replacement**, not a migration: it re-creates the functions (the original five admin functions are unchanged), keeps the
+   marker, the permission and every audit entry, and installs **disabled**; the in-transaction self-checks must pass. Compare the function-body digests with the reviewed ones (the 21 originals; the changed ones are `synthetic_registry`,
+   `synthetic_execute`, `synthetic_cleanup_status`; the new ones are `synthetic_run`, `synthetic_plan_selection`, `synthetic_remainder_digest`, `admin.synthetic_selection_preview`, `admin.synthetic_selection_delete`).
+3. `enable.sql` for the window, test on the Customers and Orders pages, `disable.sql` when done.
+
+### 10.5 Tests
+
+| File | Count | What it proves |
+| --- | --- | --- |
+| `synthetic-cleanup.selection.db.test.mjs` | 60 | PostgreSQL 17, the independent row-hash oracle: **A** installation, **B** authorization (every refused caller, the marker), **C** previews read only, deterministic, strict, **D** one order of a customer who stays (rows exact, loyalty award and redemption, balance, payments, other orders untouched, negative-balance blocker), **E** one customer equals the original deletion row for row, **F** partial historical imports (an imported customer, an imported order, attachments, an existing profile that took part in an import, the rest of the import untouched, whole-import deletion afterwards, the original batch tool unchanged), **G** bulk (combined plan, counted once, independent financial reconciliation, balances), **H** all or none (a blocker deletes nothing), stale previews, words, acknowledgement, **I** four fault injections (a failure after the deletes, a side effect on a profile that stays, an unreviewed trigger, a silently skipped delete, a bystander), guards restored, no orphans, audit without personal data |
+| `synthetic-cleanup.selection.pages.db.test.mjs` | 17 | the real pages and server actions over the real database: controls drawn only for the owner with the gate open and the cleanup installed and on (byte-identical pages otherwise), every action refuses before a database call when the gate is closed or the person is not the owner, "select all matching" returns exactly the ids the list shows, the deletion takes only ids, fingerprint and words |
+| `synthetic-cleanup.selection.browser.test.mjs` | 16 | Chromium runs the real page code and client components, answered by the real database: select mode, counter, this page vs all matching, selection kept across page and sort and cleared by a changed filter or search, single and bulk deletion through the dialog, a blocker, a customer with its orders, an imported customer leaving its import, a phone (390): nothing sideways, targets tall enough, the confirm button on screen |
+| `synthetic-cleanup.selection.static.test.mjs` | 15 | no migration mentions the new functions, the registry is still 36 tables, grants, the gateway statements, the actions' order of checks, the pages draw controls only when allowed, the client components reach only the actions |
+| `selection-lib.test.mjs` | 11 | the pure rules: id cleaning, the 500 limit, the scope key, the words, the deletion form reader |
+
+Existing tests were **adjusted, not weakened**: the status answer now also says `selection: true`; the executor's static checks now read `synthetic_run` (the shared executor) and gained the new tokens; the DEV-only function list and the client-import
+allowlist gained exactly the new functions and the one pure `selection` module.
+
+The PLAT-0010 mutations (`P01`..`P12`, `P07` was dropped as a pure duplicate of the exact per-step row counts) break one rule each in a copy of the tree. Two of the deletion-time checks are
+deliberately **layered** (the comparison of every row that stays, plus a check of its own for the profile or its points): removing one layer alone cannot be noticed by any test, by design, so
+`P03` and `P04` remove both layers of the same guarantee and the tests must fail. The first run of the new mutations found five rules that no test noticed; each now has a test (a side effect
+on an unrelated staff note, on another order's loyalty entry, the spent-elsewhere warning, a list that changes while "all matching" is read), and all of them are caught.
+
+### 10.6 Limitations (said plainly)
+
+* The committed report of a historical import (`result`, "what the commit did") is a snapshot and is **not rewritten** by a partial removal; the import's rows, groups, orders and customers shown on its page are live and correct. The removal is in the audit log.
+* One deletion is capped at 500 customers and 500 orders and, like every staff call, at the gateway's 10 s statement limit; a larger or slower one is refused or cancelled **whole**, never partly done.
+* Permanent deletion is for synthetic test data only. It is not an operational cancellation, refund or correction; real business records need those workflows, which do not exist yet and are out of scope.
+* Sign-in sessions already issued to a deleted account stay valid until they expire (they reach nothing), exactly as for the original tool.

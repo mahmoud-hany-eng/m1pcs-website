@@ -47,7 +47,11 @@ describe("the staff call for the sorted Customers list", () => {
       }
     };
     walk("src");
-    assert.deepEqual(users.sort(), ["src/app/admin/customers/page.tsx", "src/lib/staff/api.ts", "src/lib/staff/gateway.ts"], "the page, the wrapper and the fixed statement (code only: comments may name it)");
+    assert.deepEqual(
+      users.sort(),
+      ["src/app/admin/customers/page.tsx", "src/lib/staff/api.ts", "src/lib/staff/gateway.ts", "src/lib/staff/synthetic-actions.ts"],
+      "the page, the wrapper and the fixed statement (code only: comments may name it) and, since PLAT-0010, 'select all matching', which reads the same list the page shows",
+    );
   });
 });
 
