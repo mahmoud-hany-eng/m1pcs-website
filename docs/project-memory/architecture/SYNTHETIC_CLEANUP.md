@@ -206,6 +206,34 @@ blocker (the order will no longer appear in that customer's account), and so is 
    `synthetic_execute`, `synthetic_cleanup_status`; the new ones are `synthetic_run`, `synthetic_plan_selection`, `synthetic_remainder_digest`, `admin.synthetic_selection_preview`, `admin.synthetic_selection_delete`).
 3. `enable.sql` for the window, test on the Customers and Orders pages, `disable.sql` when done.
 
+#### Updating the installed PLAT-0009 functions, and the simplest way back (rehearsed on a throw-away PostgreSQL 17.12, never on DEV)
+
+*What the update is.* Applying the PLAT-0010 `install.sql` over the PLAT-0009 one changes **functions only**: 18 of the 21 installed functions are byte-identical, 3 are replaced (`private.synthetic_registry`, `private.synthetic_execute`,
+`admin.synthetic_cleanup_status`, with unchanged signatures) and 5 are added (`private.synthetic_run`, `private.synthetic_plan_selection`, `private.synthetic_remainder_digest`, `admin.synthetic_selection_preview`,
+`admin.synthetic_selection_delete`). The only row it touches is the marker's own `changed_at` (and `enabled` is set to false: it is already false). It inserts the permission and its owner grant with `on conflict do nothing`, which
+already exist. No business record, audit entry, sign-in account or database privilege other than those of the five new functions is touched; the new functions are closed to `anon` and `service_role` and open to the staff gateway.
+It runs in one transaction, so a failure part-way leaves DEV exactly as it was.
+
+*What was checked on the rehearsal database* (20 checks, all passing): the PLAT-0009 function bodies built from the approved installer are **identical (md5 of `pg_get_functiondef`) to what the hosted DEV database held when this was prepared**, so DEV
+is exactly the reviewed state; after the update no row of any table differs except the marker row; the update leaves the cleanup disabled; a deliberately failed update leaves the 21 functions untouched; the permission rows are identical.
+
+*The way back* (no backup application is needed, because nothing but functions changes; the previous installation is in git as commit `4633d1d`). In one transaction on the same database, with the same attestation:
+
+```sql
+begin;
+select set_config('m1.install_synthetic_cleanup', 'this-is-the-synthetic-dev-database', true);
+-- the whole PLAT-0009 installer:  git show 4633d1d:supabase/dev-only/synthetic-cleanup/install.sql
+drop function admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean);
+drop function admin.synthetic_selection_preview(uuid[], uuid[]);
+drop function private.synthetic_run(text, uuid, uuid[], uuid[], text, text, boolean);
+drop function private.synthetic_plan_selection(uuid[], uuid[]);
+drop function private.synthetic_remainder_digest(uuid[], uuid[], uuid[], uuid, uuid[]);
+commit;
+```
+
+Rehearsed: after it, all 21 functions equal the PLAT-0009 ones again (none extra), no row differs from before the update except the marker row, and the cleanup is disabled. `uninstall.sql` remains the way to remove everything.
+Before updating DEV, take the same read-only function digests (`md5(pg_get_functiondef(oid))` of the `synthetic%` functions in `admin` and `private`) as the "before" record, and compare after.
+
 ### 10.5 Tests
 
 | File | Count | What it proves |
