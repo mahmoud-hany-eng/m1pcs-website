@@ -425,9 +425,9 @@ suite("the refund screens, rendered with the database's own answers (real functi
     const CSV =
       HEADER +
       // a sale, a partial refund of it with the revenue cell BLANK (the case the importer used to refuse), and a refund with no sale to belong to
-      "Import Alpha Test,+97455591001,2025-04-10,3390,2900,490,,,\n" +
-      "Import Alpha Test,+97455591001,2025-04-20,,,,,,220\n" +
-      "Import Zed Test,+97455591002,2025-05-02,,,,,,150\n";
+      "Import Alpha Test,+97455550191,2025-04-10,3390,2900,490,,,\n" +
+      "Import Alpha Test,+97455550191,2025-04-20,,,,,,220\n" +
+      "Import Zed Test,+97455550192,2025-05-02,,,,,,150\n";
     const qatarToday = () => {
       const d = new Date(Date.now() + 3 * 3_600_000);
       return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
@@ -619,7 +619,7 @@ suite("the refund screens, rendered with the database's own answers (real functi
       assert.match(inner(html, "customer-refunded"), /QAR 220\.00/);
       assert.match(t, /Your order after refunds QAR 3,170\.00/);
       assert.match(html, new RegExp(`href="/account/orders/${ids.orderRef.o1}/refunds/${ids.ref.r1}/receipt"`));
-      assert.match(t, /not a tax invoice/);
+      assert.match(t, /not a tax document/);
     });
 
     it("a refund that is only recorded says in words that the money has not been returned, and is not counted as refunded", async () => {

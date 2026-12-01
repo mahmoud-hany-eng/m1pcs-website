@@ -255,7 +255,7 @@ export function RefundList({ summary, orderRef }: { summary: RefundSummaryView; 
           </div>
         ) : null}
       </dl>
-      <p className="text-xs text-text-muted">A refund receipt is a record of money returned to you. It is not a tax invoice.</p>
+      <p className="text-xs text-text-muted">A refund receipt is a simple record of money returned to you. It is not a tax document.</p>
     </div>
   );
 }

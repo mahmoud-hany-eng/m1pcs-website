@@ -137,8 +137,8 @@ describe("the gateway statements are fixed, bound, and classified as writes", ()
   const names = [...gateway.matchAll(/^\s*(hist_[a-z_]+|order_origin): "(.+)",$/gm)];
   const calls = Object.fromEntries(names.map((m) => [m[1], m[2]]));
 
-  it("the nineteen import statements exist, each a single call of its admin function with bound parameters only", () => {
-    assert.equal(Object.keys(calls).length, 19);
+  it("the twenty import statements exist (the nineteen of the import and the refund link of PLAT-0011), each a single call of its admin function with bound parameters only", () => {
+    assert.equal(Object.keys(calls).length, 20);
     for (const [name, sql] of Object.entries(calls)) {
       const fn = name === "order_origin" ? "order_origin" : name;
       assert.match(sql, new RegExp(`^select admin\\.${fn}\\(`), name);
