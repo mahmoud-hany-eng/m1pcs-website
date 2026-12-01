@@ -475,8 +475,8 @@ Items 1 to 19 are the unresolved decisions from the Phase 0 platform report; 20 
 - **Source:** PLAT-0008 attempt 2 (the duplicate-import audit).
 
 ### OQ-0069 — The loyalty rule when an order is refunded
-- **Status:** open (answers OQ-0009 and OQ-0010 in part, without deciding them)
-- **Blocks:** nothing: a refund never needs it to be recorded
+- **Status:** open
+- **Blocks:** nothing (a refund never needs it to be recorded; it answers OQ-0009 and OQ-0010 in part, without deciding them)
 - **Question:** PLAT-0011 proposes, and never applies silently, a proportional take-back of the points earned on a refunded order: `floor(points earned x (revenue - refunds) / revenue)` is kept, the rest is proposed for adjustment, never below a zero balance. Is that the rule the owner wants (or: never take points back; take all of them back on a full refund; something else)? What should happen when the customer has already spent the points (today: the adjustment is blocked and the refund stands)?
 - **Recommendation:** Keep the owner-reviewed proposal until a rule is chosen; decide order by order on the refund page.
 - **Source:** PLAT-0011; related OQ-0009, OQ-0010, OQ-0012, [REFUNDS.md](../architecture/REFUNDS.md) section 6.
