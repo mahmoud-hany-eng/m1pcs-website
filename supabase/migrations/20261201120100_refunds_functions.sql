@@ -441,6 +441,7 @@ declare
   q text := nullif(btrim(coalesce(p_search, '')), '');
   total bigint;
   totals jsonb;
+  matched uuid[];
 begin
   perform private.require_permission('refunds.read');
   p_limit := least(greatest(coalesce(p_limit, 25), 1), 100);
@@ -454,9 +455,8 @@ begin
   if p_scope is not null and p_scope not in ('full', 'partial') then
     raise exception 'unknown refund kind' using errcode = '22023';
   end if;
-  create temporary table if not exists pg_temp.m1_refund_list (id uuid) on commit drop;
-  truncate pg_temp.m1_refund_list;
-  insert into pg_temp.m1_refund_list
+  -- The ids that match, kept in a plain array (this function only reads, so it is stable and creates nothing).
+  select coalesce(array_agg(m.id), '{}'::uuid[]) into matched from (
     select r.id from public.order_refunds r
     left join public.orders o on o.id = r.order_id
     left join public.customers cu on cu.id = r.customer_id
@@ -467,8 +467,8 @@ begin
       and (p_from is null or r.refund_date >= p_from) and (p_to is null or r.refund_date <= p_to)
       and (q is null or r.refund_ref ilike '%' || q || '%' or o.order_ref ilike '%' || q || '%' or cu.full_name ilike '%' || q || '%'
            or cu.customer_code ilike '%' || q || '%' or ir.customer_name ilike '%' || q || '%'
-           or (regexp_replace(q, '[^0-9]', '', 'g') <> '' and regexp_replace(coalesce(cu.phone, ir.phone, ''), '[^0-9]', '', 'g') like '%' || regexp_replace(q, '[^0-9]', '', 'g') || '%'));
-  select count(*) into total from pg_temp.m1_refund_list;
+           or (regexp_replace(q, '[^0-9]', '', 'g') <> '' and regexp_replace(coalesce(cu.phone, ir.phone, ''), '[^0-9]', '', 'g') like '%' || regexp_replace(q, '[^0-9]', '', 'g') || '%'))) m;
+  total := cardinality(matched);
   select jsonb_build_object(
       'count', count(*), 'confirmed_minor', coalesce(sum(r.amount_minor) filter (where r.status = 'confirmed'), 0),
       'confirmed_count', count(*) filter (where r.status = 'confirmed'),
@@ -476,7 +476,7 @@ begin
       'unallocated_minor', coalesce(sum(r.amount_minor) filter (where r.status = 'confirmed' and r.allocation = 'unallocated'), 0),
       'unallocated_count', count(*) filter (where r.status = 'confirmed' and r.allocation = 'unallocated'),
       'full_count', count(*) filter (where r.status = 'confirmed' and r.scope = 'full'), 'partial_count', count(*) filter (where r.status = 'confirmed' and r.scope = 'partial'))
-    into totals from public.order_refunds r where r.id in (select id from pg_temp.m1_refund_list);
+    into totals from public.order_refunds r where r.id = any(matched);
   return jsonb_build_object('total', total, 'limit', p_limit, 'offset', p_offset, 'totals', totals,
     'rows', coalesce((
       select jsonb_agg(row_to_json(z)::jsonb order by z.refund_date desc, z.created_at desc, z.id)
@@ -490,7 +490,7 @@ begin
         left join private.refund_import_provenance pv on pv.refund_id = r.id
         left join private.historical_import_rows ir on ir.id = pv.row_id
         left join private.refund_loyalty l on l.refund_id = r.id
-        where r.id in (select id from pg_temp.m1_refund_list)
+        where r.id = any(matched)
         order by r.refund_date desc, r.created_at desc, r.id limit p_limit offset p_offset) z), '[]'::jsonb));
 end;
 $$;
