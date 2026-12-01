@@ -2,6 +2,7 @@
 // on DEV). It is what the website's gateway does, without a network: each method runs the function the gateway's fixed statement runs, as the signed-in owner, in one transaction,
 // and a refusal of the database reaches the caller as a StaffOperationError carrying the database's own sentence (as the real gateway maps it).
 import { lines } from "./idempotency-helpers.mjs";
+import { refundApi } from "./refund-api.mjs";
 
 export const lit = (v) => (v === null || v === undefined ? "null" : `'${String(v).replaceAll("'", "''")}'`);
 const num = (v) => (v === null || v === undefined ? "null" : String(Number(v)));
@@ -21,6 +22,8 @@ export function selectionApi({ db, as, StaffOperationError, calls = [] }) {
     return fn(...args);
   };
   return {
+    // the pages also read refunds (the order badge, the net figures, a customer's refunds): answered by the real refund functions too
+    ...refundApi((sql) => call(sql)),
     syntheticStatus: track("status", async () => call("select admin.synthetic_cleanup_status()::text")),
     listCustomersPage: track("listCustomersPage", async (o) => call(`select admin.list_customers_page(${lit(o.search)}::text, ${lit(o.sort)}::text, ${num(o.page)}, ${num(o.pageSize)})::text`)),
     listOrdersOverview: track("listOrdersOverview", async (o) =>

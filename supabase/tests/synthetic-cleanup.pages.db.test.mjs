@@ -17,6 +17,7 @@ import { findPgBin } from "./harness.mjs";
 import { AS, ID } from "./fixtures.mjs";
 import { lines } from "./support/idempotency-helpers.mjs";
 import { CLEANUP_IDS, lit, setEnabled, startCleanupDatabase } from "./support/synthetic-cleanup-fixture.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -65,6 +66,7 @@ suite("the Test data pages: drawn with the database's own answers, closed unless
       getCustomer: track("getCustomer", async (id) => q(`select admin.get_customer(${lit(id)})::text`, as)),
       claimCodes: async () => [],
       customerOrders: async (id) => q(`select admin.customer_orders(${lit(id)}, 25, 0)::text`, as),
+      ...refundApi((sql) => q(sql, as)),
     };
   };
   /** Renders a page with the website's environment set to `env` for the length of the render only. */

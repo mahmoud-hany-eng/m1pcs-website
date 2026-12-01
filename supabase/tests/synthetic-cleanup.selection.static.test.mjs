@@ -141,7 +141,13 @@ describe("the pages and the client components", () => {
         assert.ok(uses.length >= 1, `${page} uses ${name}`);
         for (const i of uses) assert.match(rows.slice(Math.max(0, i - 2), i + 1).join("\n"), /deletable \?/, `${name} is only drawn when deletable: ${rows[i].trim()}`);
       }
-      for (const prop of ["rowSelect", "selectHeader", "rowActions"]) assert.match(code, new RegExp(`${prop}=\\{deletable \\?`), `${prop} is only given when deletable`);
+      for (const prop of ["rowSelect", "selectHeader"]) assert.match(code, new RegExp(`${prop}=\\{deletable \\?`), `${prop} is only given when deletable`);
+      if (page.includes("customers")) assert.match(code, /rowActions=\{deletable \?/, "rowActions is only given when deletable");
+      else {
+        // the Orders page's action column also holds the owner's Refund link (PLAT-0011): it exists for the owner's refund permission, but the DELETE icon in it is still drawn only when deletable
+        assert.match(code, /rowActions=\{\s*deletable \|\| canIssueRefunds\s*\?/, "rowActions exists only when deletion or refunds are available");
+        assert.match(code, /\{deletable \? <RowDelete kind="orders"/, "the delete icon is only drawn when deletable");
+      }
     });
   }
 

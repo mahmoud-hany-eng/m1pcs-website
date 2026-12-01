@@ -169,9 +169,14 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
       assert.equal(ok.split("\n").pop(), "deposit_received");
     });
 
-    it("refunds are not inferred: no refund entry can be created through the staff functions", () => {
-      const names = db.ok(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'admin' and p.proname ilike '%refund%';`, AS.superuser);
-      assert.equal(names, "0");
+    it("refunds are not inferred: only two functions can write a refund (the explicit create and the owner's confirmed historical import), and no payment, reversal or order function does", () => {
+      const writers = db.ok(`select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'admin' and p.prosrc ~* 'insert\\s+into\\s+public\\.order_refunds';`, AS.superuser);
+      assert.equal(writers, "create_refund,hist_commit_batch");
+      const money = db.ok(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'admin' and p.proname in ('record_payment', 'reverse_payment', 'transition_order', 'create_order', 'adjust_loyalty') and p.prosrc ilike '%order_refunds%';`, AS.superuser);
+      assert.equal(money, "0");
+      // and the explicit one is the owner's alone: day-to-day staff and customers are refused
+      db.denied(`${AS.sam}select admin.create_refund(gen_random_uuid(), 'partial', '[]'::jsonb, 100, 'cash', current_date, 'x', null, null, false, 'leave', 'k', null);`, "", /permission denied: refunds.manage/);
+      db.denied(`${AS.alice}select admin.create_refund(gen_random_uuid(), 'partial', '[]'::jsonb, 100, 'cash', current_date, 'x', null, null, false, 'leave', 'k', null);`, "", /permission denied/);
     });
   });
 

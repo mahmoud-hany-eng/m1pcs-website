@@ -187,6 +187,7 @@ suite("historical orders import: real PostgreSQL 16, real migrations, real RLS, 
       hist_get_attachment: "'00000000-0000-4000-8000-000000000001'",
       hist_order_info: "'00000000-0000-4000-8000-000000000001'",
       hist_set_order_items: "'00000000-0000-4000-8000-000000000001', '[]'::jsonb, 'a reason'",
+      hist_set_refund_link: "'00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'unallocated', null, null",
     };
 
     it("the import permission belongs to the owner only", () => {

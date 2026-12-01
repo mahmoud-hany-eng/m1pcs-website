@@ -682,7 +682,8 @@ suite("the Customers page: sorted, searched and paged by the database", () => {
           ).pop(),
         );
       const without = startDatabase({ schedule: "confirmed", before: MIGRATION });
-      const withIt = startDatabase({ schedule: "confirmed" });
+      // the database "with it" ends at this migration: the refund migrations that follow add their own functions and are pinned by the refund suites
+      const withIt = startDatabase({ schedule: "confirmed", before: "20261201120000_refunds_schema.sql" });
       seedIdempotencyFixtures(without, { probes: false });
       seedIdempotencyFixtures(withIt, { probes: false });
       try {

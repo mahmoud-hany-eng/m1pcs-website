@@ -203,9 +203,11 @@ describe("the migration that adds the sorted list", () => {
     assert.doesNotMatch(code, /created_at\s*=/);
   });
 
-  it("it is the newest migration, named in order, and the release test lists it", () => {
+  it("it is named in order (after every earlier migration; only the refund migrations come later), and the release test lists it", () => {
     const names = readdirSync(join(ROOT, "supabase/migrations")).filter((f) => f.endsWith(".sql")).sort();
-    assert.equal(names.at(-1), "20261129120000_customers_sorted_list.sql");
+    const at = names.indexOf("20261129120000_customers_sorted_list.sql");
+    assert.ok(at > 0, "the migration is present and not the first");
+    assert.deepEqual(names.slice(at + 1), ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql"], "only the two refund migrations are newer");
     assert.match(read("supabase/tests/release.db.test.mjs"), /20261129120000_customers_sorted_list\.sql/);
   });
 });
