@@ -11,7 +11,7 @@ what a deletion means for rows / sign-in accounts / files / audit records, and t
 
 | File | What it does | Changes data? |
 | --- | --- | --- |
-| `install.sql` | creates the marker table (disabled), the permission `synthetic.cleanup` (owner only), the helper functions and the seven `admin.synthetic_*` functions (five originals + `synthetic_selection_preview` / `synthetic_selection_delete`); ends with self-checks (the platform security audit, dependency coverage, the guard switch-off capability) | no customer / order / loyalty / payment / import row is touched |
+| `install.sql` | creates the marker table (disabled), the permission `synthetic.cleanup` (owner only), the helper functions and the seven `admin.synthetic_*` functions (five originals + `synthetic_selection_preview` / `synthetic_selection_delete`); ends with self-checks (the platform security audit, dependency coverage, the guard switch-off capability). It registers 43 tables, among them the refund cost-recovery ledger (PLAT-0011), and reviews the cost-side recovery guard | no customer / order / loyalty / payment / import row is touched |
 | `enable.sql` | one row: switches the cleanup ON for the cleanup window | no |
 | `disable.sql` | one row: switches it OFF again (every function then refuses) | no |
 | `uninstall.sql` | drops everything `install.sql` created (the audit entries of earlier cleanups stay: the audit log is append-only) | no |
@@ -36,3 +36,7 @@ what a deletion means for rows / sign-in accounts / files / audit records, and t
 
 `install.sql` is re-runnable: run it again with the attestation, in one transaction. It replaces the functions, keeps the marker, the permission and the audit entries, and **installs disabled** again (run `enable.sql` for the window). It adds the selection
 functions without touching the original five staff functions. Nothing is dropped by an install; `uninstall.sql` removes everything, new functions included.
+
+## refund-recovery/
+
+`rollback.sql` withdraws the PLAT-0011 **cost-recovery** release (`20261202120000_refund_recovery_schema.sql` and `20261202120100_refund_recovery_functions.sql`) from a database that has not used it: it refuses, changing nothing, if any recovered cost, recovery event, import-row decision, verification or recovery key exists, or if the cleanup marker is enabled; otherwise it puts every function the release replaced back to the earlier definition, drops what the release added, and narrows the three constraints. It is a plain script for the operator, run by hand in one transaction; it is **not** a migration. `supabase/tests/refunds.recovery.rollback.db.test.mjs` rehearses it on PostgreSQL: afterwards the catalogue (functions and their privileges, constraints, columns, triggers, tables, indexes) is identical to the database before the release, and the pair applies again.
