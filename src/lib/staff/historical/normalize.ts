@@ -426,4 +426,13 @@ export function purchaseCanonical(p: { nameKey: string; phoneKey: string; happen
   return ["v1", p.nameKey, p.phoneKey, p.happenedOn, String(p.revenueMinor), p.costMinor === null ? "-" : String(p.costMinor), String(occurrence)].join("|");
 }
 
+/**
+ * The text a REFUND row is identified by: who, when, how much and the reference the file gives, numbered by occurrence like a purchase. It is the same text the
+ * database builds (private.hist_signatures / hist_refresh), so a re-upload of the same refund is recognised and is never recorded twice.
+ */
+export function refundCanonical(p: { nameKey: string; phoneKey: string; happenedOn: string; refundMinor: number; reference: string | null }, occurrence: number): string {
+  const ref = (p.reference ?? "").trim();
+  return ["rf1", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(occurrence)].join("|");
+}
+
 export const fingerprintOf = (canonical: string): string => createHash("sha256").update(canonical, "utf8").digest("hex");

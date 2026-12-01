@@ -5,7 +5,7 @@
 import type { Issue } from "./parse";
 
 export type ImportStatus = "staged" | "committed" | "discarded";
-export type RowKind = "purchase" | "ad_expense" | "invalid_summary" | "invalid";
+export type RowKind = "purchase" | "refund" | "ad_expense" | "invalid_summary" | "invalid";
 export type RowDecision = "import" | "skip";
 export type RowStatus = "staged" | "skipped" | "imported";
 export type CustomerChoice = "new" | "existing";
@@ -28,12 +28,24 @@ export interface ImportTotals {
   skipped_by_owner: number;
   skipped_already_imported: number;
   data_rows: number;
+  // refunds (rows the file marks as refunds; none of these is sales revenue)
+  refunds: number;
+  refund_minor: number;
+  refunds_full: number;
+  refunds_full_minor: number;
+  refunds_partial: number;
+  refunds_partial_minor: number;
+  refunds_unallocated: number;
+  refunds_unallocated_minor: number;
+  gross_revenue_minor: number;
+  net_revenue_minor: number;
+  profit_after_refunds_minor: number;
 }
 
 /** A thing the owner must look at: `error` blocks the import until decided, `warning`/`info` do not. */
 export interface ImportFlag {
   flag_key: string;
-  kind: "row_invalid" | "already_imported" | "possible_duplicate" | "identical_rows" | "shared_phone" | "same_name_other_phone" | "missing_phone" | "existing_customer" | "previous_import" | string;
+  kind: "row_invalid" | "already_imported" | "possible_duplicate" | "possible_duplicate_refund" | "refund_link" | "identical_rows" | "shared_phone" | "same_name_other_phone" | "missing_phone" | "existing_customer" | "previous_import" | string;
   severity: "error" | "warning" | "info";
   row_id: string | null;
   group_id: string | null;
@@ -65,6 +77,34 @@ export interface ImportRow {
   group_no: number | null;
   order_ref: string | null;
   order_id: string | null;
+  // refund rows
+  refund_minor: number | null;
+  refund_source: "refund_column" | "revenue" | "cost" | "profit" | "owner" | null;
+  refund_reference: string | null;
+  refund_note: string | null;
+  refund_link_row: number | null;
+  refund_link_order: string | null;
+  refund_link_order_ref: string | null;
+  /** Where the refund will be recorded: a sale of this file ("row"), an order that exists ("order"), or nowhere ("none": unallocated). */
+  refund_target: "row" | "order" | "none" | null;
+  refund_scope: "full" | "partial" | null;
+  refund_problem: string | null;
+  refund_target_ref: string | null;
+  refund_remaining_minor: number | null;
+  refund_ref: string | null;
+  refund_allocation: "order" | "unallocated" | null;
+}
+
+/** A sale a refund row could belong to (never linked on its own: the owner chooses). */
+export interface RefundCandidate {
+  row_id: string;
+  kind: "row" | "order";
+  row_number: number | null;
+  order_id: string | null;
+  order_ref: string | null;
+  happened_on: string | null;
+  amount_minor: number;
+  refundable_minor: number;
 }
 
 export interface ImportGroup {
@@ -118,6 +158,13 @@ export interface ImportReport {
   warnings: { code: string; severity: string; count: number }[];
   customer_codes: string[];
   per_order: { row_number: number; order_ref: string; customer_code: string; points: number }[];
+  refunds?: number;
+  refund_minor?: number;
+  refunds_unallocated?: number;
+  gross_revenue_minor?: number;
+  net_revenue_minor?: number;
+  profit_after_refunds_minor?: number;
+  per_refund?: { row_number: number; refund_ref: string; order_ref: string | null; amount_minor: number; allocated: boolean }[];
   replayed?: boolean;
   dry_run?: boolean;
 }
@@ -142,6 +189,7 @@ export interface ImportBatch {
   rows: ImportRow[];
   groups: ImportGroup[];
   attachments: ImportAttachment[];
+  refund_candidates: RefundCandidate[];
   result: ImportReport | null;
 }
 

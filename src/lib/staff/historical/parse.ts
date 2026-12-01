@@ -10,6 +10,10 @@
  *   ad_expense       an Instagram advertising expense. Never an order: no revenue, no order count, no points. Reported separately.
  *   invalid_summary  a spreadsheet summary or error row with no customer data (for example Month = #ERROR!). Excluded.
  *   invalid          a row that looks like a purchase but cannot be trusted as it is. It blocks the import until corrected or skipped.
+ *   refund           a refund the customer was given back. It is recognised ONLY by an explicit indicator (a refund column with an amount, a Type or Status cell that
+ *                    says "Refund", or a marker the owner chose); its amount is read from a named column, never guessed; it has no sales revenue, so a blank or
+ *                    zero revenue is correct for it. A normal sale still needs a revenue above zero, and a negative or missing amount is never taken for a refund
+ *                    without an indicator.
  */
 import { CSV_LIMITS, parseCsv, type CsvRecord } from "./csv";
 import {
@@ -18,6 +22,7 @@ import {
   loyaltyPoints,
   normalizeName,
   normalizePhone,
+  refundCanonical,
   parseAttachments,
   parseDate,
   parseMoney,
@@ -35,7 +40,9 @@ export interface Issue {
   field?: string;
   message: string;
 }
-export type RowKind = "purchase" | "ad_expense" | "invalid_summary" | "invalid";
+export type RowKind = "purchase" | "refund" | "ad_expense" | "invalid_summary" | "invalid";
+/** Where the amount of a refund row was read from. `owner` is an amount the owner typed or an explicit column the owner chose. */
+export type RefundSource = "refund_column" | "revenue" | "cost" | "profit" | "owner";
 
 export interface AnalyzedAttachment {
   fileName: string;
@@ -58,6 +65,12 @@ export interface AnalyzedRow {
   revenueMinor: number | null;
   costMinor: number | null;
   profitMinor: number | null;
+  /** A refund row only: the amount given back (always above zero), where it was read from, and what made the row a refund. */
+  refundMinor: number | null;
+  refundSource: RefundSource | null;
+  refundIndicator: "refund_column" | "type_column" | "owner_marker" | "owner_amount" | null;
+  refundReference: string | null;
+  refundNote: string | null;
   points: number;
   occurrence: number | null;
   fingerprint: string | null;
@@ -69,6 +82,9 @@ export interface AnalysisSummary {
   dataRows: number;
   purchases: number;
   validPurchases: number;
+  /** Refund rows that can be imported, and their total. */
+  refundRows: number;
+  refundMinor: number;
   invalidRows: number;
   adExpenseRows: number;
   adExpenseMinor: number;
@@ -104,6 +120,12 @@ export interface AnalyzeOptions {
   today: YearMonthDay;
   /** QAR minor units per loyalty point (the current policy: 1000 = QAR 10 per point). */
   ratePerPointMinor: number;
+  /**
+   * The owner's own rules for refund rows, when the file's wording is not one the importer knows. `markerColumn` is a column of the file (its header text) and
+   * `markerText` is text that makes a row a refund when that column contains it; `amountFrom` names the column that holds the refund amount ("auto" reads it
+   * from the refund column, or from the one other amount the row shows, and refuses a row where that is not clear).
+   */
+  refundMapping?: { markerColumn?: string | null; markerText?: string | null; amountFrom?: "auto" | "refund" | "revenue" | "cost" | "profit" } | null;
 }
 
 const COLUMN_ALIASES: Record<string, readonly string[]> = {
@@ -114,11 +136,18 @@ const COLUMN_ALIASES: Record<string, readonly string[]> = {
   cost: ["cost", "costs", "directcost", "expense"],
   profit: ["profit", "margin"],
   month: ["month"],
+  refund: ["refund", "refunds", "refunded", "refundamount", "refundedamount", "amountrefunded", "returnamount", "returnedamount"],
+  // a column whose cell can SAY a row is a refund ("Type: Refund", "Status: Refunded"); a free-text note is deliberately not one
+  kind: ["type", "transactiontype", "entrytype", "rowtype", "status", "category"],
+  orderref: ["orderref", "orderreference", "orderno", "ordernumber", "originalorder", "originalorderref", "originalreference", "reference", "ref"],
+  refundnote: ["refundreason", "reason", "notes", "note", "remarks", "description", "details"],
   receipt: ["receipt", "receipts", "attachments", "attachment", "invoice", "files"],
 };
 const REQUIRED: readonly string[] = ["customer", "date", "revenue", "cost"];
 const SPREADSHEET_ERROR = /^#(ERROR!|REF!|N\/A|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|SPILL!|CALC!)/i;
 const AD_NAME_KEY = /^instagram ads?( |$)/;
+/** What a Type / Status cell must say, exactly, to mark a refund (the whole cell: "Refunded", "Partial refund", "Full refund"; never a sentence that merely mentions one). */
+const REFUND_WORD = /^(partial |full |part )?(refund|refunds|refunded)( issued| paid| given)?$/i;
 
 const issue = (code: string, severity: Severity, message: string, field?: string): Issue => ({ code, severity, message, ...(field ? { field } : {}) });
 const headerKey = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -162,6 +191,16 @@ export function analyzeHistoricalCsv(text: string, options: AnalyzeOptions): Ana
       claimed.add(found[0].i);
     }
   }
+  // the owner's own marker column (any column of the file, by its header text)
+  const mapping = options.refundMapping ?? null;
+  const markerText = (mapping?.markerText ?? "").trim().toLowerCase();
+  let markerIndex: number | null = null;
+  if (mapping?.markerColumn && markerText.length >= 3) {
+    const wanted = headerKey(mapping.markerColumn);
+    const hit = parsed.header.findIndex((h) => headerKey(h) === wanted);
+    if (hit < 0) return { ok: false, code: "marker_column", message: `The file has no column called "${mapping.markerColumn.slice(0, 40)}" to look for refunds in.` };
+    markerIndex = hit;
+  }
   const missing = REQUIRED.filter((f) => index[f] === undefined);
   if (missing.length > 0) {
     return { ok: false, code: "missing_columns", message: `The file has no column for: ${missing.join(", ")}. Expected: Customer, Phone Number, Date, Revenue, Cost, Profit, Month, Receipt.` };
@@ -182,7 +221,8 @@ export function analyzeHistoricalCsv(text: string, options: AnalyzeOptions): Ana
   const dateFormat = inferred.format;
 
   // ---- rows --------------------------------------------------------------------------------------------------
-  const rows: AnalyzedRow[] = records.map((record) => analyzeRow(record, cell, dateFormat, options));
+  const refundRules = { markerIndex, markerText, amountFrom: mapping?.amountFrom ?? "auto" };
+  const rows: AnalyzedRow[] = records.map((record) => analyzeRow(record, cell, dateFormat, options, refundRules));
 
   // ---- identity: the same values twice are two purchases, numbered, so a reorder or a re-upload cannot change which is which ------
   const seen = new Map<string, number>();
@@ -195,11 +235,28 @@ export function analyzeHistoricalCsv(text: string, options: AnalyzeOptions): Ana
     row.fingerprint = fingerprintOf(purchaseCanonical({ nameKey: row.nameKey, phoneKey: row.phoneKey, happenedOn: row.happenedOn, revenueMinor: row.revenueMinor, costMinor: row.costMinor }, occurrence));
     if (occurrence > 1) row.issues.push(issue("identical_purchase", "warning", "Another row has exactly the same customer, date, revenue and cost. Both are kept as separate purchases; skip one if it is a repeated line."));
   }
+  const seenRefunds = new Map<string, number>();
+  for (const row of rows) {
+    if (row.kind !== "refund" || row.happenedOn === null || row.refundMinor === null) continue;
+    const parts = { nameKey: row.nameKey, phoneKey: row.phoneKey, happenedOn: row.happenedOn, refundMinor: row.refundMinor, reference: row.refundReference };
+    const base = refundCanonical(parts, 0);
+    const occurrence = (seenRefunds.get(base) ?? 0) + 1;
+    seenRefunds.set(base, occurrence);
+    row.occurrence = occurrence;
+    row.fingerprint = fingerprintOf(refundCanonical(parts, occurrence));
+    if (occurrence > 1) row.issues.push(issue("identical_refund", "warning", "Another row has exactly the same customer, date, refund amount and reference. Both are kept as separate refunds; skip one if it is a repeated line."));
+  }
 
   return { ok: true, rows, dateFormat, dateFormatReason: inferred.reason, summary: summarize(rows), notes };
 }
 
-function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string, dateFormat: DateFormat | null, options: AnalyzeOptions): AnalyzedRow {
+interface RefundRules {
+  markerIndex: number | null;
+  markerText: string;
+  amountFrom: "auto" | "refund" | "revenue" | "cost" | "profit";
+}
+
+function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string, dateFormat: DateFormat | null, options: AnalyzeOptions, rules: RefundRules): AnalyzedRow {
   const row: AnalyzedRow = {
     rowNumber: record.rowNumber,
     kind: "purchase",
@@ -212,6 +269,11 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
     revenueMinor: null,
     costMinor: null,
     profitMinor: null,
+    refundMinor: null,
+    refundSource: null,
+    refundIndicator: null,
+    refundReference: null,
+    refundNote: null,
     points: 0,
     occurrence: null,
     fingerprint: null,
@@ -226,6 +288,8 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
   const profitRaw = cell(record, "profit");
   const monthRaw = cell(record, "month");
   const receiptRaw = cell(record, "receipt");
+  const refundRaw = cell(record, "refund");
+  const kindRaw = cell(record, "kind");
   const blank = (s: string) => s.trim() === "";
 
   const errorCell = record.cells.find((c) => SPREADSHEET_ERROR.test(c.trim()));
@@ -299,6 +363,13 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
     return row;
   }
 
+  // ---- a refund: only where the row says so explicitly ------------------------------------------------------------
+  const refundCell = blank(refundRaw) ? null : parseMoney(refundRaw);
+  const markerHit = rules.markerIndex !== null && rules.markerText !== "" && (record.cells[rules.markerIndex] ?? "").toLowerCase().includes(rules.markerText);
+  const indicator: AnalyzedRow["refundIndicator"] =
+    refundCell && (!refundCell.ok || refundCell.minor !== 0) ? "refund_column" : REFUND_WORD.test(kindRaw.trim().replace(/\s+/g, " ")) ? "type_column" : markerHit ? "owner_marker" : null;
+  if (indicator !== null) return analyzeRefundRow(row, indicator, { record, cell, revenue, cost, profit, refundCell, revenueRaw, costRaw, profitRaw, refundRaw, blank, rules });
+
   // ---- a purchase ------------------------------------------------------------------------------------------------
   if (row.revenueMinor === null && revenue === null) row.issues.push(issue("revenue_missing", "error", "The revenue is missing.", "revenue"));
   if (row.revenueMinor !== null && row.revenueMinor <= 0) row.issues.push(issue("revenue_not_positive", "error", "The revenue must be more than zero.", "revenue"));
@@ -327,6 +398,109 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
   return row;
 }
 
+type Money = ReturnType<typeof parseMoney> | null;
+interface RefundContext {
+  record: CsvRecord;
+  cell: (r: CsvRecord, f: string) => string;
+  revenue: Money;
+  cost: Money;
+  profit: Money;
+  refundCell: Money;
+  revenueRaw: string;
+  costRaw: string;
+  profitRaw: string;
+  refundRaw: string;
+  blank: (s: string) => boolean;
+  rules: RefundRules;
+}
+
+/**
+ * A row the file explicitly marks as a refund. Its revenue, cost and profit are NOT those of a sale: they are never imported from it. The refund amount is read
+ * from the one place that is unambiguous (a refund column; the owner's chosen column; or the single negative revenue / profit the row shows). Anything else
+ * (two different amounts, a positive revenue on a refund row, only a cost) is not guessed: the row is invalid, with the reason, until the owner corrects it.
+ */
+function analyzeRefundRow(row: AnalyzedRow, indicator: NonNullable<AnalyzedRow["refundIndicator"]>, c: RefundContext): AnalyzedRow {
+  const errors: Issue[] = [];
+  const fail = (code: string, message: string, field?: string) => errors.push(issue(code, "error", message, field));
+  const abs = (m: Money): number | null => (m && m.ok && m.minor !== 0 ? Math.abs(m.minor) : null);
+  const positive = (m: Money): boolean => Boolean(m && m.ok && m.minor > 0);
+  const negative = (m: Money): boolean => Boolean(m && m.ok && m.minor < 0);
+  row.refundIndicator = indicator;
+  let amount: number | null = null;
+  let source: AnalyzedRow["refundSource"] = null;
+  const from = c.rules.amountFrom;
+
+  if (from !== "auto") {
+    // the owner named the column that holds the refund amount: it is used as written, and the other amounts of the row are not a refund
+    const chosen: Money = from === "refund" ? c.refundCell : from === "revenue" ? c.revenue : from === "cost" ? c.cost : c.profit;
+    const raw = from === "refund" ? c.refundRaw : from === "revenue" ? c.revenueRaw : from === "cost" ? c.costRaw : c.profitRaw;
+    const field = from === "refund" ? "refund" : from;
+    if (c.blank(raw)) fail("refund_amount_missing", `This row is marked as a refund, but its ${field} cell, where you said the refund amount is, is empty.`, field);
+    else if (!chosen || !chosen.ok) fail("refund_amount_invalid", `The ${field} cell, where you said the refund amount is, is not a valid amount.`, field);
+    else if (chosen.minor === 0) fail("refund_amount_zero", `The ${field} cell, where you said the refund amount is, is zero.`, field);
+    else {
+      amount = Math.abs(chosen.minor);
+      source = from === "refund" ? "refund_column" : from;
+    }
+  } else if (c.refundCell) {
+    // a refund column with an amount is the answer; the sales columns must not say something else
+    if (!c.refundCell.ok) fail("refund_amount_invalid", `The refund amount ${MONEY_MESSAGES[c.refundCell.code]}.`, "refund");
+    else if (c.refundCell.minor === 0) fail("refund_amount_zero", "The refund amount is zero.", "refund");
+    else {
+      amount = Math.abs(c.refundCell.minor);
+      source = "refund_column";
+      if (positive(c.revenue)) fail("refund_has_revenue", "This row has both a refund amount and a positive sales revenue. A refund is not a sale: remove the revenue, or say which column holds the refund amount.", "revenue");
+      else if (negative(c.revenue) && abs(c.revenue) !== amount) fail("refund_amount_conflict", "The refund column and the negative revenue show different amounts. Say which one is the refund.", "revenue");
+      if (negative(c.profit) && abs(c.profit) !== amount) fail("refund_amount_conflict", "The refund column and the profit show different amounts. Say which one is the refund.", "profit");
+    }
+  } else if (positive(c.revenue)) {
+    fail("refund_has_revenue", "This row is marked as a refund but shows a positive sales revenue, so it is not clear whether that number is a sale or the refund. If it is the refund amount, choose Revenue as the refund amount column; otherwise correct the row.", "revenue");
+  } else if (negative(c.revenue) || negative(c.profit)) {
+    // a negative revenue or profit on a row the file marks as a refund is a refund amount. Two negative numbers must agree.
+    const fromRevenue = negative(c.revenue) ? abs(c.revenue) : null;
+    const fromProfit = negative(c.profit) ? abs(c.profit) : null;
+    if (fromRevenue !== null && fromProfit !== null && fromRevenue !== fromProfit) fail("refund_amount_conflict", "The revenue and the profit are both negative but show different amounts. Say which one is the refund.", "revenue");
+    else {
+      amount = fromRevenue ?? fromProfit;
+      source = fromRevenue !== null ? "revenue" : "profit";
+    }
+  } else if (c.cost && c.cost.ok && c.cost.minor > 0) {
+    fail("refund_amount_ambiguous", "The only amount on this refund row is in the Cost column. A cost could be the refunded amount or a cost that was recovered, and the importer will not guess which: choose Cost as the refund amount column, or correct the row.", "cost");
+  } else {
+    fail("refund_amount_missing", "This row is marked as a refund but shows no refund amount. Add the amount, or correct the row.", "refund");
+  }
+  if (amount !== null && amount > 10_000_000_000) fail("refund_amount_invalid", "The refund amount is outside the accepted range.", "refund");
+
+  // the other cells of a refund row are not imported as a sale
+  const costGiven = c.cost && c.cost.ok && c.cost.minor !== 0 && source !== "cost";
+  if (costGiven) row.issues.push(issue("refund_cost_ignored", "info", "A cost on a refund row is not imported: direct costs are never reduced by a refund. Record a cost recovery on the order itself if one really happened.", "cost"));
+  row.revenueMinor = null;
+  row.costMinor = null;
+  row.profitMinor = null;
+
+  const refText = (c.cell(c.record, "orderref") ?? "").trim();
+  if (refText !== "") row.refundReference = refText.length <= 60 && !/[\x00-\x1f\x7f|]/.test(refText) ? refText : null;
+  if (refText !== "" && row.refundReference === null) row.issues.push(issue("refund_reference_unusable", "warning", "The order reference on this row is too long or has characters that cannot be kept; it was not used.", "reference"));
+  const noteText = (c.cell(c.record, "refundnote") ?? "").trim();
+  if (noteText !== "") row.refundNote = noteText.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+
+  if (errors.length > 0 || amount === null) {
+    row.issues.push(...errors);
+    row.kind = "invalid";
+    return row;
+  }
+  row.issues.push(issue("refund_row", "info", `A refund of ${(amount / 100).toFixed(2)} QAR, read from the ${source === "refund_column" ? "refund" : source} column. It has no sales revenue and is not an order.`));
+  if (row.issues.some((i) => i.severity === "error")) {
+    // the name or the date is wrong (their errors are already on the row): not importable until corrected
+    row.kind = "invalid";
+    return row;
+  }
+  row.refundMinor = amount;
+  row.refundSource = source;
+  row.kind = "refund";
+  return row;
+}
+
 function summarize(rows: AnalyzedRow[]): AnalysisSummary {
   const valid = rows.filter((r) => r.kind === "purchase");
   const customers = new Set(valid.map((r) => `${r.nameKey}|${r.phoneKey}`));
@@ -336,6 +510,8 @@ function summarize(rows: AnalyzedRow[]): AnalysisSummary {
     dataRows: rows.length,
     purchases: rows.filter((r) => r.kind === "purchase" || (r.kind === "invalid" && !AD_NAME_KEY.test(r.nameKey))).length,
     validPurchases: valid.length,
+    refundRows: rows.filter((r) => r.kind === "refund").length,
+    refundMinor: rows.filter((r) => r.kind === "refund").reduce((sum, r) => sum + (r.refundMinor ?? 0), 0),
     invalidRows: rows.filter((r) => r.kind === "invalid").length,
     adExpenseRows: rows.filter((r) => r.kind === "ad_expense").length,
     adExpenseMinor: rows.filter((r) => r.kind === "ad_expense").reduce((sum, r) => sum + (r.costMinor ?? 0), 0),

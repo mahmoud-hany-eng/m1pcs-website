@@ -19,6 +19,11 @@ export interface DbRow {
   revenue_minor: number | null;
   cost_minor: number | null;
   profit_minor: number | null;
+  /** A refund row only. */
+  refund_minor?: number | null;
+  refund_source?: string | null;
+  refund_reference?: string | null;
+  refund_note?: string | null;
   issues: Issue[];
   attachments: { file_name: string; ext: string; ref: string | null; host: string | null; expiring: boolean }[];
 }
@@ -43,6 +48,9 @@ export function toDbRow(row: AnalyzedRow): DbRow {
     revenue_minor: nonNegative(row.revenueMinor),
     cost_minor: nonNegative(row.costMinor),
     profit_minor: row.profitMinor,
+    ...(row.kind === "refund"
+      ? { refund_minor: row.refundMinor, refund_source: row.refundSource, refund_reference: row.refundReference, refund_note: row.refundNote }
+      : {}),
     issues: row.issues,
     attachments: row.attachments.map((a) => ({ file_name: a.fileName, ext: a.ext, ref: a.ref, host: a.host, expiring: a.expiring })),
   };
@@ -76,4 +84,25 @@ export function correctedRow(
   }
   // The row keeps its place in the file; its attachments are not part of a correction.
   return { ok: true, row: { ...toDbRow({ ...row, rowNumber }), attachments: [] } };
+}
+
+/**
+ * The owner's correction of a refund row (or of an invalid row that is really a refund): the typed values go through the same analysis as a file row with an
+ * explicit refund column, so a correction can never be more lenient than the file. The amount is marked as the owner's own.
+ */
+export function correctedRefundRow(
+  rowNumber: number,
+  fields: { customer: string; phone: string; date: string; refund: string; reference: string },
+  context: { today: YearMonthDay; ratePerPointMinor: number },
+): { ok: true; row: DbRow } | { ok: false; message: string } {
+  const header = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref\n";
+  const line = [fields.customer, fields.phone, fields.date, "", "", "", "", "", fields.refund, fields.reference].map(quote).join(",");
+  const result = analyzeHistoricalCsv(header + line + "\n", { dateFormat: "iso", today: context.today, ratePerPointMinor: context.ratePerPointMinor });
+  if (!result.ok) return { ok: false, message: result.message };
+  const [row] = result.rows;
+  if (!row || row.kind !== "refund") {
+    const why = row?.issues.find((i) => i.severity === "error")?.message;
+    return { ok: false, message: why ?? "That row could not be read as a refund." };
+  }
+  return { ok: true, row: { ...toDbRow({ ...row, rowNumber, refundSource: "owner" }), attachments: [] } };
 }
