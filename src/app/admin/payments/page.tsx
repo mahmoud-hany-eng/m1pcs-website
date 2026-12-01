@@ -136,7 +136,7 @@ async function RefundsView({ staff, api, can, params, tabs }: { staff: { email: 
           <label className="flex flex-col gap-1 text-xs text-text-muted">
             Kind
             <select name="kind" defaultValue={kind} className="glass-input min-h-[2.75rem] px-3 py-2 text-sm" data-testid="refund-kind-filter">
-              <option value="">Full and partial</option>
+              <option value="">Any kind</option>
               <option value="full">Full refunds</option>
               <option value="partial">Partial refunds</option>
             </select>

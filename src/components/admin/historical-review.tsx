@@ -86,7 +86,7 @@ export function TotalsTiles({ batch }: { batch: ImportBatch }) {
           <Stat
             label="Adjusted profit"
             value={<Money minor={t.profit_after_refunds_minor} className={t.profit_after_refunds_minor < 0 ? "text-error" : ""} />}
-            hint={`Net revenue minus the ${formatQar(t.cost_minor)} of direct costs (costs are not reduced by a refund)`}
+            hint={`Profit of the sales in this file after the refunds linked to them. A refund with no sale is in net revenue but not in profit, and a refund never reduces the ${formatQar(t.cost_minor)} of direct costs`}
           />
         </div>
       ) : null}
@@ -287,7 +287,7 @@ function flagActions(batch: ImportBatch, flag: ImportFlag, rows: Map<string, Imp
         </>
       );
     case "refund_link":
-      return row ? <RefundLinkChooser batch={batch} row={row} /> : null;
+      return row ? <RefundLinkChooser batch={batch} row={row} view="flag" /> : null;
     case "shared_phone":
     case "same_name_other_phone":
       return (
@@ -408,10 +408,10 @@ function refundOutcome(r: ImportRow): { label: string; tone: "done" | "progress"
   return r.refund_scope === "full" ? { label: "Full refund", tone: "progress", kind: "full" } : { label: "Partial refund", tone: "progress", kind: "partial" };
 }
 
-function RefundLinkChooser({ batch, row }: { batch: ImportBatch; row: ImportRow }) {
+function RefundLinkChooser({ batch, row, view }: { batch: ImportBatch; row: ImportRow; view: string }) {
   const candidates: RefundCandidate[] = batch.refund_candidates.filter((c) => c.row_id === row.id);
   const current = row.refund_link_row !== null ? `row:${row.refund_link_row}` : row.refund_link_order_ref ? `order:${row.refund_link_order_ref}` : "unallocated";
-  return <RefundLinkForm batchId={batch.batch.id} rowId={row.id} candidates={candidates} current={current} />;
+  return <RefundLinkForm batchId={batch.batch.id} rowId={row.id} candidates={candidates} current={current} view={view} />;
 }
 
 /**
@@ -484,7 +484,7 @@ export function RefundsSection({ batch, editable }: { batch: ImportBatch; editab
                     <details data-testid={`refund-link-${r.row_number}`}>
                       <summary className="inline-flex cursor-pointer select-none list-none items-center text-xs font-semibold text-accent hover:underline [&::-webkit-details-marker]:hidden">Where does it belong?…</summary>
                       <div className="mt-2">
-                        <RefundLinkChooser batch={batch} row={r} />
+                        <RefundLinkChooser batch={batch} row={r} view={view} />
                       </div>
                     </details>
                   ) : null}

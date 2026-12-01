@@ -223,9 +223,9 @@ export function CorrectRefundRowForm({ batchId, row, view, label = "Correct…" 
  * Where a refund of the file belongs. The importer never links one on a name or a phone number alone: the owner picks one of the sales that could be the
  * original one (a sale of this file or an order that exists), or leaves the refund unallocated. Nothing is created to make a link possible.
  */
-export function RefundLinkForm({ batchId, rowId, candidates, current }: { batchId: string; rowId: string; candidates: RefundCandidate[]; current: string }) {
+export function RefundLinkForm({ batchId, rowId, candidates, current, view = "x" }: { batchId: string; rowId: string; candidates: RefundCandidate[]; current: string; view?: string }) {
   const [state, action, pending] = useStaffForm(setRefundLinkAction);
-  const id = `rl-${rowId}`;
+  const id = `rl-${rowId}-${view}`;
   return (
     <form action={action} noValidate className="flex flex-col gap-2" data-testid="refund-link-form">
       <input type="hidden" name="batch_id" value={batchId} />

@@ -103,7 +103,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           <StatusBadge code={order.status} label={order.status_label} />
           {refunds?.ok ? <OrderRefundBadge status={refunds.value.eligibility.refund_status} /> : null}
           {refunds?.ok && can("refunds.manage") && refunds.value.eligibility.eligible ? (
-            <Link href={`/admin/orders/${order.id}/refund`} className="btn-sheen btn-red inline-flex items-center justify-center rounded-full px-4 py-2 text-sm font-semibold" data-testid="issue-refund-button">
+            <Link href={`/admin/orders/${order.id}/refund`} className="btn-sheen btn-red inline-flex min-h-[2.75rem] items-center justify-center rounded-full px-5 text-sm font-semibold" data-testid="issue-refund-button">
               Issue refund
             </Link>
           ) : null}

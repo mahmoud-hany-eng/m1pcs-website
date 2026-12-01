@@ -258,3 +258,7 @@ on an unrelated staff note, on another order's loyalty entry, the spent-elsewher
 * One deletion is capped at 500 customers and 500 orders and, like every staff call, at the gateway's 10 s statement limit; a larger or slower one is refused or cancelled **whole**, never partly done.
 * Permanent deletion is for synthetic test data only. It is not an operational cancellation, refund or correction; real business records need those workflows, which do not exist yet and are out of scope.
 * Sign-in sessions already issued to a deleted account stay valid until they expire (they reach nothing), exactly as for the original tool.
+
+## 11. PLAT-0011: refunds
+
+The registry gained refund steps (refund items, details, events, loyalty links, import provenance and the refunds themselves; steps 22 to 26 and 75). Refund ids ride in the existing planner parameters, so no function signature changed and the installer still contains no `drop`. A deletion removes the refunds of what it deletes, in the right order, keeps the totals and the audit honest, and never touches an unrelated unallocated historical refund. Tested in `synthetic-cleanup.refunds.db.test.mjs`.

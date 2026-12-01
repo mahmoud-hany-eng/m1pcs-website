@@ -473,3 +473,25 @@ Items 1 to 19 are the unresolved decisions from the Phase 0 platform report; 20 
 - **Question:** The import compares every purchase with every order that exists (not cancelled) on five signals and asks the owner whenever the phone or the name matches and three signals agree, or when the amount, the day and the direct cost are identical. A corrected row that changes the name **and** the phone **and** also the amount, the date or the cost shares too little with the original to be recognised, and so does a corrected row of an order whose cost was never in the file; such a row is indistinguishable from a different purchase and imports as one, with its own points.
 - **Recommendation:** Accept it, with the existing safeguards: review the month table, the customer list and the totals before confirming; never upload a corrected file that changes several identifying values at once (correct the one value in the file you keep, and re-upload that); rehearse once on synthetic data in DEV.
 - **Source:** PLAT-0008 attempt 2 (the duplicate-import audit).
+
+### OQ-0069 — The loyalty rule when an order is refunded
+- **Status:** open (answers OQ-0009 and OQ-0010 in part, without deciding them)
+- **Blocks:** nothing: a refund never needs it to be recorded
+- **Question:** PLAT-0011 proposes, and never applies silently, a proportional take-back of the points earned on a refunded order: `floor(points earned x (revenue - refunds) / revenue)` is kept, the rest is proposed for adjustment, never below a zero balance. Is that the rule the owner wants (or: never take points back; take all of them back on a full refund; something else)? What should happen when the customer has already spent the points (today: the adjustment is blocked and the refund stands)?
+- **Recommendation:** Keep the owner-reviewed proposal until a rule is chosen; decide order by order on the refund page.
+- **Source:** PLAT-0011; related OQ-0009, OQ-0010, OQ-0012, [REFUNDS.md](../architecture/REFUNDS.md) section 6.
+
+### OQ-0070 — A tax invoice or credit note for a refund
+- **Status:** open
+- **Blocks:** nothing
+- **Question:** The refund PDF is a "Refund receipt" (money returned) or a "Refund record (pending)". It says it is not a tax invoice and not a credit note, because the business has not configured the details such a document needs (registration, numbering, wording). Is a formal credit note required in Qatar for this business, and if so what must it contain?
+- **Recommendation:** Keep the receipt as is until the owner or the accountant states what is required.
+- **Source:** PLAT-0011.
+
+### OQ-0071 — Discounts and redeemed credit inside a refund of part of an order
+- **Status:** open
+- **Blocks:** nothing
+- **Question:** A refund can never exceed what was paid, and the item selection documents what the customer returned without changing any cost or stock. If the order carried a discount or redeemed loyalty credit, how should that be apportioned when only some items are refunded (proportionally, or from the last item)? Today the owner types the amount (the item lines only suggest one).
+- **Recommendation:** Keep the typed amount as the authority; add an apportioning rule only when the owner states it.
+- **Source:** PLAT-0011.
+

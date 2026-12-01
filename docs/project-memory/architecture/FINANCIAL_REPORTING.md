@@ -167,3 +167,7 @@ withdrawn, the 11-argument form is unchanged and is what the previous website ca
 
 See OQ-0044 (refunds after completion), OQ-0045 (who besides the owner may see costs and profit), OQ-0046 (whether a completed order with a large balance still
 owed should count in the month it was completed, as it does now), OQ-0047 (verification of the completion dates of orders delivered before this release).
+
+## 12. Refunds in the reports (PLAT-0011)
+
+`admin.financial_report_net` wraps `admin.financial_report`: it adds, per period and per month, confirmed refunds by their **refund date**, refund count and rate by value, net revenue after refunds, pending refunds beside (never subtracted), and profit and margin after refunds. Direct costs are never reduced by a refund. Only when the year shown has refund activity do the screens relabel "after refunds"; otherwise they read exactly as before. See [REFUNDS.md](REFUNDS.md) section 5; this answers the recommendation of OQ-0044 (a refund reduces the month it is made and never rewrites the completion month).
