@@ -11,6 +11,7 @@ import {
   attachmentUnavailableAction,
   classifyAttachmentAction,
   commitImportAction,
+  correctRefundRowAction,
   correctRowAction,
   customerChoiceAction,
   discardImportAction,
@@ -18,6 +19,7 @@ import {
   resolveFlagAction,
   rowDecisionAction,
   setOrderItemsAction,
+  setRefundLinkAction,
   storeAttachmentAction,
   unmergeGroupAction,
   uploadImportAction,
@@ -27,7 +29,7 @@ import { formatFileSize } from "@/lib/staff/receipts";
 import { plainAmount } from "@/lib/staff/format";
 import { formatQar } from "@/lib/platform/money";
 import type { StaffFormState } from "@/lib/staff/form-state";
-import type { ImportRow } from "@/lib/staff/historical/types";
+import type { ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
 import { Check, echoed, errorOf, Feedback, Field, Input, Select, Submit, useStaffForm, type Action } from "./forms";
 
 const CSV_LIMIT = 512 * 1024;
@@ -82,6 +84,30 @@ export function UploadImportForm() {
           ))}
         </Select>
       </Field>
+      <details className="rounded-glass-sm border border-border px-4 py-3" data-testid="import-refund-mapping">
+        <summary className="cursor-pointer select-none text-sm font-semibold text-accent hover:underline">Does your file mark refunds in its own words? (optional)</summary>
+        <div className="mt-3 flex flex-col gap-3">
+          <p className="text-xs text-text-secondary">
+            Leave this closed when the file has a Refund column, or a Type or Status column saying &ldquo;Refund&rdquo;, &ldquo;Refunded&rdquo; or &ldquo;Returned&rdquo;: those are recognised on their own. A row is only ever read as a refund when the file says so; a
+            negative number, a missing revenue or an expense is never taken as one.
+          </p>
+          <Field id="imp-rm-col" label="Column that marks a refund" hint="The heading of that column, exactly as it is in the file." error={errorOf(state, "refund_marker_column")}>
+            <Input state={state} id="imp-rm-col" name="refund_marker_column" maxLength={60} autoComplete="off" />
+          </Field>
+          <Field id="imp-rm-text" label="Text that marks a refund in that column" hint="At least 3 characters, for example &ldquo;money back&rdquo;." error={errorOf(state, "refund_marker_text")}>
+            <Input state={state} id="imp-rm-text" name="refund_marker_text" maxLength={60} autoComplete="off" />
+          </Field>
+          <Field id="imp-rm-from" label="Where is the refund amount?" hint="Automatic reads the Refund column, and otherwise the amount of a row that says it is a refund. If the file could mean two amounts, you are asked rather than guessed at." error={errorOf(state, "refund_amount_from")}>
+            <Select state={state} id="imp-rm-from" name="refund_amount_from" defaultValue="auto">
+              <option value="auto">Automatic</option>
+              <option value="refund">In the Refund column</option>
+              <option value="revenue">In the Revenue column</option>
+              <option value="cost">In the Cost column</option>
+              <option value="profit">In the Profit column</option>
+            </Select>
+          </Field>
+        </div>
+      </details>
       <div>
         <Submit pending={pending} disabled={Boolean(problem)} pendingLabel="Reading the file…">
           Read and check the file
@@ -154,6 +180,77 @@ export function SkipRowForm({ batchId, rowId, view }: { batchId: string; rowId: 
         </div>
       </form>
     </details>
+  );
+}
+
+export function CorrectRefundRowForm({ batchId, row, view, label = "Correct…" }: { batchId: string; row: ImportRow; view: string; label?: string }) {
+  const [state, action, pending] = useStaffForm(correctRefundRowAction);
+  const id = `crf-${row.id}-${view}`;
+  const amount = row.refund_minor ?? row.revenue_minor ?? null;
+  return (
+    <details data-testid={`correct-refund-${row.row_number}`}>
+      <Summary>{label}</Summary>
+      <form action={action} noValidate className="mt-2 flex flex-col gap-2">
+        <input type="hidden" name="batch_id" value={batchId} />
+        <input type="hidden" name="row_id" value={row.id} />
+        <Feedback state={state} />
+        <Field id={`${id}-c`} label="Customer" error={errorOf(state, "customer")}>
+          <Input state={state} id={`${id}-c`} name="customer" defaultValue={row.customer_name ?? ""} maxLength={120} autoComplete="off" />
+        </Field>
+        <Field id={`${id}-p`} label="Phone" error={errorOf(state, "phone")}>
+          <Input state={state} id={`${id}-p`} name="phone" defaultValue={row.phone ?? ""} maxLength={40} autoComplete="off" inputMode="tel" />
+        </Field>
+        <Field id={`${id}-d`} label="Date the refund was returned (YYYY-MM-DD)" error={errorOf(state, "date")}>
+          <Input state={state} id={`${id}-d`} name="date" defaultValue={row.happened_on ?? ""} maxLength={10} autoComplete="off" placeholder="2025-12-31" />
+        </Field>
+        <Field id={`${id}-a`} label="Refund amount (QAR)" hint="The amount returned to the customer. It is never sales revenue." error={errorOf(state, "refund")}>
+          <Input state={state} id={`${id}-a`} name="refund" defaultValue={amount !== null && amount > 0 ? plainAmount(amount) : ""} maxLength={20} autoComplete="off" inputMode="decimal" />
+        </Field>
+        <Field id={`${id}-r`} label="Original order reference (optional)" hint="Only an exact order reference links a refund on its own." error={errorOf(state, "reference")}>
+          <Input state={state} id={`${id}-r`} name="reference" defaultValue={row.refund_reference ?? ""} maxLength={60} autoComplete="off" />
+        </Field>
+        <div>
+          <Submit pending={pending} tone="glass" pendingLabel="Checking…">
+            Read this row as a refund
+          </Submit>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+/**
+ * Where a refund of the file belongs. The importer never links one on a name or a phone number alone: the owner picks one of the sales that could be the
+ * original one (a sale of this file or an order that exists), or leaves the refund unallocated. Nothing is created to make a link possible.
+ */
+export function RefundLinkForm({ batchId, rowId, candidates, current }: { batchId: string; rowId: string; candidates: RefundCandidate[]; current: string }) {
+  const [state, action, pending] = useStaffForm(setRefundLinkAction);
+  const id = `rl-${rowId}`;
+  return (
+    <form action={action} noValidate className="flex flex-col gap-2" data-testid="refund-link-form">
+      <input type="hidden" name="batch_id" value={batchId} />
+      <input type="hidden" name="row_id" value={rowId} />
+      <Feedback state={state} />
+      <Field id={id} label="Which sale was refunded?" error={errorOf(state, "target")}>
+        <Select state={state} id={id} name="target" defaultValue={current}>
+          <option value="unallocated">None: record it as an unallocated historical refund</option>
+          {candidates.map((c) => {
+            const value = c.kind === "order" ? `order:${c.order_ref ?? ""}` : `row:${c.row_number ?? ""}`;
+            const name = c.kind === "order" ? `Order ${c.order_ref ?? ""}` : `Sale in row ${c.row_number ?? ""} of this file`;
+            return (
+              <option key={`${c.row_id}:${value}`} value={value}>
+                {name} · {formatQar(c.amount_minor)} · {c.happened_on ?? "no date"} · up to {formatQar(c.refundable_minor)} refundable
+              </option>
+            );
+          })}
+        </Select>
+      </Field>
+      <div>
+        <Submit pending={pending} tone="glass" pendingLabel="Saving…">
+          Save this choice
+        </Submit>
+      </div>
+    </form>
   );
 }
 
@@ -266,13 +363,18 @@ export interface CommitFigures {
   revenueMinor: number;
   costMinor: number;
   points: number;
+  refunds?: number;
+  refundMinor?: number;
 }
 
 export function CommitImportForm({ batchId, figures, blocking }: { batchId: string; figures: CommitFigures; blocking: number }) {
   const [state, action, pending] = useStaffForm(commitImportAction);
-  const phrase = `IMPORT ${figures.orders} ORDERS`;
+  const refunds = figures.refunds ?? 0;
+  const refundMinor = figures.refundMinor ?? 0;
+  const phrase = figures.orders > 0 && refunds > 0 ? `IMPORT ${figures.orders} ORDERS AND ${refunds} REFUNDS` : refunds > 0 ? `IMPORT ${refunds} REFUNDS` : `IMPORT ${figures.orders} ORDERS`;
   const [typed, setTyped] = useState("");
   const ready = blocking === 0 && typed.trim().toUpperCase() === phrase;
+  const importLabel = figures.orders > 0 && refunds > 0 ? `Import ${figures.orders} orders and ${refunds} refunds` : refunds > 0 ? `Import ${refunds} refunds` : `Import ${figures.orders} orders`;
   return (
     <form action={action} noValidate className="flex flex-col gap-4" data-testid="commit-form">
       <input type="hidden" name="batch_id" value={batchId} />
@@ -280,49 +382,61 @@ export function CommitImportForm({ batchId, figures, blocking }: { batchId: stri
       <input type="hidden" name="expected_revenue_minor" value={String(figures.revenueMinor)} />
       <input type="hidden" name="expected_cost_minor" value={String(figures.costMinor)} />
       <input type="hidden" name="expected_points" value={String(figures.points)} />
+      {refunds > 0 ? <input type="hidden" name="expected_refunds" value={String(refunds)} /> : null}
+      {refunds > 0 ? <input type="hidden" name="expected_refund_minor" value={String(refundMinor)} /> : null}
       <Feedback state={state} />
       {errorOf(state, "expected") ? (
         <p role="alert" className="text-sm text-error">
           {errorOf(state, "expected")}
         </p>
       ) : null}
-      <fieldset className="flex flex-col gap-3 rounded-glass-sm border border-border-strong p-4">
-        <legend className="px-1 text-sm font-semibold text-white">Confirm what you know about these orders</legend>
-        <Check state={state} id="att-date" name="attest_date">
-          The date in the file is the date each order was <strong className="text-white">completed and handed over</strong>, not the date it was placed.
-        </Check>
-        <Check state={state} id="att-revenue" name="attest_revenue">
-          The revenue is the <strong className="text-white">final amount the customer paid</strong> for the order (after any discount).
-        </Check>
-        <Check state={state} id="att-paid" name="attest_paid">
-          Every one of these orders was <strong className="text-white">paid in full</strong>. The import records your confirmation, not payments.
-        </Check>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-white/90">
-            Are the costs in the file the <strong>complete direct costs</strong> of each order?
-          </span>
-          <label className="flex items-start gap-2.5 text-sm text-text-secondary">
-            <input type="radio" name="costs_complete" value="yes" defaultChecked={echoed(state, "costs_complete") === "yes"} className="mt-0.5 h-4 w-4 accent-[rgb(var(--color-primary))]" />
-            <span>Yes: report profit as verified</span>
-          </label>
-          <label className="flex items-start gap-2.5 text-sm text-text-secondary">
-            <input type="radio" name="costs_complete" value="no" defaultChecked={echoed(state, "costs_complete") === "no"} className="mt-0.5 h-4 w-4 accent-[rgb(var(--color-primary))]" />
-            <span>Not sure: report profit as provisional until the costs are confirmed order by order</span>
-          </label>
-          {errorOf(state, "costs_complete") ? (
-            <p role="alert" className="text-xs text-error">
-              {errorOf(state, "costs_complete")}
-            </p>
-          ) : null}
-        </div>
-      </fieldset>
+      {figures.orders > 0 ? (
+        <fieldset className="flex flex-col gap-3 rounded-glass-sm border border-border-strong p-4">
+          <legend className="px-1 text-sm font-semibold text-white">Confirm what you know about these orders</legend>
+          <Check state={state} id="att-date" name="attest_date">
+            The date in the file is the date each order was <strong className="text-white">completed and handed over</strong>, not the date it was placed.
+          </Check>
+          <Check state={state} id="att-revenue" name="attest_revenue">
+            The revenue is the <strong className="text-white">final amount the customer paid</strong> for the order (after any discount).
+          </Check>
+          <Check state={state} id="att-paid" name="attest_paid">
+            Every one of these orders was <strong className="text-white">paid in full</strong>. The import records your confirmation, not payments.
+          </Check>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-white/90">
+              Are the costs in the file the <strong>complete direct costs</strong> of each order?
+            </span>
+            <label className="flex items-start gap-2.5 text-sm text-text-secondary">
+              <input type="radio" name="costs_complete" value="yes" defaultChecked={echoed(state, "costs_complete") === "yes"} className="mt-0.5 h-4 w-4 accent-[rgb(var(--color-primary))]" />
+              <span>Yes: report profit as verified</span>
+            </label>
+            <label className="flex items-start gap-2.5 text-sm text-text-secondary">
+              <input type="radio" name="costs_complete" value="no" defaultChecked={echoed(state, "costs_complete") === "no"} className="mt-0.5 h-4 w-4 accent-[rgb(var(--color-primary))]" />
+              <span>Not sure: report profit as provisional until the costs are confirmed order by order</span>
+            </label>
+            {errorOf(state, "costs_complete") ? (
+              <p role="alert" className="text-xs text-error">
+                {errorOf(state, "costs_complete")}
+              </p>
+            ) : null}
+          </div>
+        </fieldset>
+      ) : null}
+      {refunds > 0 ? (
+        <fieldset className="flex flex-col gap-3 rounded-glass-sm border border-border-strong p-4" data-testid="refund-attestation">
+          <legend className="px-1 text-sm font-semibold text-white">Confirm what you know about these refunds</legend>
+          <Check state={state} id="att-refunds" name="attest_refunds">
+            These refunds were <strong className="text-white">really returned to the customers</strong> on the dates shown. The import records your confirmation: it moves no money, and it does not change any points balance or payment record without your review.
+          </Check>
+        </fieldset>
+      ) : null}
       <Field id="commit-phrase" label={`Type ${phrase} to confirm`} hint="This is the last step before anything is saved." error={errorOf(state, "phrase")}>
         <input
           id="commit-phrase"
           name="phrase"
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
-          maxLength={40}
+          maxLength={60}
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
@@ -331,15 +445,26 @@ export function CommitImportForm({ batchId, figures, blocking }: { batchId: stri
         />
       </Field>
       <p className="text-sm text-text-secondary">
-        This will create <strong className="text-white">{figures.orders}</strong> completed orders worth <strong className="text-white">{formatQar(figures.revenueMinor)}</strong> and award{" "}
-        <strong className="text-white">{figures.points.toLocaleString("en-US")}</strong> loyalty points, once each. No customer will be emailed, no sign-in account is created, and no existing order or balance changes.
+        {figures.orders > 0 ? (
+          <>
+            This will create <strong className="text-white">{figures.orders}</strong> completed orders worth <strong className="text-white">{formatQar(figures.revenueMinor)}</strong> and award{" "}
+            <strong className="text-white">{figures.points.toLocaleString("en-US")}</strong> loyalty points, once each.{" "}
+          </>
+        ) : null}
+        {refunds > 0 ? (
+          <>
+            This will record <strong className="text-white">{refunds}</strong> confirmed historical refund{refunds === 1 ? "" : "s"} totalling <strong className="text-white">{formatQar(refundMinor)}</strong>, counted in the reports by the date{" "}
+            {refunds === 1 ? "it was" : "they were"} returned.{" "}
+          </>
+        ) : null}
+        No customer will be emailed, no sign-in account is created, and no existing order or balance changes.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <button name="intent" value="check" type="submit" disabled={pending || blocking > 0} className="btn-sheen btn-glass inline-flex min-h-[2.75rem] items-center justify-center rounded-full px-6 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60" data-testid="commit-check">
           {pending ? "Working…" : "Check without importing"}
         </button>
         <button name="intent" value="import" type="submit" disabled={pending || !ready} aria-busy={pending} className="btn-sheen btn-red inline-flex min-h-[2.75rem] items-center justify-center rounded-full px-6 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60" data-testid="commit-import">
-          {pending ? "Importing…" : `Import ${figures.orders} orders`}
+          {pending ? "Importing…" : importLabel}
         </button>
       </div>
       {blocking > 0 ? (

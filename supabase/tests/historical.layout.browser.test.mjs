@@ -18,6 +18,7 @@ import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { ensureBuild, loadPlaywright, ROOT } from "./support/browser.mjs";
 import { lines } from "./support/idempotency-helpers.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const playwright = loadPlaywright();
 const haveServer = Boolean(findPgBin());
@@ -49,6 +50,7 @@ suite("the historical import screens in a real browser: desktop and phone widths
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
   const q = (sql, who) => JSON.parse(read(sql, who));
   const api = {
+    ...refundApi((sql) => q(sql, AS.olivia)),
     histListBatches: async () => q("select admin.hist_list_batches()::text", AS.olivia),
     histGetBatch: async (id) => JSON.parse(lines(db.commit(`${AS.olivia}select admin.hist_get_batch(${lit(id)})::text;`)).pop()),
     histOrderInfo: async (id) => q(`select coalesce(admin.hist_order_info(${lit(id)})::text, 'null')`, AS.olivia),

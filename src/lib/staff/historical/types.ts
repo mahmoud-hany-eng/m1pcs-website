@@ -45,7 +45,7 @@ export interface ImportTotals {
 /** A thing the owner must look at: `error` blocks the import until decided, `warning`/`info` do not. */
 export interface ImportFlag {
   flag_key: string;
-  kind: "row_invalid" | "already_imported" | "possible_duplicate" | "possible_duplicate_refund" | "refund_link" | "identical_rows" | "shared_phone" | "same_name_other_phone" | "missing_phone" | "existing_customer" | "previous_import" | string;
+  kind: "row_invalid" | "already_imported" | "possible_duplicate" | "possible_duplicate_refund" | "refund_link" | "identical_refunds" | "identical_rows" | "shared_phone" | "same_name_other_phone" | "missing_phone" | "existing_customer" | "previous_import" | string;
   severity: "error" | "warning" | "info";
   row_id: string | null;
   group_id: string | null;
@@ -213,8 +213,8 @@ export interface StagedBatch {
 
 export interface CommitConfirmation {
   phrase: string;
-  attest: { date_is_completion_date: boolean; revenue_is_final_payable: boolean; orders_fully_paid: boolean; costs_complete: boolean };
-  expected: { orders: number; revenue_minor: number; cost_minor: number; points: number };
+  attest: { date_is_completion_date: boolean; revenue_is_final_payable: boolean; orders_fully_paid: boolean; costs_complete: boolean; refunds_returned?: boolean };
+  expected: { orders: number; revenue_minor: number; cost_minor: number; points: number; refunds?: number; refund_minor?: number };
 }
 
 /** What a historical order is, for the owner's order page: where it came from, what was attested, which files it has. */

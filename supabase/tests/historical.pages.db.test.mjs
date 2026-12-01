@@ -16,6 +16,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -56,6 +57,7 @@ suite("the historical import screens, rendered with the database's own answers (
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
   const q = (sql, who) => JSON.parse(read(sql, who));
   const apiFor = (who) => ({
+    ...refundApi((sql) => q(sql, who)),
     histListBatches: async () => q("select admin.hist_list_batches()::text", who),
     histGetBatch: async (id) => {
       // the real gateway turns the database's "not found" into a StaffOperationError, which the page answers with its own "not found" screen

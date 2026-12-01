@@ -15,6 +15,7 @@ import {
 } from "@/components/admin/forms";
 import { CompletionBanner, CostStateBadge, OrderCostsSection } from "@/components/admin/finance";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
+import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
 import { Notice } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { fulfillmentLabel } from "@/lib/workflow/labels";
@@ -39,11 +40,13 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     throw error;
   }
   // The completion date is shown to anyone who can read orders; the private costs only to a person who may read finance (the database refuses the rest).
-  const [completion, costs, origin] = await Promise.all([
+  const [completion, costs, origin, refunds] = await Promise.all([
     settle(() => api.orderCompletion(id)),
     can("finance.read") ? settle(() => api.orderCosts(id)) : null,
     // A historical WhatsApp order (a purchase made before the website existed) has no tracking, no deposit step and no payment records: the page says so instead of showing empty ones.
     settle(() => api.orderOrigin(id)),
+    // Refunds (owner only: refunds.read). A failure here never hides the order.
+    can("refunds.read") ? settle(() => api.orderRefunds(id)) : null,
   ]);
   const historical = origin.ok && origin.value.origin === "historical_import";
   const historicalInfo = historical && can("import.manage") ? await settle(() => api.histOrderInfo(id)) : null;
@@ -98,6 +101,12 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {historical ? <Badge tone="neutral">Historical WhatsApp order</Badge> : null}
           {onCurrentWorkflow ? <Badge tone="neutral">{fulfillmentLabel(type)}</Badge> : null}
           <StatusBadge code={order.status} label={order.status_label} />
+          {refunds?.ok ? <OrderRefundBadge status={refunds.value.eligibility.refund_status} /> : null}
+          {refunds?.ok && can("refunds.manage") && refunds.value.eligibility.eligible ? (
+            <Link href={`/admin/orders/${order.id}/refund`} className="btn-sheen btn-red inline-flex items-center justify-center rounded-full px-4 py-2 text-sm font-semibold" data-testid="issue-refund-button">
+              Issue refund
+            </Link>
+          ) : null}
         </div>
       }
     >
@@ -107,6 +116,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         {historical ? null : <Money3 label={fixed ? "Deposit required" : "Deposit (provisional)"} minor={order.deposit_required_minor} hint={fixed ? `Fixed ${formatDay(order.deposit_fixed_at)}` : "Fixed when the order is confirmed"} />}
         {payments !== undefined ? <Money3 label="Received" minor={order.amount_paid_minor} /> : null}
         {payments !== undefined ? <Money3 label="Balance due" minor={order.balance_due_minor} tone="red" /> : null}
+        {refunds?.ok && refunds.value.eligibility.confirmed_minor > 0 ? <Money3 label="Refunded" minor={refunds.value.eligibility.confirmed_minor} hint="Confirmed refunds. The order total above is unchanged." /> : null}
       </div>
 
       {costs?.ok ? (
@@ -181,6 +191,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               ]}
             />
           </Section>
+
+          {refunds?.ok ? <OrderRefundsSection data={refunds.value} orderId={order.id} canManage={can("refunds.manage")} /> : refunds ? <Notice tone="error">{refunds.error} The refunds could not be loaded.</Notice> : null}
 
           {onCurrentWorkflow || historical ? null : (
             <Section title="Tracking updates shown to the customer">

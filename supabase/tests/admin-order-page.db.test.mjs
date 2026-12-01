@@ -17,6 +17,7 @@ import { register } from "node:module";
 import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, newOrder, startDatabase } from "./fixtures.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -53,6 +54,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
   const num = (v) => (v === null || v === undefined ? "null" : String(Number(v)));
   const q = (sql) => JSON.parse(read(sql, AS.olivia));
   const api = {
+    ...refundApi((sql) => q(sql)),
     getOrder: async () => getOrder(),
     dashboard: async () => q("select admin.dashboard_summary()::text"),
     listOrders: async ({ status = null, search = null, limit = 50, offset = 0 } = {}) => q(`select admin.list_orders(${lit(status)}, ${lit(search)}, ${limit}, ${offset})::text`),
@@ -122,7 +124,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     assert.ok(filtered.includes(order.order_ref), "the status filter finds it");
     const customer = text(await renderPage(others.customer, { params: Promise.resolve({ id: order.customer.id }) }));
     assert.ok(customer.includes(order.customer.full_name) && customer.includes(order.order_ref), "the customer page lists the order");
-    const payments = text(await renderPage(others.payments));
+    const payments = text(await renderPage(others.payments, { searchParams: Promise.resolve({}) }));
     for (const receipt of receipts) assert.ok(payments.includes(receipt), `${receipt} is on the payments page`);
     const audit = text(await renderPage(others.audit));
     assert.ok(audit.includes(auditAction), `the audit page shows ${auditAction}`);

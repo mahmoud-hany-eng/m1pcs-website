@@ -11,6 +11,7 @@ import type {
 } from "./historical/types";
 import type { StagePayload, DbRow } from "./historical/payload";
 import type { CleanupPreview, CleanupResult, CleanupStatus } from "./synthetic-cleanup";
+import type { CustomerRefunds, OrderRefunds, RefundDetail, RefundFigures, RefundOverview, RefundPreview, RefundResult, RefundsPage, RefundSummary } from "./refund-types";
 
 export interface NewOrderItem {
   kind: "component" | "build_service" | "delivery" | "discount" | "other";
@@ -221,6 +222,46 @@ export function staffApi(staff: VerifiedStaff) {
       call<number>("set_policy", [key, JSON.stringify(value), confirmation, reason]),
 
     audit: (limit = 100) => call<AuditRow[]>("list_audit", [limit]),
+
+    // ---- refunds (PLAT-0011). A refund is a record, never a money transfer; the database works out every figure and checks every rule. ----
+    refundPreview: (orderId: string, scope: "full" | "partial", items: readonly { item_id: string; quantity: number }[], amountMinor: number | null) =>
+      call<RefundPreview>("refund_preview", [orderId, scope, items.length ? JSON.stringify(items) : null, amountMinor]),
+    orderRefunds: (orderId: string) => call<OrderRefunds>("get_order_refunds", [orderId]),
+    refundSummaries: (orderIds: readonly string[]) => call<Record<string, RefundSummary>>("refund_summaries", [orderIds]),
+    refund: (refundId: string) => call<RefundDetail>("get_refund", [refundId]),
+    listRefunds: (o: { search: string | null; status: string | null; method: string | null; from: string | null; to: string | null; scope: string | null; limit: number; offset: number }) =>
+      call<RefundsPage>("list_refunds", [o.search, o.status, o.method, o.from, o.to, o.scope, o.limit, o.offset]),
+    customerRefunds: (customerId: string) => call<CustomerRefunds>("customer_refunds", [customerId]),
+    financialReportNet: (year: number | null, month: number | null) => call<FinancialReport & { period: FinancialReport["period"] & RefundFigures; months: (FinancialReport["months"][number] & RefundFigures)[] }>("financial_report_net", [year, month]),
+    refundOverview: (year: number | null) => call<RefundOverview>("refund_overview", [year]),
+    createRefund: async (a: {
+      orderId: string; scope: "full" | "partial"; items: readonly { item_id: string; quantity: number }[]; amountMinor: number | null; method: string; refundDate: string | null;
+      reason: string; notes: string | null; reference: string | null; issued: boolean; loyalty: "apply" | "leave"; idempotencyKey: string; expectedActiveMinor: number;
+    }): Promise<RefundResult> => {
+      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "create_refund", [
+        a.orderId, a.scope, a.items.length ? JSON.stringify(a.items) : null, a.amountMinor, a.method, a.refundDate, a.reason, a.notes, a.reference, a.issued, a.loyalty, a.idempotencyKey, a.expectedActiveMinor,
+      ]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    confirmRefund: async (refundId: string, issuedOn: string | null, method: string | null, reference: string | null, loyalty: string | null, idempotencyKey: string): Promise<RefundResult> => {
+      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "confirm_refund", [refundId, issuedOn, method, reference, loyalty, idempotencyKey]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    cancelRefund: async (refundId: string, reason: string, failed: boolean, idempotencyKey: string): Promise<RefundResult> => {
+      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "cancel_refund", [refundId, reason, failed, idempotencyKey]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    correctRefund: async (refundId: string, reason: string, idempotencyKey: string): Promise<RefundResult> => {
+      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "correct_refund", [refundId, reason, idempotencyKey]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    decideRefundLoyalty: async (refundId: string, action: "apply" | "leave", note: string | null, idempotencyKey: string): Promise<{ refund_id: string; loyalty_status: string; replayed: boolean }> => {
+      const { value, replayed } = await staffCallMeta<{ refund_id: string; loyalty_status: string; replayed: boolean }>(staff, "decide_refund_loyalty", [refundId, action, note, idempotencyKey]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    allocateHistoricalRefund: (refundId: string, orderId: string, reason: string) => call<{ refund_id: string; refund_ref: string; order_id: string; order_ref: string }>("allocate_historical_refund", [refundId, orderId, reason]),
+    histSetRefundLink: (batchId: string, rowId: string, choice: "row" | "order" | "unallocated", linkRow: number | null, orderRef: string | null) =>
+      call<{ row_id: string; batch_id: string; choice: string }>("hist_set_refund_link", [batchId, rowId, choice, linkRow, orderRef]),
   };
 }
 

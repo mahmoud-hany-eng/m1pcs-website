@@ -2,6 +2,7 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import {
   AttachmentsSection,
+  CategorySummary,
   ConfirmSection,
   CustomersSection,
   ExclusionsSection,
@@ -10,6 +11,7 @@ import {
   MonthPreview,
   NotesSection,
   PurchasesSection,
+  RefundsSection,
   ReportSection,
   TotalsTiles,
 } from "@/components/admin/historical-review";
@@ -63,10 +65,12 @@ export default async function ImportBatchPage({ params }: { params: Promise<{ id
             <>
               <NotesSection batch={batch} />
               <TotalsTiles batch={batch} />
+              <CategorySummary batch={batch} />
               <FlagsSection batch={batch} editable />
               <MonthPreview rows={batch.rows} />
               <CustomersSection batch={batch} editable />
               <PurchasesSection batch={batch} editable />
+              <RefundsSection batch={batch} editable />
               <ExclusionsSection batch={batch} />
               <AttachmentsSection batch={batch} editable />
               <ConfirmSection batch={batch} />
@@ -74,6 +78,7 @@ export default async function ImportBatchPage({ params }: { params: Promise<{ id
           ) : (
             <>
               <MonthPreview rows={batch.rows} />
+              <RefundsSection batch={batch} editable={false} />
               <ExclusionsSection batch={batch} />
               <AttachmentsSection batch={batch} editable />
             </>

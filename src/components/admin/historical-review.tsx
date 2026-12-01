@@ -13,10 +13,12 @@ import {
   AddAttachmentForm,
   ClassifyAttachmentForm,
   CommitImportForm,
+  CorrectRefundRowForm,
   CorrectRowForm,
   CustomerChoiceForm,
   DiscardImportForm,
   MergeGroupsForm,
+  RefundLinkForm,
   ResolveFlagForm,
   RestoreRowForm,
   SkipRowForm,
@@ -29,7 +31,7 @@ import { formatWhen } from "@/lib/staff/format";
 import { formatFileSize } from "@/lib/staff/receipts";
 import { attachmentHref } from "@/lib/staff/historical/attachments";
 import type { Issue } from "@/lib/staff/historical/parse";
-import type { HistoricalOrderInfo, ImportAttachment, ImportBatch, ImportFlag, ImportGroup, ImportReport, ImportRow } from "@/lib/staff/historical/types";
+import type { HistoricalOrderInfo, ImportAttachment, ImportBatch, ImportFlag, ImportGroup, ImportReport, ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dash = <span className="text-text-muted">—</span>;
@@ -42,6 +44,7 @@ const dayLabel = (iso: string | null): string => {
 };
 
 const isActivePurchase = (r: ImportRow): boolean => r.kind === "purchase" && r.decision === "import" && r.status !== "skipped";
+const isActiveRefund = (r: ImportRow): boolean => r.kind === "refund" && r.decision === "import" && r.status !== "skipped";
 
 function IssueList({ issues }: { issues: Issue[] }) {
   const shown = issues.filter((i) => i.severity !== "info" || i.code === "loss_recorded" || i.code === "attachment_expiring");
@@ -62,27 +65,79 @@ function IssueList({ issues }: { issues: Issue[] }) {
 // ---------------------------------------------------------------------------------------------------------------
 export function TotalsTiles({ batch }: { batch: ImportBatch }) {
   const t = batch.totals;
+  const hasRefunds = (t.refunds ?? 0) > 0;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-totals">
-      <Stat label="Orders to import" value={t.orders} hint={`${t.data_rows} rows in the file`} />
-      <Stat label="Customers" value={t.customers} hint="Distinct people, matched by name and phone" />
-      <Stat label="Revenue" value={<Money minor={t.revenue_minor} />} hint="Final amount the customer paid" />
-      <Stat label="Direct costs" value={<Money minor={t.cost_minor} />} hint={t.orders_with_cost < t.orders ? `${t.orders - t.orders_with_cost} orders have no cost in the file` : "Private to you"} />
-      <Stat label="Profit" value={<Money minor={t.profit_minor} />} hint={t.loss_orders > 0 ? `${t.loss_orders} order${t.loss_orders === 1 ? "" : "s"} recorded at a loss, kept as recorded` : "Revenue minus cost"} />
-      <Stat label="Loyalty points" value={t.points.toLocaleString("en-US")} hint={`1 point per ${formatQar(batch.batch.qar_per_point_minor)}, rounded down per order`} tone="gold" />
-      <Stat label="Not orders" value={t.ad_rows + t.invalid_summary_rows} hint={`${t.ad_rows} advertising rows (${formatQar(t.ad_minor)}), ${t.invalid_summary_rows} invalid summary row${t.invalid_summary_rows === 1 ? "" : "s"}`} />
-      <Stat label="Needs your decision" value={batch.blocking} hint={batch.blocking === 0 ? "Nothing is waiting" : "Resolve these before importing"} tone={batch.blocking === 0 ? "default" : "red"} />
-    </div>
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-totals">
+        <Stat label="Orders to import" value={t.orders} hint={`${t.data_rows} rows in the file`} />
+        <Stat label="Customers" value={t.customers} hint="Distinct people, matched by name and phone" />
+        <Stat label={hasRefunds ? "Gross sales revenue" : "Revenue"} value={<Money minor={t.revenue_minor} />} hint="Final amount the customer paid" />
+        <Stat label="Direct costs" value={<Money minor={t.cost_minor} />} hint={t.orders_with_cost < t.orders ? `${t.orders - t.orders_with_cost} orders have no cost in the file` : "Private to you"} />
+        <Stat label="Profit" value={<Money minor={t.profit_minor} />} hint={t.loss_orders > 0 ? `${t.loss_orders} order${t.loss_orders === 1 ? "" : "s"} recorded at a loss, kept as recorded` : hasRefunds ? "Before refunds" : "Revenue minus cost"} />
+        <Stat label="Loyalty points" value={t.points.toLocaleString("en-US")} hint={`1 point per ${formatQar(batch.batch.qar_per_point_minor)}, rounded down per order`} tone="gold" />
+        <Stat label="Not orders" value={t.ad_rows + t.invalid_summary_rows} hint={`${t.ad_rows} advertising rows (${formatQar(t.ad_minor)}), ${t.invalid_summary_rows} invalid summary row${t.invalid_summary_rows === 1 ? "" : "s"}`} />
+        <Stat label="Needs your decision" value={batch.blocking} hint={batch.blocking === 0 ? "Nothing is waiting" : "Resolve these before importing"} tone={batch.blocking === 0 ? "default" : "red"} />
+      </div>
+      {hasRefunds ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-refund-totals">
+          <Stat label="Gross sales revenue" value={<Money minor={t.gross_revenue_minor} />} hint="Sales in this file, before refunds" />
+          <Stat label="Total refunds" value={<Money minor={t.refund_minor} />} hint={`${t.refunds} refund${t.refunds === 1 ? "" : "s"} · returned money, never sales revenue`} tone="red" />
+          <Stat label="Net revenue" value={<Money minor={t.net_revenue_minor} />} hint="Gross sales revenue minus refunds" />
+          <Stat
+            label="Adjusted profit"
+            value={<Money minor={t.profit_after_refunds_minor} className={t.profit_after_refunds_minor < 0 ? "text-error" : ""} />}
+            hint={`Net revenue minus the ${formatQar(t.cost_minor)} of direct costs (costs are not reduced by a refund)`}
+          />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What kind of rows the file contains, in the words the owner reviews them in: sales, full refunds, partial refunds, unallocated historical refunds,
+ * rows that already exist, and rows that need a decision. The counts are the database's own.
+ */
+export function CategorySummary({ batch }: { batch: ImportBatch }) {
+  const t = batch.totals;
+  const dupFlags = batch.flags.filter((f) => (f.kind === "possible_duplicate" || f.kind === "possible_duplicate_refund") && !f.resolved).length;
+  const existing = t.skipped_already_imported + dupFlags;
+  const cells: { key: string; label: string; count: number; hint: string; tone?: "red" | "gold" | "default" }[] = [
+    { key: "sales", label: "Sales", count: t.orders, hint: "Orders to import" },
+    { key: "full", label: "Full refunds", count: t.refunds_full ?? 0, hint: (t.refunds_full ?? 0) > 0 ? formatQar(t.refunds_full_minor ?? 0) : "None", tone: "red" },
+    { key: "partial", label: "Partial refunds", count: t.refunds_partial ?? 0, hint: (t.refunds_partial ?? 0) > 0 ? formatQar(t.refunds_partial_minor ?? 0) : "None", tone: "red" },
+    { key: "unallocated", label: "Unallocated historical refunds", count: t.refunds_unallocated ?? 0, hint: (t.refunds_unallocated ?? 0) > 0 ? `${formatQar(t.refunds_unallocated_minor ?? 0)} · belong to no order` : "None", tone: "gold" },
+    { key: "existing", label: "Existing duplicates", count: existing, hint: existing > 0 ? "Already imported or looks like a record that exists" : "None" },
+    { key: "decision", label: "Rows needing a decision", count: batch.blocking, hint: batch.blocking === 0 ? "Nothing is waiting" : "Resolve these before importing", tone: batch.blocking === 0 ? "default" : "red" },
+  ];
+  return (
+    <section aria-label="What the file contains" className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6" data-testid="import-categories">
+      {cells.map((c) => (
+        <div key={c.key} className={`glass glass-flat ${c.tone === "gold" ? "glass-tint-gold" : c.tone === "red" ? "glass-tint-red" : ""} flex min-w-0 flex-col gap-1 p-3.5`} data-testid={`category-${c.key}`}>
+          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">{c.label}</span>
+          <span className="font-display text-2xl font-semibold text-white">{c.count}</span>
+          <span className="text-xs text-text-secondary">{c.hint}</span>
+        </div>
+      ))}
+    </section>
   );
 }
 
 /** The month each order will be reported under: its completion month. A check on the date meaning before anything is saved. */
 export function MonthPreview({ rows }: { rows: ImportRow[] }) {
-  const months = new Map<string, { orders: number; revenue: number; cost: number; costed: number }>();
+  const months = new Map<string, { orders: number; revenue: number; cost: number; costed: number; refunds: number }>();
+  for (const r of rows.filter(isActiveRefund)) {
+    // A refund is reported in the month it was returned, whatever month its sale is in.
+    if (!r.happened_on) continue;
+    const key = r.happened_on.slice(0, 7);
+    const m = months.get(key) ?? { orders: 0, revenue: 0, cost: 0, costed: 0, refunds: 0 };
+    m.refunds += r.refund_minor ?? 0;
+    months.set(key, m);
+  }
   for (const r of rows.filter(isActivePurchase)) {
     if (!r.happened_on) continue;
     const key = r.happened_on.slice(0, 7);
-    const m = months.get(key) ?? { orders: 0, revenue: 0, cost: 0, costed: 0 };
+    const m = months.get(key) ?? { orders: 0, revenue: 0, cost: 0, costed: 0, refunds: 0 };
     m.orders += 1;
     m.revenue += r.revenue_minor ?? 0;
     if (r.cost_minor !== null) {
@@ -92,10 +147,12 @@ export function MonthPreview({ rows }: { rows: ImportRow[] }) {
     months.set(key, m);
   }
   const list = [...months.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, v]) => ({ key, ...v }));
+  const hasRefunds = list.some((m) => m.refunds > 0);
   return (
     <Section title="Reported under the month each order was completed" id="months">
       <p className="mb-3 text-sm text-text-secondary">
         Once you confirm that the file&apos;s date is the completion date, each order counts in the Orders and financial reports in the month below (Qatar time), not in the month you import it.
+        {hasRefunds ? " A refund counts in the month it was returned, whichever month its sale is in." : ""}
       </p>
       <DataTable
         rows={list}
@@ -106,6 +163,12 @@ export function MonthPreview({ rows }: { rows: ImportRow[] }) {
           { key: "orders", header: "Orders", align: "right", cell: (r) => r.orders },
           { key: "revenue", header: "Revenue", align: "right", cell: (r) => <Money minor={r.revenue} /> },
           { key: "cost", header: "Direct cost", align: "right", cell: (r) => (r.costed === r.orders ? <Money minor={r.cost} /> : <span title="Some orders have no cost in the file">{formatQar(r.cost)}*</span>) },
+          ...(hasRefunds
+            ? [
+                { key: "refunds", header: "Refunds", align: "right" as const, cell: (r: (typeof list)[number]) => (r.refunds > 0 ? <Money minor={r.refunds} className="text-error" /> : dash) },
+                { key: "net", header: "Net revenue", align: "right" as const, cell: (r: (typeof list)[number]) => <Money minor={r.revenue - r.refunds} /> },
+              ]
+            : []),
         ]}
       />
     </Section>
@@ -172,6 +235,12 @@ function flagTitle(flag: ImportFlag): string {
       return "A row cannot be imported as it is";
     case "possible_duplicate":
       return "Possible second copy of an order that already exists";
+    case "possible_duplicate_refund":
+      return "Possible second copy of a refund that already exists";
+    case "refund_link":
+      return "Where this refund belongs";
+    case "identical_refunds":
+      return "Identical refunds in the file";
     case "identical_rows":
       return "Identical rows in the file";
     case "shared_phone":
@@ -199,6 +268,7 @@ function flagActions(batch: ImportBatch, flag: ImportFlag, rows: Map<string, Imp
       return row ? (
         <>
           <CorrectRowForm batchId={id} row={row} view={`flag-${flag.flag_key.slice(-8)}`} />
+          {row.kind === "refund" ? null : <CorrectRefundRowForm batchId={id} row={row} view={`flag-${flag.flag_key.slice(-8)}`} label="It is a refund…" />}
           <SkipRowForm batchId={id} rowId={row.id} view={`flag-${flag.flag_key.slice(-8)}`} />
         </>
       ) : null;
@@ -209,6 +279,15 @@ function flagActions(batch: ImportBatch, flag: ImportFlag, rows: Map<string, Imp
           {row ? <SkipRowForm batchId={id} rowId={row.id} view={`dup-${flag.flag_key.slice(-8)}`} /> : null}
         </>
       );
+    case "possible_duplicate_refund":
+      return (
+        <>
+          <ResolveFlagForm batchId={id} flagKey={flag.flag_key} resolution="import_anyway" label="It is a different refund: import it" testId="flag-refund-import-anyway" />
+          {row ? <SkipRowForm batchId={id} rowId={row.id} view={`rdup-${flag.flag_key.slice(-8)}`} /> : null}
+        </>
+      );
+    case "refund_link":
+      return row ? <RefundLinkChooser batch={batch} row={row} /> : null;
     case "shared_phone":
     case "same_name_other_phone":
       return (
@@ -310,6 +389,98 @@ export function PurchasesSection({ batch, editable }: { batch: ImportBatch; edit
               !editable || r.status === "imported" ? null : (
                 <div className="flex flex-col gap-2">
                   {r.decision === "import" ? <CorrectRowForm batchId={id} row={r} view={view} /> : null}
+                  {r.decision === "import" && r.kind === "invalid" ? <CorrectRefundRowForm batchId={id} row={r} view={view} label="It is a refund…" /> : null}
+                  {r.decision === "import" ? <SkipRowForm batchId={id} rowId={r.id} view={view} /> : r.skip_reason?.startsWith("already imported") ? null : <RestoreRowForm batchId={id} rowId={r.id} />}
+                </div>
+              ),
+          },
+        ]}
+      />
+    </Section>
+  );
+}
+
+/** What a refund row will do, in the owner's words: where it is recorded and what kind of refund it is. */
+function refundOutcome(r: ImportRow): { label: string; tone: "done" | "progress" | "paused" | "neutral" | "cancelled"; kind: "full" | "partial" | "unallocated" | "problem" | "skipped" } {
+  if (r.decision === "skip" || r.status === "skipped") return { label: "Skipped", tone: "neutral", kind: "skipped" };
+  if (r.refund_problem) return { label: "Cannot import yet", tone: "cancelled", kind: "problem" };
+  if (r.refund_target === "none" || r.refund_target === null) return { label: "Unallocated historical refund", tone: "paused", kind: "unallocated" };
+  return r.refund_scope === "full" ? { label: "Full refund", tone: "progress", kind: "full" } : { label: "Partial refund", tone: "progress", kind: "partial" };
+}
+
+function RefundLinkChooser({ batch, row }: { batch: ImportBatch; row: ImportRow }) {
+  const candidates: RefundCandidate[] = batch.refund_candidates.filter((c) => c.row_id === row.id);
+  const current = row.refund_link_row !== null ? `row:${row.refund_link_row}` : row.refund_link_order_ref ? `order:${row.refund_link_order_ref}` : "unallocated";
+  return <RefundLinkForm batchId={batch.batch.id} rowId={row.id} candidates={candidates} current={current} />;
+}
+
+/**
+ * The refund rows of the file. Each one says where it will be recorded: against a sale of this file, against an order that exists, or nowhere (an
+ * unallocated historical refund, which is counted in the reports and changes no order, customer, points or payment). A refund is never linked on a name
+ * or a phone number alone: the owner chooses.
+ */
+export function RefundsSection({ batch, editable }: { batch: ImportBatch; editable: boolean }) {
+  const refunds = batch.rows.filter((r) => r.kind === "refund");
+  if (refunds.length === 0) return null;
+  const id = batch.batch.id;
+  return (
+    <Section title="Refunds" id="refunds" aside={<span className="text-xs text-text-muted">{refunds.length} row{refunds.length === 1 ? "" : "s"} marked as refunds in your file · returned money, never sales revenue</span>}>
+      <p className="mb-3 text-sm text-text-secondary">
+        Only rows your file marks as refunds are read as refunds. They are recorded as <strong className="text-white">confirmed historical refunds</strong> on the date shown, which is how they count in the reports. The import moves no money, creates no order, payment or customer, and changes no
+        loyalty balance on its own.
+      </p>
+      <DataTable
+        rows={refunds}
+        rowKey={(r) => r.id}
+        empty="No refunds in the file."
+        cardsBelow="xl"
+        columns={[
+          { key: "row", header: "Row", primary: true, cell: (r) => `${r.row_number} · ${r.customer_name ?? "(no name)"}` },
+          { key: "date", header: "Refunded on", cell: (r) => dayLabel(r.happened_on) },
+          { key: "amount", header: "Refund", align: "right", cell: (r) => (r.refund_minor === null ? dash : <Money minor={r.refund_minor} className="text-error" />) },
+          {
+            key: "source",
+            header: "Amount read from",
+            cell: (r) => <span className="text-xs text-text-secondary">{r.refund_source === "refund_column" ? "Refund column" : r.refund_source === "revenue" ? "Revenue column" : r.refund_source === "cost" ? "Cost column" : r.refund_source === "profit" ? "Profit column" : r.refund_source === "owner" ? "Typed by you" : "—"}</span>,
+          },
+          {
+            key: "target",
+            header: "Recorded against",
+            cell: (r) =>
+              r.status === "imported" ? (
+                <span className="text-sm text-text-secondary">{r.refund_allocation === "unallocated" ? "Unallocated" : "Order"} {r.refund_ref ?? ""}</span>
+              ) : r.decision === "skip" ? (
+                dash
+              ) : r.refund_target === "row" ? (
+                <span className="text-sm text-text-secondary">Sale in row {r.refund_target_ref?.replace("row ", "")} of this file</span>
+              ) : r.refund_target === "order" ? (
+                <span className="text-sm text-text-secondary">Order {r.refund_target_ref}</span>
+              ) : (
+                <span className="text-sm text-text-secondary">Nothing: unallocated</span>
+              ),
+          },
+          {
+            key: "state",
+            header: "Status",
+            cell: (r) => {
+              const o = r.status === "imported" ? { label: "Imported", tone: "done" as const } : refundOutcome(r);
+              return (
+                <div className="flex flex-col gap-1">
+                  <Badge tone={o.tone}>{o.label}</Badge>
+                  {r.refund_problem && r.decision !== "skip" ? <span className="text-xs text-error">{r.refund_problem}</span> : null}
+                  {r.decision === "skip" && r.skip_reason ? <span className="text-xs text-text-muted">{r.skip_reason}</span> : null}
+                </div>
+              );
+            },
+          },
+          { key: "notes", header: "Notes", cell: (r) => <IssueList issues={r.issues} /> },
+          {
+            key: "act",
+            header: "",
+            cell: (r, view) =>
+              !editable || r.status === "imported" ? null : (
+                <div className="flex flex-col gap-2">
+                  {r.decision === "import" ? <CorrectRefundRowForm batchId={id} row={r} view={view} /> : null}
                   {r.decision === "import" ? <SkipRowForm batchId={id} rowId={r.id} view={view} /> : r.skip_reason?.startsWith("already imported") ? null : <RestoreRowForm batchId={id} rowId={r.id} />}
                 </div>
               ),
@@ -429,9 +600,10 @@ export function AttachmentsSection({ batch, editable }: { batch: ImportBatch; ed
 // ---------------------------------------------------------------------------------------------------------------
 export function ConfirmSection({ batch }: { batch: ImportBatch }) {
   const t = batch.totals;
+  const refunds = t.refunds ?? 0;
   return (
     <Section title="Final confirmation" id="confirm">
-      {t.orders === 0 ? (
+      {t.orders === 0 && refunds === 0 ? (
         <p className="text-sm text-text-secondary">There is nothing to import in this file.</p>
       ) : (
         <>
@@ -440,7 +612,7 @@ export function ConfirmSection({ batch }: { batch: ImportBatch }) {
               The loyalty earning rate changed after this import was prepared, so it cannot be imported. Discard it and upload the file again.
             </p>
           ) : null}
-          <CommitImportForm batchId={batch.batch.id} figures={{ orders: t.orders, revenueMinor: t.revenue_minor, costMinor: t.cost_minor, points: t.points }} blocking={batch.blocking} />
+          <CommitImportForm batchId={batch.batch.id} figures={{ orders: t.orders, revenueMinor: t.revenue_minor, costMinor: t.cost_minor, points: t.points, refunds, refundMinor: t.refund_minor ?? 0 }} blocking={batch.blocking} />
         </>
       )}
       <div className="mt-6 border-t border-border pt-4">
@@ -474,6 +646,14 @@ export function ReportSection({ batch, report }: { batch: ImportBatch; report: I
         <Stat label="Advertising (not orders)" value={<Money minor={report.exclusions.ad_minor} />} hint={`${report.exclusions.ad_rows} rows, reported separately`} />
         <Stat label="Files still to attach" value={report.attachments.pending} hint={`${report.attachments.total} referenced`} />
       </div>
+      {(report.refunds ?? 0) > 0 ? (
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-report-refunds">
+          <Stat label="Refunds recorded" value={report.refunds ?? 0} hint={`${report.refunds_unallocated ?? 0} unallocated · confirmed, on the dates in the file`} tone="red" />
+          <Stat label="Total refunds" value={<Money minor={report.refund_minor ?? 0} />} hint="Returned money, never sales revenue" tone="red" />
+          <Stat label="Net revenue" value={<Money minor={report.net_revenue_minor ?? report.revenue_minor - (report.refund_minor ?? 0)} />} hint="Gross sales revenue minus refunds" />
+          <Stat label="Adjusted profit" value={<Money minor={report.profit_after_refunds_minor ?? report.profit_minor - (report.refund_minor ?? 0)} />} hint="Net revenue minus direct costs" />
+        </div>
+      ) : null}
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
         <div>
           <h3 className="mb-2 font-display text-sm font-semibold text-white">Left out</h3>

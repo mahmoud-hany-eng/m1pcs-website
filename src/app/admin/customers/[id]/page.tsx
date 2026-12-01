@@ -10,6 +10,8 @@ import { StaffOperationError } from "@/lib/staff/gateway";
 import { isUuid } from "@/lib/staff/validation";
 import { requireStaff } from "@/lib/staff/session";
 import { settle } from "@/lib/staff/settle";
+import { RefundStatusBadge } from "@/components/admin/refund-panels";
+import { refundScopeLabel } from "@/lib/staff/refunds";
 import { SYNTHETIC_CLEANUP_PERMISSION, isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
 import type { ClaimCodeRow, CustomerDetail } from "@/lib/staff/types";
 
@@ -35,6 +37,8 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   // The full history (final net payable, payments, items with the discount and credit spread over them, tracking) needs the right to read orders.
   // A person without it keeps the summary table the page always had. Neither ever carries a cost, a margin or a supplier.
   const history = can("orders.read") ? await settle(() => api.customerOrders(id, 25, 0)) : null;
+  // Refunds and net spending (owner only: refunds.read). A failure never hides the profile.
+  const refunds = can("refunds.read") ? await settle(() => api.customerRefunds(id)) : null;
   // SYNTHETIC DEV ONLY: the owner's way into the deletion preview (never shown on Production, and never to anyone without synthetic.cleanup).
   const deletable = can(SYNTHETIC_CLEANUP_PERMISSION) && isSyntheticCleanupAvailable(process.env);
   return (
@@ -141,6 +145,49 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           />
         )}
       </Section>
+      {refunds ? (
+        <Section title="Refunds and net spending" id="refunds" aside={refunds.ok ? <span className="text-xs text-text-muted">{refunds.value.refunds.length} refund{refunds.value.refunds.length === 1 ? "" : "s"}</span> : null}>
+          {refunds.ok ? (
+            <>
+              <dl className="mb-4 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4" data-testid="customer-refund-summary">
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Purchases</dt>
+                  <dd className="text-white" data-testid="customer-purchases"><Money minor={refunds.value.purchases_minor} /></dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Total refunded</dt>
+                  <dd className="text-white" data-testid="customer-refunded"><Money minor={refunds.value.refunded_minor} /></dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Net spending</dt>
+                  <dd className="text-white" data-testid="customer-net-spending"><Money minor={refunds.value.net_spending_minor} /></dd>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Pending (not yet returned)</dt>
+                  <dd className="text-white"><Money minor={refunds.value.pending_minor} /></dd>
+                </div>
+              </dl>
+              <DataTable
+                rows={refunds.value.refunds}
+                rowKey={(r) => r.id}
+                rowHref={(r) => `/admin/refunds/${r.id}`}
+                empty="No refund has been recorded for this customer."
+                columns={[
+                  { key: "ref", header: "Refund", cell: (r) => <span className="font-mono text-xs">{r.refund_ref}</span>, primary: true },
+                  { key: "order", header: "Order", cell: (r) => r.order_ref },
+                  { key: "kind", header: "Kind", cell: (r) => refundScopeLabel(r.scope) },
+                  { key: "amount", header: "Amount", cell: (r) => <Money minor={r.amount_minor} />, align: "right" },
+                  { key: "date", header: "Date", cell: (r) => formatDay(r.refund_date) },
+                  { key: "state", header: "State", cell: (r) => <RefundStatusBadge status={r.status} />, hideOnCard: true },
+                ]}
+              />
+              <p className="mt-3 text-xs text-text-muted">Net spending is what the customer bought less the refunds that were confirmed. Pending refunds are shown beside it, never taken off.</p>
+            </>
+          ) : (
+            <Notice tone="error">{refunds.error} The refunds could not be loaded.</Notice>
+          )}
+        </Section>
+      ) : null}
     </AdminShell>
   );
 }

@@ -1,5 +1,6 @@
 import type { AdoptionOption, FulfillmentType, NextStatus, TrackingPhase, WorkflowStageEntry } from "@/lib/workflow/types";
 import type { DepositPolicy } from "@/lib/platform/pricing";
+import type { RefundFigures } from "./refund-types";
 export type { AdoptionOption, FulfillmentType, NextStatus, TrackingPhase, WorkflowStageEntry };
 
 /** The shapes the staff functions return (all money in integer QAR minor units). Hand-maintained, like the other row types. */
@@ -486,7 +487,7 @@ export interface NewOrderCost {
 }
 
 /** One bucket of the report: the whole selected period, or one month of the year. */
-export interface FinancialBucket {
+export interface FinancialBucket extends Partial<RefundFigures> {
   month: number | null;
   completed_orders: number;
   gross_minor: number;

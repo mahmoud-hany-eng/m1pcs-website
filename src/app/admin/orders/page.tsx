@@ -8,6 +8,7 @@ import { DeletionHost, RowDelete, RowSelect, ScopeGuard, SelectModeButton, Selec
 import { OrdersPager } from "@/components/admin/orders-pager";
 import { OrdersToolbar } from "@/components/admin/orders-toolbar";
 import { ReceiptsCell } from "@/components/admin/receipts";
+import { OrderRefundBadge } from "@/components/admin/refund-panels";
 import { Notice } from "@/components/account/ui";
 import { parseReportParams } from "@/lib/staff/finance";
 import { formatDay } from "@/lib/staff/format";
@@ -17,6 +18,7 @@ import { ordersScopeKey } from "@/lib/staff/selection";
 import { settle } from "@/lib/staff/settle";
 import { requireStaff } from "@/lib/staff/session";
 import type { FinancialReport, OrdersOverview, OverviewOrderRow } from "@/lib/staff/types";
+import type { RefundSummary } from "@/lib/staff/refund-types";
 
 const STATUSES = ORDER_STATUS_OPTIONS as [string, string][];
 const first = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -58,10 +60,18 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       : settle<OrdersOverview>(() =>
           api.listOrdersOverview({ search: query.q || null, status: query.status || null, year: query.year, month: query.month, from: query.from, to: query.to, sort: query.sort, page: query.page, pageSize: query.size }),
         ),
-    financeAllowed ? settle<FinancialReport>(() => api.financialReport(period.year, period.month)) : null,
+    // The owner's report carries the refund figures (gross, refunds, net, profit after refunds); anyone else gets the report exactly as before.
+    financeAllowed ? settle<FinancialReport>(() => (can("refunds.read") ? api.financialReportNet(period.year, period.month) : api.financialReport(period.year, period.month))) : null,
   ]);
   // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
   const deletable = await deletionControlsAvailable({ api, can });
+  // How each order of this page stands against refunds, and whether a refund can be issued (owner only; the database decides). A failure never hides the list.
+  const refundsAllowed = can("refunds.read");
+  const refundSummaries: Record<string, RefundSummary> =
+    refundsAllowed && pageResult?.ok && pageResult.value.rows.length > 0
+      ? await api.refundSummaries(pageResult.value.rows.map((r) => r.id)).catch(() => ({}) as Record<string, RefundSummary>)
+      : {};
+  const canIssueRefunds = can("refunds.manage");
   const report = reportResult?.ok ? reportResult.value : null;
   const reportError = reportResult && !reportResult.ok ? reportResult.error : null;
   const page = pageResult?.ok ? pageResult.value : null;
@@ -82,7 +92,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const columns: Column<OverviewOrderRow>[] = [];
   if (page) {
     columns.push(
-      { key: "ref", header: "Order", cell: (r) => <span className="whitespace-nowrap">{r.order_ref}</span>, primary: true },
+      {
+        key: "ref",
+        header: "Order",
+        cell: (r) => (
+          <span className="flex flex-col items-start gap-1">
+            <span className="whitespace-nowrap">{r.order_ref}</span>
+            <OrderRefundBadge status={refundSummaries[r.id]?.refund_status} />
+          </span>
+        ),
+        primary: true,
+      },
       { key: "customer", header: "Customer", cell: (r) => r.customer_name },
       // What the customer has to PAY (order total less the discount and the redeemed loyalty credit): the amount the price sort uses.
       { key: "price", header: "Order price", cell: (r) => <Money minor={r.net_payable_minor} />, align: "right" },
@@ -130,7 +150,25 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       cardsBelow="xl"
       rowSelect={deletable ? (r) => <RowSelect kind="orders" id={r.id} label={r.order_ref} /> : undefined}
       selectHeader={deletable ? <SelectPageBox kind="orders" pageIds={page.rows.map((r) => r.id)} /> : undefined}
-      rowActions={deletable ? (r) => <RowDelete kind="orders" id={r.id} label={r.order_ref} /> : undefined}
+      rowActions={
+        deletable || canIssueRefunds
+          ? (r) => (
+              <span className="flex items-center justify-end gap-1">
+                {canIssueRefunds && refundSummaries[r.id]?.eligible ? (
+                  <Link
+                    href={`/admin/orders/${r.id}/refund`}
+                    className="inline-flex min-h-[2.25rem] items-center rounded-full border border-border-strong px-3 text-xs font-semibold text-text-secondary hover:border-primary hover:text-white focus-visible:outline-2"
+                    aria-label={`Issue a refund for order ${r.order_ref}`}
+                    data-testid="row-refund"
+                  >
+                    Refund
+                  </Link>
+                ) : null}
+                {deletable ? <RowDelete kind="orders" id={r.id} label={r.order_ref} /> : null}
+              </span>
+            )
+          : undefined
+      }
     />
   ) : null;
 

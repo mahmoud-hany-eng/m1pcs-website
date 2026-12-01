@@ -20,7 +20,7 @@ import { echoValues, type StaffFormState } from "../form-state";
 import { DENIED, failureState } from "../outcomes";
 import type { StaffApi } from "../api";
 import { analyzeHistoricalCsv } from "./parse";
-import { correctedRow, stagePayload } from "./payload";
+import { correctedRefundRow, correctedRow, stagePayload } from "./payload";
 import {
   idField,
   isChecked,
@@ -31,6 +31,9 @@ import {
   parseDiscardReason,
   parseFlagResolution,
   parseItemLines,
+  parseRefundCorrection,
+  parseRefundLink,
+  parseRefundMapping,
   parseRowCorrection,
   parseUnavailableReason,
   qatarToday,
@@ -76,10 +79,12 @@ export async function uploadImportAction(_previous: StaffFormState, formData: Fo
   return run("/admin/import", formData, async ({ api }) => {
     const upload = await readCsvUpload(formData);
     if (!upload.ok) return { status: "error", fieldErrors: { [upload.field]: upload.message } };
+    const mapping = parseRefundMapping(formData);
+    if (!mapping.ok) return { status: "error", fieldErrors: mapping.errors };
     const rate = await earningRate(api);
     if (rate === null) return { status: "error", message: "The loyalty earning rate is not set, so the points cannot be worked out. Nothing was prepared." };
-    const analysis = analyzeHistoricalCsv(upload.text, { dateFormat: upload.dateFormat, today: qatarToday(), ratePerPointMinor: rate });
-    if (!analysis.ok) return { status: "error", fieldErrors: { file: analysis.message } };
+    const analysis = analyzeHistoricalCsv(upload.text, { dateFormat: upload.dateFormat, today: qatarToday(), ratePerPointMinor: rate, refundMapping: mapping.mapping });
+    if (!analysis.ok) return { status: "error", fieldErrors: { [analysis.code === "marker_column" ? "refund_marker_column" : "file"]: analysis.message } };
     const staged = await api.histStageBatch(stagePayload(analysis, upload.name));
     revalidatePath("/admin/import");
     if (staged.reused) {
@@ -115,6 +120,49 @@ export async function correctRowAction(_previous: StaffFormState, formData: Form
     await api.histUpdateRow(batchId, rowId, corrected.row);
     refresh(batchId);
     return { status: "success", message: "The row was corrected. The customers, duplicates and totals below were recalculated." };
+  });
+}
+
+/**
+ * The owner's correction of a refund row (or of an invalid row that is really a refund): the typed values are read by the same analysis as a file row
+ * with an explicit refund column, so a correction can never be more lenient than the file. The amount is marked as the owner's own.
+ */
+export async function correctRefundRowAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const batchId = idField(formData, "batch_id");
+  return run(importPath(batchId ?? ""), formData, async ({ api }) => {
+    const rowId = idField(formData, "row_id");
+    if (!batchId || !rowId) return NOT_FOUND;
+    const rate = await earningRate(api);
+    if (rate === null) return { status: "error", message: "The loyalty earning rate is not set. Nothing was changed." };
+    const corrected = correctedRefundRow(1, parseRefundCorrection(formData), { today: qatarToday(), ratePerPointMinor: rate });
+    if (!corrected.ok) return { status: "error", message: corrected.message };
+    const errors = corrected.row.issues.filter((i) => i.severity === "error");
+    if (corrected.row.kind !== "refund" || errors.length > 0) {
+      return { status: "error", message: errors.map((i) => i.message).join(" ") || "These values are not a valid refund. Nothing was changed." };
+    }
+    await api.histUpdateRow(batchId, rowId, corrected.row);
+    refresh(batchId);
+    return { status: "success", message: "The row is now read as a refund. The totals and the decisions below were recalculated." };
+  });
+}
+
+/** Where a refund of the file belongs. Never guessed: the owner chooses among the sales that could be the original one, or leaves it unallocated. */
+export async function setRefundLinkAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const batchId = idField(formData, "batch_id");
+  return run(importPath(batchId ?? ""), formData, async ({ api }) => {
+    const rowId = idField(formData, "row_id");
+    if (!batchId || !rowId) return NOT_FOUND;
+    const parsed = parseRefundLink(formData);
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    await api.histSetRefundLink(batchId, rowId, parsed.choice, parsed.row, parsed.orderRef);
+    refresh(batchId);
+    return {
+      status: "success",
+      message:
+        parsed.choice === "unallocated"
+          ? "This refund will be recorded as an unallocated historical refund: counted in the reports, tied to no order or customer."
+          : "The refund will be recorded against the sale you chose.",
+    };
   });
 }
 
@@ -206,14 +254,20 @@ export async function commitImportAction(_previous: StaffFormState, formData: Fo
       // The whole import ran for real inside a transaction that was then undone: every rule and every constraint was exercised, and nothing was saved.
       return {
         status: "success",
-        message: `Check passed. Importing now would create ${report.orders} orders for ${report.customers_created + report.customers_reused} customers, record ${formatQar(report.revenue_minor)} of revenue and award ${report.points.toLocaleString("en-US")} points. Nothing was saved.`,
+        message:
+          `Check passed. Importing now would create ${report.orders} orders for ${report.customers_created + report.customers_reused} customers, record ${formatQar(report.revenue_minor)} of revenue and award ${report.points.toLocaleString("en-US")} points` +
+          (report.refunds ? `, and record ${report.refunds} refund${report.refunds === 1 ? "" : "s"} totalling ${formatQar(report.refund_minor ?? 0)}` : "") +
+          `. Nothing was saved.`,
       };
     }
-    refresh(batchId, ["/admin", "/admin/orders", "/admin/customers", "/admin/loyalty"]);
+    refresh(batchId, ["/admin", "/admin/orders", "/admin/customers", "/admin/loyalty", "/admin/payments", "/admin/refunds"]);
     if (report.replayed) return { status: "success", message: "This import was already completed earlier, so nothing new was imported. Opening its report.", href: importPath(batchId) };
     return {
       status: "success",
-      message: `Imported ${report.orders} orders. ${report.points.toLocaleString("en-US")} loyalty points were awarded, once each. No customer was emailed and no account was created.`,
+      message:
+        `Imported ${report.orders} orders. ${report.points.toLocaleString("en-US")} loyalty points were awarded, once each.` +
+        (report.refunds ? ` ${report.refunds} refund${report.refunds === 1 ? "" : "s"} (${formatQar(report.refund_minor ?? 0)}) ${report.refunds === 1 ? "was" : "were"} recorded as confirmed historical refunds; no loyalty balance was changed without your review.` : "") +
+        ` No customer was emailed and no account was created.`,
       href: importPath(batchId),
     };
   });

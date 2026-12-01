@@ -262,6 +262,11 @@ const monthHref = (year: number, month: number | null, extra: string): string =>
 
 export function FinancialPerformance({ report, hidden }: { report: FinancialReport; hidden?: Record<string, string> }) {
   const p = report.period;
+  // The refund figures are present only when the database sent them (the owner's report) AND there is refund activity in the year shown (a confirmed or a pending
+  // refund). With none, the screen is exactly what it was: nothing is relabelled "after refunds" when nothing was refunded.
+  const refunded =
+    p.refunds_minor !== undefined &&
+    ((p.refunds_minor ?? 0) > 0 || (p.pending_refunds_minor ?? 0) > 0 || report.months.some((m) => ((m as FinancialBucket).refunds_minor ?? 0) > 0 || ((m as FinancialBucket).pending_refunds_minor ?? 0) > 0));
   const keep = Object.entries(hidden ?? {})
     .map(([k, v]) => `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join("");
@@ -278,21 +283,39 @@ export function FinancialPerformance({ report, hidden }: { report: FinancialRepo
         {periodTitle(report.year, report.month)}
       </h3>
 
+      {refunded ? (
+        // With refunds in the picture the figures say what they are: gross sales, the refunds (by refund date), and net revenue. The profit and margin are after refunds
+        // on the orders that have a recorded cost (a refund never lowers a cost); the costs themselves are not reduced.
+        <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="fin-refund-figures">
+          <Figure label="Gross revenue" testId="fin-gross-revenue" hint="Sales completed in the period, after discounts and loyalty credit, before refunds">
+            <Money minor={p.sales_revenue_minor ?? p.net_revenue_minor} />
+          </Figure>
+          <Figure label="Refunds" testId="fin-refunds" hint={`${p.refunds_count ?? 0} confirmed refund${p.refunds_count === 1 ? "" : "s"}, by refund date${p.refund_rate_bps !== null && p.refund_rate_bps !== undefined ? ` · ${marginText(p.refund_rate_bps)} of gross` : ""}`}>
+            <Money minor={p.refunds_minor ?? 0} />
+          </Figure>
+          <Figure label="Net revenue" testId="fin-net-after-refunds" hint="Gross revenue minus refunds">
+            <Money minor={p.net_revenue_after_refunds_minor ?? p.net_revenue_minor} />
+          </Figure>
+          <Figure label="Pending refunds" testId="fin-pending-refunds" hint="Recorded, money not yet returned: not taken off">
+            <Money minor={p.pending_refunds_minor ?? 0} />
+          </Figure>
+        </div>
+      ) : null}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-5" data-testid="fin-figures">
-        <Figure label="Net revenue" testId="fin-net-revenue" hint="After discounts and loyalty credit">
+        <Figure label={refunded ? "Gross revenue (before refunds)" : "Net revenue"} testId="fin-net-revenue" hint="After discounts and loyalty credit">
           <Money minor={p.net_revenue_minor} />
         </Figure>
         <Figure label="Total direct cost" testId="fin-cost" hint={`${formatQar(p.actual_cost_minor)} actual${p.estimated_cost_minor > 0 ? ` + ${formatQar(p.estimated_cost_minor)} estimated` : ""}`}>
           <Money minor={p.recorded_cost_minor} />
         </Figure>
-        <Figure label="Order profit" testId="fin-profit" hint={<ProfitStateBadge state={p.profit_state} />}>
-          <ProfitFigure minor={p.profit_minor} />
+        <Figure label={refunded ? "Order profit (after refunds)" : "Order profit"} testId="fin-profit" hint={<ProfitStateBadge state={p.profit_state} />}>
+          <ProfitFigure minor={refunded ? (p.profit_after_refunds_minor ?? p.profit_minor) : p.profit_minor} />
         </Figure>
         <Figure label="Completed orders" testId="fin-count">
           {p.completed_orders}
         </Figure>
-        <Figure label="Margin" testId="fin-margin" hint="Order profit ÷ net revenue">
-          {marginText(p.margin_bps)}
+        <Figure label="Margin" testId="fin-margin" hint={refunded ? "Order profit after refunds ÷ net revenue" : "Order profit ÷ net revenue"}>
+          {marginText(refunded ? (p.margin_after_refunds_bps ?? p.margin_bps) : p.margin_bps)}
         </Figure>
       </div>
 
@@ -366,10 +389,16 @@ export function FinancialPerformance({ report, hidden }: { report: FinancialRepo
               primary: true,
             },
             { key: "count", header: "Completed", cell: (m) => m.completed_orders, align: "right" },
-            { key: "revenue", header: "Net revenue", cell: (m) => <Money minor={m.net_revenue_minor} />, align: "right" },
+            { key: "revenue", header: refunded ? "Gross revenue" : "Net revenue", cell: (m) => <Money minor={m.net_revenue_minor} />, align: "right" },
+            ...(refunded
+              ? [
+                  { key: "refunds", header: "Refunds", cell: (m: FinancialBucket) => <Money minor={m.refunds_minor ?? 0} />, align: "right" as const },
+                  { key: "net", header: "Net revenue", cell: (m: FinancialBucket) => <Money minor={m.net_revenue_after_refunds_minor ?? m.net_revenue_minor} />, align: "right" as const },
+                ]
+              : []),
             { key: "cost", header: "Direct cost", cell: (m) => (m.completed_orders === 0 ? "—" : <Money minor={m.recorded_cost_minor} />), align: "right" },
-            { key: "profit", header: "Order profit", cell: (m) => (m.completed_orders === 0 ? "—" : <ProfitFigure minor={m.profit_minor} provisional={m.profit_state === "provisional"} />), align: "right" },
-            { key: "margin", header: "Margin", cell: (m) => (m.completed_orders === 0 ? "—" : marginText(m.margin_bps)), align: "right" },
+            { key: "profit", header: refunded ? "Order profit (after refunds)" : "Order profit", cell: (m) => (m.completed_orders === 0 ? "—" : <ProfitFigure minor={refunded ? (m.profit_after_refunds_minor ?? m.profit_minor) : m.profit_minor} provisional={m.profit_state === "provisional"} />), align: "right" },
+            { key: "margin", header: "Margin", cell: (m) => (m.completed_orders === 0 ? "—" : marginText(refunded ? (m.margin_after_refunds_bps ?? m.margin_bps) : m.margin_bps)), align: "right" },
             { key: "costs", header: "Costs", cell: (m) => <CostMix bucket={m} /> },
           ]}
         />

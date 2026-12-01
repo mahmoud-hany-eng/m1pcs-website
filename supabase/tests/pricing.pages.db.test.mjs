@@ -15,6 +15,7 @@ import { createRequire, register } from "node:module";
 import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -48,6 +49,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
   const q = (sql, who) => JSON.parse(read(sql, who));
   const apiFor = (who) => ({
+    ...refundApi((sql) => q(sql, who)),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, who),
     orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, who),

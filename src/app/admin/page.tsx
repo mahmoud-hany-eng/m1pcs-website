@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { ProfitFigure, ProfitStateBadge } from "@/components/admin/finance";
+import { formatQar } from "@/lib/platform/money";
 import { DataTable, LinkButton, Money, Section, Stat, StatusBadge } from "@/components/admin/ui";
 import { Notice } from "@/components/account/ui";
 import { marginText, parseReportParams } from "@/lib/staff/finance";
@@ -57,6 +58,9 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
   const o = result.value;
   const orders = can("orders.read");
   const fin = o.financial;
+  // The owner's refund figures for the same year (gross sales, refunds by refund date, net revenue, profit after refunds). A failure never hides the overview.
+  const net = fin && can("refunds.read") && can("finance.read") ? await settle(() => api.financialReportNet(o.year, null)) : null;
+  const np = net?.ok ? net.value.period : null;
   const a = o.needs_attention;
   // Completed orders are counted by completion date in the Financial performance section (owner only). Everyone else is taken to the delivered orders.
   const completedHref = fin ? `/admin/orders?fy=${o.year}#financial-performance` : "/admin/orders?status=delivered#orders-list";
@@ -98,11 +102,13 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
       {fin ? (
         <Group id="grp-financial" title="Financial performance" note={`Orders completed in ${o.year}, counted by completion date`}>
           <div className="grid grid-cols-2 gap-3 sm:gap-4" data-testid="overview-financial">
-            <Stat label="Total net revenue" value={<Money minor={fin.net_revenue_minor} />} hint="After discounts and loyalty credit" tone="gold" />
+            {np ? <Stat label="Gross revenue" value={<Money minor={np.sales_revenue_minor ?? fin.net_revenue_minor} />} hint="Sales completed in the year, after discounts and loyalty credit, before refunds" /> : null}
+            {np ? <Stat label="Refunds" value={<Money minor={np.refunds_minor ?? 0} />} hint={`${np.refunds_count ?? 0} confirmed, by refund date${(np.pending_refunds_minor ?? 0) > 0 ? ` · ${formatQar(np.pending_refunds_minor ?? 0)} pending, not taken off` : ""}`} href="/admin/payments?tab=refunds" /> : null}
+            <Stat label="Total net revenue" value={<Money minor={np ? (np.net_revenue_after_refunds_minor ?? fin.net_revenue_minor) : fin.net_revenue_minor} />} hint={np ? "Gross revenue minus refunds" : "After discounts and loyalty credit"} tone="gold" />
             <Stat
               label="Total order profit"
-              value={<ProfitFigure minor={fin.profit_minor} provisional={fin.profit_state === "provisional"} />}
-              hint={fin.profit_minor === null ? "Not available until a cost is recorded" : `Margin ${marginText(fin.margin_bps)} · order profit, not company profit`}
+              value={<ProfitFigure minor={np ? (np.profit_after_refunds_minor ?? fin.profit_minor) : fin.profit_minor} provisional={fin.profit_state === "provisional"} />}
+              hint={fin.profit_minor === null ? "Not available until a cost is recorded" : `Margin ${marginText(np ? (np.margin_after_refunds_bps ?? fin.margin_bps) : fin.margin_bps)} · order profit${np ? " after refunds" : ""}, not company profit`}
             />
           </div>
           {fin.completed_orders > 0 && fin.profit_state !== "verified" ? (

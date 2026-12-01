@@ -19,6 +19,7 @@ import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { ensureBuild, loadPlaywright, ROOT } from "./support/browser.mjs";
 import { lines, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const playwright = loadPlaywright();
 const haveServer = Boolean(findPgBin());
@@ -54,6 +55,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
   const commit = (script, who = AS.olivia) => db.commit(`${who}${script}`);
   const rewrite = (script) => db.commit(`set local session_replication_role = replica;\n${script}`);
   const apiFor = (who) => ({
+    ...refundApi((sql) => q(sql, who)),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     claimCodes: async () => [],
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),

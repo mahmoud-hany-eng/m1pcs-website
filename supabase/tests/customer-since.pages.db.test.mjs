@@ -11,6 +11,7 @@ import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, startDatabase } from "./fixtures.mjs";
 import { lines, makeHelpers, ONE, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -39,6 +40,7 @@ suite("the staff's customer page and the Customers list agree on Customer since"
   const q = (sql, as) => JSON.parse(read(sql, as));
   const rewrite = (script) => db.commit(`set local session_replication_role = replica;\n${script}`);
   const apiFor = (as) => ({
+    ...refundApi((sql) => q(sql, as)),
     getCustomer: async (id) => q(`select admin.get_customer(${lit(id)})::text`, as),
     claimCodes: async () => [],
     customerOrders: async (id, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(id)}, ${limit}, ${offset})::text`, as),

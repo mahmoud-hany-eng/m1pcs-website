@@ -24,6 +24,7 @@ import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { lines, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
@@ -55,7 +56,9 @@ const num = (v) => (v === null || v === undefined ? "null" : String(Number(v)));
 const qar = (minor) => `${minor < 0 ? "-" : ""}QAR ${(Math.abs(minor) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
 const YEAR = 2025;
 const pdf = (seed) => `\\x${Buffer.from(`%PDF-1.4\n% ${seed}\n%%EOF\n`).toString("hex")}`;
-const OWNER_COLUMNS = ["Order", "Customer", "Order price", "Cost", "Profit", "Placed", "Receipts"];
+// Seven data columns; the owner (who may issue refunds) also has the row-action column that holds the Refund link (and the delete icon while the DEV cleanup is on).
+const OWNER_DATA_COLUMNS = ["Order", "Customer", "Order price", "Cost", "Profit", "Placed", "Receipts"];
+const OWNER_COLUMNS = [...OWNER_DATA_COLUMNS, "Actions"];
 const STAFF_COLUMNS = ["Order", "Customer", "Order price", "Placed"];
 const SORTS = ["newest", "oldest", "price_asc", "price_desc", "profit_asc", "profit_desc"];
 
@@ -74,6 +77,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
   /** The ids a `select string_agg(id::text, ',' order by ...)` gives, as an array. */
   const idsOf = (sql) => (read(sql) ? read(sql).split(",") : []);
   const apiFor = (who, tweak = (answer) => answer) => ({
+    ...refundApi((sql) => q(sql, who)),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     claimCodes: async () => [],
     listOrdersOverview: async (o) => tweak(q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who)),
@@ -150,7 +154,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
       assert.ok(!has(html, "orders-sort-note") && !has(html, "orders-summary-order"), "the old 'Sorted:' note is gone");
     });
 
-    it("the table has exactly seven columns for the owner, in this order, and four for an ordinary staff member", async () => {
+    it("the table has exactly seven data columns for the owner, in this order, plus the row-action column, and four for an ordinary staff member", async () => {
       assert.deepEqual(headers(await render()), OWNER_COLUMNS);
       assert.deepEqual(headers(await render({}, staffOpts())), STAFF_COLUMNS);
     });
@@ -498,7 +502,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
 
     it("the Overview's links to the completed orders lead to the report section (or the delivered orders for staff without finance)", async () => {
       const overview = await import("../../src/app/admin/page.tsx");
-      globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api: { overview: async (year) => q(`select admin.overview_summary(${num(year)})::text`, AS.olivia) } };
+      globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api: { overview: async (year) => q(`select admin.overview_summary(${num(year)})::text`, AS.olivia), ...refundApi((sql) => q(sql, AS.olivia)) } };
       const owner = renderToStaticMarkup(await overview.default({ searchParams: Promise.resolve({ year: String(YEAR) }) }));
       assert.ok(!owner.includes("completed-orders"));
       assert.ok(owner.includes(`href="/admin/orders?fy=${YEAR}#financial-performance"`));

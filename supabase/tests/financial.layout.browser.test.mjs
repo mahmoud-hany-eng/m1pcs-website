@@ -16,6 +16,7 @@ import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { ensureBuild, loadPlaywright, ROOT } from "./support/browser.mjs";
 import { ONE, lines, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
+import { refundApi } from "./support/refund-api.mjs";
 
 const playwright = loadPlaywright();
 const haveServer = Boolean(findPgBin());
@@ -45,6 +46,7 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
   const commit = (script, who = AS.olivia) => db.commit(`${who}${script}`);
   const rewrite = (script) => db.commit(`set local session_replication_role = replica;\n${script}`);
   const api = {
+    ...refundApi((sql) => q(sql, AS.olivia)),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, AS.olivia),
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, AS.olivia),
     claimCodes: async () => [],

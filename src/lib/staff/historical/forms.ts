@@ -130,30 +130,100 @@ export function parseCommit(form: FormData): { ok: true; intent: CommitIntent; c
   const intent = text(form, "intent", 10);
   if (intent !== "check" && intent !== "import") errors.intent = "Choose to check or to import.";
   const checked = (name: string) => isChecked(form, name);
+  const digits = (name: string, absent = -1): number => {
+    const raw = text(form, name, 16);
+    if (raw === "") return absent;
+    return /^\d{1,13}$/.test(raw) ? Number(raw) : -1;
+  };
+  // The figures the owner SAW. A file with no refunds sends none, which reads as zero refunds (an older page behaves exactly as before).
+  const expected = {
+    orders: digits("expected_orders"),
+    revenue_minor: digits("expected_revenue_minor"),
+    cost_minor: digits("expected_cost_minor"),
+    points: digits("expected_points"),
+    refunds: digits("expected_refunds", 0),
+    refund_minor: digits("expected_refund_minor", 0),
+  };
+  if (Object.values(expected).some((n) => n < 0)) errors.expected = "The page is out of date. Reload it and review the import again.";
+  const hasSales = expected.orders !== 0;
+  const hasRefunds = expected.refunds > 0;
   const dateIsCompletion = checked("attest_date");
   const revenueIsFinal = checked("attest_revenue");
   const fullyPaid = checked("attest_paid");
-  if (!dateIsCompletion) errors.attest_date = "Confirm that the dates are the completion dates.";
-  if (!revenueIsFinal) errors.attest_revenue = "Confirm that the revenue is the final amount the customer paid.";
-  if (!fullyPaid) errors.attest_paid = "Confirm that every one of these orders was fully paid.";
+  const refundsReturned = checked("attest_refunds");
+  if (hasSales) {
+    if (!dateIsCompletion) errors.attest_date = "Confirm that the dates are the completion dates.";
+    if (!revenueIsFinal) errors.attest_revenue = "Confirm that the revenue is the final amount the customer paid.";
+    if (!fullyPaid) errors.attest_paid = "Confirm that every one of these orders was fully paid.";
+  }
+  if (hasRefunds && !refundsReturned) errors.attest_refunds = "Confirm that these refunds were really returned to the customers on the dates in the file.";
   const costs = text(form, "costs_complete", 4);
-  if (costs !== "yes" && costs !== "no") errors.costs_complete = "Say whether the costs are the complete direct costs.";
-  const digits = (name: string): number => {
-    const raw = text(form, name, 16);
-    return /^\d{1,13}$/.test(raw) ? Number(raw) : -1;
-  };
-  const expected = { orders: digits("expected_orders"), revenue_minor: digits("expected_revenue_minor"), cost_minor: digits("expected_cost_minor"), points: digits("expected_points") };
-  if (Object.values(expected).some((n) => n < 0)) errors.expected = "The page is out of date. Reload it and review the import again.";
+  if (hasSales && costs !== "yes" && costs !== "no") errors.costs_complete = "Say whether the costs are the complete direct costs.";
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {
     ok: true,
     intent: intent as CommitIntent,
     confirmation: {
-      phrase: text(form, "phrase", 40),
-      attest: { date_is_completion_date: dateIsCompletion, revenue_is_final_payable: revenueIsFinal, orders_fully_paid: fullyPaid, costs_complete: costs === "yes" },
-      expected,
+      phrase: text(form, "phrase", 60),
+      attest: {
+        date_is_completion_date: dateIsCompletion,
+        revenue_is_final_payable: revenueIsFinal,
+        orders_fully_paid: fullyPaid,
+        costs_complete: costs === "yes",
+        ...(hasRefunds ? { refunds_returned: true } : {}),
+      },
+      expected: hasRefunds ? expected : { orders: expected.orders, revenue_minor: expected.revenue_minor, cost_minor: expected.cost_minor, points: expected.points },
     },
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Refund rows: the owner's own reading of a file, a correction, and where a refund belongs
+// ---------------------------------------------------------------------------------------------------------------
+export interface RefundMappingInput {
+  markerColumn: string | null;
+  markerText: string | null;
+  amountFrom: "auto" | "refund" | "revenue" | "cost" | "profit";
+}
+
+/**
+ * The owner's own rules for a file whose refund wording the importer does not know: a column to look in, the text that marks a refund there, and where
+ * the amount is. Both of the first two or neither: a column with no text (or the reverse) would be a rule that matches nothing, or everything.
+ */
+export function parseRefundMapping(form: FormData): { ok: true; mapping: RefundMappingInput | null } | { ok: false; errors: StaffFieldErrors } {
+  const column = text(form, "refund_marker_column", 60);
+  const marker = text(form, "refund_marker_text", 60);
+  const from = text(form, "refund_amount_from", 10) || "auto";
+  if (from !== "auto" && from !== "refund" && from !== "revenue" && from !== "cost" && from !== "profit") return { ok: false, errors: { refund_amount_from: "Choose where the refund amount is." } };
+  if ((column === "") !== (marker === "")) {
+    return { ok: false, errors: { [column === "" ? "refund_marker_column" : "refund_marker_text"]: "Give both the column and the text that marks a refund, or leave both empty." } };
+  }
+  if (marker !== "" && marker.length < 3) return { ok: false, errors: { refund_marker_text: "The text that marks a refund needs at least 3 characters, so it cannot match ordinary rows by accident." } };
+  if (column === "" && from === "auto") return { ok: true, mapping: null };
+  return { ok: true, mapping: { markerColumn: column || null, markerText: marker || null, amountFrom: from } };
+}
+
+export interface RefundCorrection {
+  customer: string;
+  phone: string;
+  date: string;
+  refund: string;
+  reference: string;
+}
+
+export function parseRefundCorrection(form: FormData): RefundCorrection {
+  return { customer: text(form, "customer"), phone: text(form, "phone"), date: text(form, "date", 40), refund: text(form, "refund", 40), reference: text(form, "reference", 60) };
+}
+
+/** Where the owner says a refund belongs: a sale of this file ("row:12"), an order that exists ("order:O-2611-00001"), or nowhere ("unallocated"). */
+export function parseRefundLink(form: FormData): { ok: true; choice: "row" | "order" | "unallocated"; row: number | null; orderRef: string | null } | { ok: false; errors: StaffFieldErrors } {
+  const target = text(form, "target", 60);
+  if (target === "unallocated") return { ok: true, choice: "unallocated", row: null, orderRef: null };
+  const row = /^row:(\d{1,6})$/.exec(target);
+  if (row) return { ok: true, choice: "row", row: Number(row[1]), orderRef: null };
+  const order = /^order:([A-Za-z0-9-]{3,40})$/.exec(target);
+  if (order) return { ok: true, choice: "order", row: null, orderRef: order[1] };
+  return { ok: false, errors: { target: "Choose the sale this refund belongs to, or leave it unallocated." } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

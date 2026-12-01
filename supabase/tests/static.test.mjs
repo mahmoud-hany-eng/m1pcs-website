@@ -338,7 +338,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       const text = read(p);
       if (!/^\s*["']use client["']/.test(text)) continue;
       seen += 1;
-      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|refund-types|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
       assert.doesNotMatch(text, /from\s+["']pg["']/, p);
     }
     assert.ok(seen >= 8);
@@ -868,7 +868,8 @@ describe("order costs, completion dates and financial reporting keep their struc
     const order = read("src/app/admin/orders/[id]/page.tsx");
     assert.match(order, /can\("finance\.read"\)\s*\?\s*settle\(\(\) => api\.orderCosts\(/);
     const orders = read("src/app/admin/orders/page.tsx");
-    assert.match(orders, /financeAllowed\s*\?\s*settle<FinancialReport>\(\(\) => api\.financialReport\(/);
+    // The report is asked for only after finance.read is checked. The owner (refunds.read) gets the same report with the refund figures; everyone else gets it exactly as before.
+    assert.match(orders, /financeAllowed\s*\?\s*settle<FinancialReport>\(\(\) => \(can\("refunds\.read"\) \? api\.financialReportNet\([^)]*\) : api\.financialReport\(/);
     assert.match(orders, /const financeAllowed = can\("finance\.read"\)/);
     const create = read("src/app/admin/orders/new/page.tsx");
     assert.match(create, /canManageCosts=\{can\("finance\.manage"\)\}/);
