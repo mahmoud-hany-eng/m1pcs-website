@@ -222,8 +222,9 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
           if (viewport.width >= 1280) {
             assert.deepEqual(shown, { table: true, cards: false }, "a table beside the sidebar from 1280px");
             const cols = await p.locator("#orders-list table th").evaluateAll((els) => els.map((el) => ({ text: el.innerText.trim(), width: el.getBoundingClientRect().width })));
-            assert.deepEqual(cols.map((c) => c.text.toUpperCase()), ["ORDER", "CUSTOMER", "ORDER PRICE", "COST", "PROFIT", "PLACED", "RECEIPTS"]);
-            for (const c of cols) assert.ok(c.width >= 60, `${c.text} is wide enough (${Math.round(c.width)}px)`);
+            assert.deepEqual(cols.map((c) => c.text.toUpperCase()), ["ORDER", "CUSTOMER", "ORDER PRICE", "COST", "PROFIT", "PLACED", "RECEIPTS", "ACTIONS"]); // seven data columns, and the owner's action column (the Refund link, PLAT-0011)
+            // the seven data columns each have room; the owner's action column is as wide as what it holds (the Refund link, when an order can be refunded)
+            for (const c of cols.filter((c) => c.text.toUpperCase() !== "ACTIONS")) assert.ok(c.width >= 60, `${c.text} is wide enough (${Math.round(c.width)}px)`);
             const cut = await p.evaluate(() => [...document.querySelectorAll("#orders-list .overflow-x-auto")].filter((el) => el.getClientRects().length > 0).map((el) => el.scrollWidth - el.clientWidth));
             for (const overflow of cut) assert.ok(overflow <= 1, `the table is ${overflow}px wider than the room it has`);
             const wrapped = await p.locator("#orders-list table tbody tr").first().evaluate((row) => [...row.children].map((c) => c.getBoundingClientRect().height));
