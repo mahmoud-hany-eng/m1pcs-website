@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
-import { AllocateRefundForm, CancelRefundForm, ConfirmRefundForm, CorrectRefundForm, LoyaltyDecisionForm } from "@/components/admin/refund-forms";
+import { AllocateRefundForm, CancelRefundForm, ConfirmRefundForm, CorrectRefundForm, LoyaltyDecisionForm, RecordRecoveryForm } from "@/components/admin/refund-forms";
 import { RefundStatusBadge } from "@/components/admin/refund-panels";
 import { Badge, KeyValues, Money, Section } from "@/components/admin/ui";
 import { formatDay, formatWhen } from "@/lib/staff/format";
 import { StaffOperationError } from "@/lib/staff/gateway";
-import { NOT_A_TRANSFER, refundLoyaltyLabel, refundMethodLabel, refundScopeLabel, refundStatusMeaning } from "@/lib/staff/refunds";
+import { NOT_A_TRANSFER, RECOVERY_NO_RESTOCK, recoveryAmountText, recoveryEventText, recoveryInputText, recoveryStateLabel, refundLoyaltyLabel, refundMethodLabel, refundScopeLabel, refundStatusMeaning } from "@/lib/staff/refunds";
+import { formatQar } from "@/lib/platform/money";
 import { requireStaff } from "@/lib/staff/session";
 import { isUuid } from "@/lib/staff/validation";
 import type { RefundDetail } from "@/lib/staff/refund-types";
@@ -25,6 +26,7 @@ const EVENT_LABEL: Record<string, string> = {
   loyalty_waived: "Points left unchanged",
   loyalty_blocked: "Points could not be taken back",
   loyalty_reversed: "Points given back",
+  cost_recovery: "Recoverable product cost",
 };
 
 export default async function RefundPage({ params }: { params: Promise<{ id: string }> }) {
@@ -44,6 +46,10 @@ export default async function RefundPage({ params }: { params: Promise<{ id: str
   const plan = detail.loyalty_plan;
   const loyaltyOpen = r.status === "confirmed" && (loyalty?.status === "pending_review" || loyalty?.status === "blocked") && plan?.applicable === true;
   const hasReceipt = r.status === "confirmed" || r.status === "pending";
+  const recovery = detail.recovery ?? null;
+  const headroom = detail.recovery_headroom ?? null;
+  const fin = detail.financials ?? null;
+  const canRecord = manage && (r.status === "pending" || r.status === "confirmed") && r.allocation === "order" && r.revenue_effect === true;
   return (
     <AdminShell
       active="payments"
@@ -103,10 +109,68 @@ export default async function RefundPage({ params }: { params: Promise<{ id: str
             ) : null}
           </Section>
 
+          <Section title="Recoverable product cost (private)">
+            <p className="mb-3 text-sm text-text-secondary" data-testid="refund-recovery-intro">
+              The part of this order&apos;s recorded direct cost that came back to the business. It is private: customers never see it.
+            </p>
+            <KeyValues
+              items={[
+                { label: "Recoverable product cost", value: <span className="text-lg font-semibold" data-testid="refund-recovery-amount">{recoveryAmountText(recovery?.amount_minor ?? null, formatQar)}</span> },
+                { label: "Status", value: <span data-testid="refund-recovery-state">{recoveryStateLabel(recovery?.state ?? "not_stated")}</span> },
+                { label: "Counts in the reports from", value: recovery?.amount_minor !== null && recovery?.amount_minor !== undefined && r.status === "confirmed" ? formatDay(recovery.effective_date) : "—" },
+                { label: "Entered by", value: recovery ? (recovery.basis === "imported_file" ? "The historical file" : recovery.basis === "import_review" ? "The owner, on the import review" : "The owner") : "—" },
+                ...(recovery && r.allocation === "unallocated" && recovery.amount_minor !== null && recovery.amount_minor > 0 ? [{ label: "Verified by the owner", value: recovery.verified ? "Yes" : "No" }] : []),
+              ]}
+            />
+            {fin && fin.recognised ? (
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border pt-3 text-sm text-text-secondary" data-testid="refund-order-financials">
+                <dt>Net revenue of the order</dt>
+                <dd className="text-right tabular-nums text-white">{fin.net_revenue_minor === null ? "—" : <Money minor={fin.net_revenue_minor} />}</dd>
+                <dt>Recorded direct costs</dt>
+                <dd className="text-right tabular-nums text-white">{fin.original_costs_minor === null ? "No cost recorded" : <Money minor={fin.original_costs_minor} />}</dd>
+                <dt>Recovered costs</dt>
+                <dd className="text-right tabular-nums text-white"><Money minor={fin.recovered_costs_minor} /></dd>
+                <dt>Adjusted direct costs</dt>
+                <dd className="text-right tabular-nums text-white" data-testid="refund-adjusted-costs">{fin.adjusted_costs_minor === null ? "—" : <Money minor={fin.adjusted_costs_minor} />}</dd>
+                <dt>Adjusted profit</dt>
+                <dd className="text-right tabular-nums text-white" data-testid="refund-adjusted-profit">{fin.adjusted_profit_minor === null ? "—" : <Money minor={fin.adjusted_profit_minor} />}</dd>
+                <dt>Profit reduction from refunds</dt>
+                <dd className="text-right tabular-nums text-white" data-testid="refund-profit-reduction">{fin.profit_reduction_minor === null ? "—" : <Money minor={fin.profit_reduction_minor} />}</dd>
+              </dl>
+            ) : null}
+            <p className="mt-3 text-xs text-text-muted">{RECOVERY_NO_RESTOCK}</p>
+            {r.allocation === "unallocated" ? (
+              <p className="mt-2 text-xs text-text-muted">An unallocated historical refund belongs to no order, so a recovered cost is verified on the import review screen, not here.</p>
+            ) : null}
+            {canRecord ? (
+              <div className="mt-4 border-t border-border pt-4">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">{recovery?.amount_minor === null || recovery?.amount_minor === undefined ? "Record the recoverable product cost" : "Correct the recoverable product cost"}</h3>
+                <RecordRecoveryForm
+                  refundId={r.id}
+                  idempotencyKey={randomUUID()}
+                  currentText={recoveryInputText(recovery?.amount_minor)}
+                  headroom={headroom}
+                  revenueEffect
+                  confirmed={r.status === "confirmed"}
+                  revision={recovery?.revision ?? 0}
+                />
+              </div>
+            ) : null}
+          </Section>
+
           {manage && r.status === "pending" ? (
             <Section title="Confirm that the money was returned">
               <p className="mb-3 text-sm text-text-secondary">{NOT_A_TRANSFER}</p>
-              <ConfirmRefundForm refundId={r.id} idempotencyKey={randomUUID()} defaultMethod={r.method} defaultReference={r.reference} intent={loyalty?.intent ?? null} />
+              <ConfirmRefundForm
+                refundId={r.id}
+                idempotencyKey={randomUUID()}
+                defaultMethod={r.method}
+                defaultReference={r.reference}
+                intent={loyalty?.intent ?? null}
+                recoveryInitial={recoveryInputText(recovery?.amount_minor)}
+                headroom={headroom}
+                revenueEffect={r.revenue_effect === true && r.allocation === "order"}
+              />
               <div className="mt-4">
                 <CancelRefundForm refundId={r.id} idempotencyKey={randomUUID()} />
               </div>
@@ -133,6 +197,7 @@ export default async function RefundPage({ params }: { params: Promise<{ id: str
                     <span className="font-semibold text-white">{EVENT_LABEL[e.event] ?? e.event}</span>
                     <span className="text-xs text-text-muted">{formatWhen(e.at)}</span>
                   </div>
+                  {e.event === "cost_recovery" ? <p className="mt-1 text-xs text-text-secondary" data-testid="refund-recovery-event">{recoveryEventText(e.details, formatQar)}</p> : null}
                   {e.reason ? <p className="mt-1 text-xs text-text-secondary">{e.reason}</p> : null}
                 </li>
               ))}

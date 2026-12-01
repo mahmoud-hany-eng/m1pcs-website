@@ -71,6 +71,11 @@ export interface AnalyzedRow {
   refundIndicator: "refund_column" | "type_column" | "owner_marker" | "owner_amount" | null;
   refundReference: string | null;
   refundNote: string | null;
+  /**
+   * A refund row only: the recoverable product cost the file states in its dedicated column. null = the file does not say (blank cell or no such column); 0 is an
+   * amount ("nothing recovered"), never the same as blank. It is not used until the owner has looked at it on the review screen.
+   */
+  recoveryMinor: number | null;
   points: number;
   occurrence: number | null;
   fingerprint: string | null;
@@ -85,6 +90,9 @@ export interface AnalysisSummary {
   /** Refund rows that can be imported, and their total. */
   refundRows: number;
   refundMinor: number;
+  /** Refund rows whose recoverable product cost the file states (0 counts), and the sum of those amounts. */
+  recoveryRows: number;
+  recoveryMinor: number;
   invalidRows: number;
   adExpenseRows: number;
   adExpenseMinor: number;
@@ -137,6 +145,8 @@ const COLUMN_ALIASES: Record<string, readonly string[]> = {
   profit: ["profit", "margin"],
   month: ["month"],
   refund: ["refund", "refunds", "refunded", "refundamount", "refundedamount", "amountrefunded", "returnamount", "returnedamount"],
+  // The recoverable product cost of a refund row: a DEDICATED column only. The ordinary Cost column is never read as a recovery (it is a sale's cost, or an ambiguous amount).
+  recovery: ["recoverablecost", "recoverableproductcost", "recoveredcost", "recoveredproductcost", "costrecovered", "productcostrecovered", "costrecovery", "recoverycost", "recoverablecostqar", "recoverableproductcostqar", "recoverableproduct"],
   // a column whose cell can SAY a row is a refund ("Type: Refund", "Status: Refunded"); a free-text note is deliberately not one
   kind: ["type", "transactiontype", "entrytype", "rowtype", "status", "category"],
   orderref: ["orderref", "orderreference", "orderno", "ordernumber", "originalorder", "originalorderref", "originalreference", "reference", "ref"],
@@ -238,7 +248,7 @@ export function analyzeHistoricalCsv(text: string, options: AnalyzeOptions): Ana
   const seenRefunds = new Map<string, number>();
   for (const row of rows) {
     if (row.kind !== "refund" || row.happenedOn === null || row.refundMinor === null) continue;
-    const parts = { nameKey: row.nameKey, phoneKey: row.phoneKey, happenedOn: row.happenedOn, refundMinor: row.refundMinor, reference: row.refundReference };
+    const parts = { nameKey: row.nameKey, phoneKey: row.phoneKey, happenedOn: row.happenedOn, refundMinor: row.refundMinor, reference: row.refundReference, recoveryMinor: row.recoveryMinor };
     const base = refundCanonical(parts, 0);
     const occurrence = (seenRefunds.get(base) ?? 0) + 1;
     seenRefunds.set(base, occurrence);
@@ -274,6 +284,7 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
     refundIndicator: null,
     refundReference: null,
     refundNote: null,
+    recoveryMinor: null,
     points: 0,
     occurrence: null,
     fingerprint: null,
@@ -289,6 +300,7 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
   const monthRaw = cell(record, "month");
   const receiptRaw = cell(record, "receipt");
   const refundRaw = cell(record, "refund");
+  const recoveryRaw = cell(record, "recovery");
   const kindRaw = cell(record, "kind");
   const blank = (s: string) => s.trim() === "";
 
@@ -368,9 +380,10 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
   const markerHit = rules.markerIndex !== null && rules.markerText !== "" && (record.cells[rules.markerIndex] ?? "").toLowerCase().includes(rules.markerText);
   const indicator: AnalyzedRow["refundIndicator"] =
     refundCell && (!refundCell.ok || refundCell.minor !== 0) ? "refund_column" : REFUND_WORD.test(kindRaw.trim().replace(/\s+/g, " ")) ? "type_column" : markerHit ? "owner_marker" : null;
-  if (indicator !== null) return analyzeRefundRow(row, indicator, { record, cell, revenue, cost, profit, refundCell, revenueRaw, costRaw, profitRaw, refundRaw, blank, rules });
+  if (indicator !== null) return analyzeRefundRow(row, indicator, { record, cell, revenue, cost, profit, refundCell, revenueRaw, costRaw, profitRaw, refundRaw, blank, rules, recoveryRaw });
 
   // ---- a purchase ------------------------------------------------------------------------------------------------
+  if (!blank(recoveryRaw)) row.issues.push(issue("recovery_ignored", "info", "A recoverable product cost belongs to a refund. This row is a sale, so that value was not used.", "recovery"));
   if (row.revenueMinor === null && revenue === null) row.issues.push(issue("revenue_missing", "error", "The revenue is missing.", "revenue"));
   if (row.revenueMinor !== null && row.revenueMinor <= 0) row.issues.push(issue("revenue_not_positive", "error", "The revenue must be more than zero.", "revenue"));
   if (row.costMinor !== null && row.costMinor < 0) row.issues.push(issue("cost_negative", "error", "A cost cannot be negative.", "cost"));
@@ -410,6 +423,7 @@ interface RefundContext {
   costRaw: string;
   profitRaw: string;
   refundRaw: string;
+  recoveryRaw: string;
   blank: (s: string) => boolean;
   rules: RefundRules;
 }
@@ -471,9 +485,18 @@ function analyzeRefundRow(row: AnalyzedRow, indicator: NonNullable<AnalyzedRow["
   }
   if (amount !== null && amount > 10_000_000_000) fail("refund_amount_invalid", "The refund amount is outside the accepted range.", "refund");
 
+  // the recoverable product cost, from the dedicated column only: blank = the file does not say; 0 = nothing recovered; negative or unreadable = a row to correct
+  if (!c.blank(c.recoveryRaw)) {
+    const rec = parseMoney(c.recoveryRaw);
+    if (!rec.ok) fail("recovery_invalid", `The recoverable product cost ${MONEY_MESSAGES[rec.code]}. Leave it empty if it is not known, or enter 0 when nothing was recovered.`, "recovery");
+    else if (rec.minor < 0) fail("recovery_negative", "The recoverable product cost cannot be negative. Enter 0 when nothing was recovered.", "recovery");
+    else if (rec.minor > 10_000_000_000) fail("recovery_invalid", "The recoverable product cost is outside the accepted range.", "recovery");
+    else row.recoveryMinor = rec.minor;
+  }
+
   // the other cells of a refund row are not imported as a sale
   const costGiven = c.cost && c.cost.ok && c.cost.minor !== 0 && source !== "cost";
-  if (costGiven) row.issues.push(issue("refund_cost_ignored", "info", "A cost on a refund row is not imported: direct costs are never reduced by a refund. Record a cost recovery on the order itself if one really happened.", "cost"));
+  if (costGiven) row.issues.push(issue("refund_cost_ignored", "info", "A cost on a refund row is not imported: direct costs are never reduced by a refund. To state a recovered product cost, put it in the Recoverable Product Cost column (0 when nothing was recovered).", "cost"));
   row.revenueMinor = null;
   row.costMinor = null;
   row.profitMinor = null;
@@ -512,6 +535,8 @@ function summarize(rows: AnalyzedRow[]): AnalysisSummary {
     validPurchases: valid.length,
     refundRows: rows.filter((r) => r.kind === "refund").length,
     refundMinor: rows.filter((r) => r.kind === "refund").reduce((sum, r) => sum + (r.refundMinor ?? 0), 0),
+    recoveryRows: rows.filter((r) => r.kind === "refund" && r.recoveryMinor !== null).length,
+    recoveryMinor: rows.filter((r) => r.kind === "refund").reduce((sum, r) => sum + (r.recoveryMinor ?? 0), 0),
     invalidRows: rows.filter((r) => r.kind === "invalid").length,
     adExpenseRows: rows.filter((r) => r.kind === "ad_expense").length,
     adExpenseMinor: rows.filter((r) => r.kind === "ad_expense").reduce((sum, r) => sum + (r.costMinor ?? 0), 0),

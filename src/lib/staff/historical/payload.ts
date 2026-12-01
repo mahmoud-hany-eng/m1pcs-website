@@ -24,6 +24,8 @@ export interface DbRow {
   refund_source?: string | null;
   refund_reference?: string | null;
   refund_note?: string | null;
+  /** A refund row only: the recoverable product cost the file states (0 included); null = the file does not say. */
+  recovery_minor?: number | null;
   issues: Issue[];
   attachments: { file_name: string; ext: string; ref: string | null; host: string | null; expiring: boolean }[];
 }
@@ -49,7 +51,7 @@ export function toDbRow(row: AnalyzedRow): DbRow {
     cost_minor: nonNegative(row.costMinor),
     profit_minor: row.profitMinor,
     ...(row.kind === "refund"
-      ? { refund_minor: row.refundMinor, refund_source: row.refundSource, refund_reference: row.refundReference, refund_note: row.refundNote }
+      ? { refund_minor: row.refundMinor, refund_source: row.refundSource, refund_reference: row.refundReference, refund_note: row.refundNote, recovery_minor: row.recoveryMinor }
       : {}),
     issues: row.issues,
     attachments: row.attachments.map((a) => ({ file_name: a.fileName, ext: a.ext, ref: a.ref, host: a.host, expiring: a.expiring })),

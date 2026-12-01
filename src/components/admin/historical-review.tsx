@@ -19,6 +19,7 @@ import {
   DiscardImportForm,
   MergeGroupsForm,
   RefundLinkForm,
+  RefundRecoveryForm,
   ResolveFlagForm,
   RestoreRowForm,
   SkipRowForm,
@@ -27,6 +28,7 @@ import {
   UnmergeGroupForm,
 } from "@/components/admin/historical-forms";
 import { formatQar } from "@/lib/platform/money";
+import { recoveryAmountText } from "@/lib/staff/refunds";
 import { formatWhen } from "@/lib/staff/format";
 import { formatFileSize } from "@/lib/staff/receipts";
 import { attachmentHref } from "@/lib/staff/historical/attachments";
@@ -79,16 +81,26 @@ export function TotalsTiles({ batch }: { batch: ImportBatch }) {
         <Stat label="Needs your decision" value={batch.blocking} hint={batch.blocking === 0 ? "Nothing is waiting" : "Resolve these before importing"} tone={batch.blocking === 0 ? "default" : "red"} />
       </div>
       {hasRefunds ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-refund-totals">
-          <Stat label="Gross sales revenue" value={<Money minor={t.gross_revenue_minor} />} hint="Sales in this file, before refunds" />
-          <Stat label="Total refunds" value={<Money minor={t.refund_minor} />} hint={`${t.refunds} refund${t.refunds === 1 ? "" : "s"} · returned money, never sales revenue`} tone="red" />
-          <Stat label="Net revenue" value={<Money minor={t.net_revenue_minor} />} hint="Gross sales revenue minus refunds" />
-          <Stat
-            label="Adjusted profit"
-            value={<Money minor={t.profit_after_refunds_minor} className={t.profit_after_refunds_minor < 0 ? "text-error" : ""} />}
-            hint={`Profit of the sales in this file after the refunds linked to them. A refund with no sale is in net revenue but not in profit, and a refund never reduces the ${formatQar(t.cost_minor)} of direct costs`}
-          />
-        </div>
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-refund-totals">
+            <Stat label="Gross sales revenue" value={<Money minor={t.gross_revenue_minor} />} hint="Sales in this file, before refunds" />
+            <Stat label="Total refunds" value={<Money minor={t.refund_minor} />} hint={`${t.refunds} refund${t.refunds === 1 ? "" : "s"} · returned money, never sales revenue`} tone="red" />
+            <Stat label="Net revenue" value={<Money minor={t.net_revenue_minor} />} hint="Gross sales revenue minus refunds" />
+            <Stat
+              label="Adjusted profit"
+              value={<Money minor={t.profit_after_refunds_minor} className={t.profit_after_refunds_minor < 0 ? "text-error" : ""} />}
+              hint={`Profit of the sales in this file, minus the refunds that count against profit, plus the product cost recovered (${formatQar(t.recovered_minor ?? 0)}). A refund on an order with no recorded cost does not move profit, and a refund that belongs to no sale always reduces it.`}
+            />
+          </div>
+          {t.recovered_minor !== undefined ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="import-recovery-totals">
+              <Stat label="Recorded direct costs" value={<Money minor={t.original_costs_minor ?? t.cost_minor} />} hint="The costs of the sales in this file, as recorded" />
+              <Stat label="Recovered product cost" value={<Money minor={t.recovered_minor} />} hint={`${t.recoveries_stated ?? 0} refund${t.recoveries_stated === 1 ? "" : "s"} with a recovery stated (0 counts) · ${t.recoveries_not_stated ?? 0} not stated: nothing credited`} />
+              <Stat label="Adjusted direct costs" value={<Money minor={t.adjusted_direct_costs_minor ?? t.cost_minor} />} hint="Recorded direct costs minus the recovered product cost" />
+              <Stat label="Profit reduction from refunds" value={<Money minor={t.profit_reduction_minor ?? 0} />} hint="Refunds counted against profit minus the recovered product cost" />
+            </div>
+          ) : null}
+        </>
       ) : null}
     </>
   );
@@ -239,6 +251,10 @@ function flagTitle(flag: ImportFlag): string {
       return "Possible second copy of a refund that already exists";
     case "refund_link":
       return "Where this refund belongs";
+    case "refund_recovery":
+      return "Recoverable product cost of a refund";
+    case "unallocated_recovery":
+      return "Recovered cost of a refund that belongs to no order";
     case "identical_refunds":
       return "Identical refunds in the file";
     case "identical_rows":
@@ -288,6 +304,15 @@ function flagActions(batch: ImportBatch, flag: ImportFlag, rows: Map<string, Imp
       );
     case "refund_link":
       return row ? <RefundLinkChooser batch={batch} row={row} view="flag" /> : null;
+    case "refund_recovery":
+      return row ? <RefundRecoveryForm batchId={id} row={row} view="flag" /> : null;
+    case "unallocated_recovery":
+      return (
+        <>
+          <ResolveFlagForm batchId={id} flagKey={flag.flag_key} resolution="verify_unallocated_recovery" label="I verify this reverses a cost that is in my reports" testId="flag-verify-recovery" />
+          {row ? <RefundRecoveryForm batchId={id} row={row} view="flag-u" /> : null}
+        </>
+      );
     case "shared_phone":
     case "same_name_other_phone":
       return (
@@ -444,6 +469,23 @@ export function RefundsSection({ batch, editable }: { batch: ImportBatch; editab
             cell: (r) => <span className="text-xs text-text-secondary">{r.refund_source === "refund_column" ? "Refund column" : r.refund_source === "revenue" ? "Revenue column" : r.refund_source === "cost" ? "Cost column" : r.refund_source === "profit" ? "Profit column" : r.refund_source === "owner" ? "Typed by you" : "—"}</span>,
           },
           {
+            key: "recovery",
+            header: "Recoverable product cost",
+            cell: (r) => {
+              if (r.status === "imported") return <span className="text-sm text-text-secondary" data-testid={`refund-row-recovery-${r.row_number}`}>{recoveryAmountText(r.refund_recovery_recorded_minor ?? null, formatQar)}</span>;
+              if (r.decision === "skip") return dash;
+              return (
+                <div className="flex flex-col gap-1" data-testid={`refund-row-recovery-${r.row_number}`}>
+                  <span className="text-sm text-white">
+                    {r.refund_recovery_decided ? recoveryAmountText(r.refund_recovery_minor ?? null, formatQar) : "Needs your decision"}
+                  </span>
+                  {r.refund_recovery_file_minor !== null && r.refund_recovery_file_minor !== undefined ? <span className="text-xs text-text-muted">From the file: {formatQar(r.refund_recovery_file_minor)}</span> : null}
+                  {r.refund_recovery_problem ? <span className="text-xs text-error">{r.refund_recovery_problem}</span> : null}
+                </div>
+              );
+            },
+          },
+          {
             key: "target",
             header: "Recorded against",
             cell: (r) =>
@@ -485,6 +527,14 @@ export function RefundsSection({ batch, editable }: { batch: ImportBatch; editab
                       <summary className="inline-flex cursor-pointer select-none list-none items-center text-xs font-semibold text-accent hover:underline [&::-webkit-details-marker]:hidden">Where does it belong?…</summary>
                       <div className="mt-2">
                         <RefundLinkChooser batch={batch} row={r} view={view} />
+                      </div>
+                    </details>
+                  ) : null}
+                  {r.decision === "import" ? (
+                    <details data-testid={`refund-recovery-${r.row_number}`}>
+                      <summary className="inline-flex cursor-pointer select-none list-none items-center text-xs font-semibold text-accent hover:underline [&::-webkit-details-marker]:hidden">Recoverable product cost…</summary>
+                      <div className="mt-2">
+                        <RefundRecoveryForm batchId={id} row={r} view={view} />
                       </div>
                     </details>
                   ) : null}
@@ -620,7 +670,7 @@ export function ConfirmSection({ batch }: { batch: ImportBatch }) {
               The loyalty earning rate changed after this import was prepared, so it cannot be imported. Discard it and upload the file again.
             </p>
           ) : null}
-          <CommitImportForm batchId={batch.batch.id} figures={{ orders: t.orders, revenueMinor: t.revenue_minor, costMinor: t.cost_minor, points: t.points, refunds, refundMinor: t.refund_minor ?? 0 }} blocking={batch.blocking} />
+          <CommitImportForm batchId={batch.batch.id} figures={{ orders: t.orders, revenueMinor: t.revenue_minor, costMinor: t.cost_minor, points: t.points, refunds, refundMinor: t.refund_minor ?? 0, recoveredMinor: t.recovered_minor }} blocking={batch.blocking} />
         </>
       )}
       <div className="mt-6 border-t border-border pt-4">
@@ -659,7 +709,14 @@ export function ReportSection({ batch, report }: { batch: ImportBatch; report: I
           <Stat label="Refunds recorded" value={report.refunds ?? 0} hint={`${report.refunds_unallocated ?? 0} unallocated · confirmed, on the dates in the file`} tone="red" />
           <Stat label="Total refunds" value={<Money minor={report.refund_minor ?? 0} />} hint="Returned money, never sales revenue" tone="red" />
           <Stat label="Net revenue" value={<Money minor={report.net_revenue_minor ?? report.revenue_minor - (report.refund_minor ?? 0)} />} hint="Gross sales revenue minus refunds" />
-          <Stat label="Adjusted profit" value={<Money minor={report.profit_after_refunds_minor ?? report.profit_minor - (report.refund_minor ?? 0)} />} hint="Net revenue minus direct costs" />
+          <Stat label="Adjusted profit" value={<Money minor={report.profit_after_refunds_minor ?? report.profit_minor - (report.refund_minor ?? 0)} />} hint="Profit minus the refunds that count against it, plus the recovered product cost" />
+        </div>
+      ) : null}
+      {(report.refunds ?? 0) > 0 && report.recovered_minor !== undefined ? (
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="import-report-recovery">
+          <Stat label="Recovered product cost" value={<Money minor={report.recovered_minor} />} hint="Credited to the direct costs, in the month of each refund" />
+          <Stat label="Adjusted direct costs" value={<Money minor={report.adjusted_direct_costs_minor ?? report.cost_minor} />} hint="Recorded direct costs minus the recovered product cost" />
+          <Stat label="Profit reduction from refunds" value={<Money minor={report.profit_reduction_minor ?? 0} />} hint="Refunds counted against profit minus the recovered product cost" />
         </div>
       ) : null}
       <div className="mt-5 grid gap-4 lg:grid-cols-2">

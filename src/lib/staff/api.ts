@@ -11,7 +11,7 @@ import type {
 } from "./historical/types";
 import type { StagePayload, DbRow } from "./historical/payload";
 import type { CleanupPreview, CleanupResult, CleanupStatus } from "./synthetic-cleanup";
-import type { CustomerRefunds, OrderRefunds, RefundDetail, RefundFigures, RefundOverview, RefundPreview, RefundResult, RefundsPage, RefundSummary } from "./refund-types";
+import type { CustomerRefunds, OrderRefunds, RefundDetail, RefundFigures, RefundOverview, RefundPreview, RefundRecoveryResult, RefundResult, RefundsPage, RefundSummary } from "./refund-types";
 
 export interface NewOrderItem {
   kind: "component" | "build_service" | "delivery" | "discount" | "other";
@@ -89,7 +89,7 @@ export function staffApi(staff: VerifiedStaff) {
     histUnmergeGroup: (batchId: string, group: string) => call<string>("hist_unmerge_group", [batchId, group]),
     histSetGroupCustomer: (batchId: string, group: string, choice: "new" | "existing", customerId: string | null) =>
       call<string>("hist_set_group_customer", [batchId, group, choice, customerId]),
-    histResolveFlag: (batchId: string, flagKey: string, resolution: "keep_separate" | "import_anyway", note: string | null) =>
+    histResolveFlag: (batchId: string, flagKey: string, resolution: "keep_separate" | "import_anyway" | "verify_unallocated_recovery", note: string | null) =>
       call<string>("hist_resolve_flag", [batchId, flagKey, resolution, note]),
     histDiscardBatch: (batchId: string, reason: string) => call<string>("hist_discard_batch", [batchId, reason]),
     histCommitBatch: (batchId: string, confirmation: CommitConfirmation, dryRun: boolean) =>
@@ -237,14 +237,24 @@ export function staffApi(staff: VerifiedStaff) {
     createRefund: async (a: {
       orderId: string; scope: "full" | "partial"; items: readonly { item_id: string; quantity: number }[]; amountMinor: number | null; method: string; refundDate: string | null;
       reason: string; notes: string | null; reference: string | null; issued: boolean; loyalty: "apply" | "leave"; idempotencyKey: string; expectedActiveMinor: number;
+      /** The recoverable product cost, in minor units: an amount (0 included) or null for "not stated". Never defaulted from anything else. */
+      recoveryMinor: number | null;
     }): Promise<RefundResult> => {
       const { value, replayed } = await staffCallMeta<RefundResult>(staff, "create_refund", [
         a.orderId, a.scope, a.items.length ? JSON.stringify(a.items) : null, a.amountMinor, a.method, a.refundDate, a.reason, a.notes, a.reference, a.issued, a.loyalty, a.idempotencyKey, a.expectedActiveMinor,
+        a.recoveryMinor,
       ]);
       return { ...value, replayed: replayed || value.replayed === true };
     },
-    confirmRefund: async (refundId: string, issuedOn: string | null, method: string | null, reference: string | null, loyalty: string | null, idempotencyKey: string): Promise<RefundResult> => {
-      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "confirm_refund", [refundId, issuedOn, method, reference, loyalty, idempotencyKey]);
+    /** `recovery.set` false leaves the recovery proposed when the refund was recorded as it is; true states it now (an amount, 0, or null = not stated). */
+    confirmRefund: async (
+      refundId: string, issuedOn: string | null, method: string | null, reference: string | null, loyalty: string | null, recovery: { set: boolean; minor: number | null }, idempotencyKey: string,
+    ): Promise<RefundResult> => {
+      const { value, replayed } = await staffCallMeta<RefundResult>(staff, "confirm_refund", [refundId, issuedOn, method, reference, loyalty, recovery.set ? recovery.minor : null, recovery.set, idempotencyKey]);
+      return { ...value, replayed: replayed || value.replayed === true };
+    },
+    recordRefundRecovery: async (refundId: string, amountMinor: number, effectiveDate: string | null, note: string, idempotencyKey: string): Promise<RefundRecoveryResult> => {
+      const { value, replayed } = await staffCallMeta<RefundRecoveryResult>(staff, "record_refund_recovery", [refundId, amountMinor, effectiveDate, note, idempotencyKey]);
       return { ...value, replayed: replayed || value.replayed === true };
     },
     cancelRefund: async (refundId: string, reason: string, failed: boolean, idempotencyKey: string): Promise<RefundResult> => {
@@ -260,6 +270,8 @@ export function staffApi(staff: VerifiedStaff) {
       return { ...value, replayed: replayed || value.replayed === true };
     },
     allocateHistoricalRefund: (refundId: string, orderId: string, reason: string) => call<{ refund_id: string; refund_ref: string; order_id: string; order_ref: string }>("allocate_historical_refund", [refundId, orderId, reason]),
+    histSetRefundRecovery: (batchId: string, rowId: string, choice: "amount" | "not_stated", amountMinor: number | null) =>
+      call<{ row_id: string; batch_id: string; choice: string }>("hist_set_refund_recovery", [batchId, rowId, choice, amountMinor]),
     histSetRefundLink: (batchId: string, rowId: string, choice: "row" | "order" | "unallocated", linkRow: number | null, orderRef: string | null) =>
       call<{ row_id: string; batch_id: string; choice: string }>("hist_set_refund_link", [batchId, rowId, choice, linkRow, orderRef]),
   };

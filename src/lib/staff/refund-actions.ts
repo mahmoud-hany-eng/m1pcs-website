@@ -11,7 +11,8 @@ import { echoValues, type StaffFormState } from "./form-state";
 import { DENIED, failureState } from "./outcomes";
 import { StaffOperationError } from "./gateway";
 import { requireStaff, type StaffContext } from "./session";
-import { allocateRefundWork, cancelRefundWork, confirmRefundWork, correctRefundWork, createRefundWork, decideLoyaltyWork } from "./refund-work";
+import { allocateRefundWork, cancelRefundWork, confirmRefundWork, correctRefundWork, createRefundWork, decideLoyaltyWork, recordRecoveryWork } from "./refund-work";
+import { qatarToday } from "./format";
 import type { RefundPreview } from "./refund-types";
 import { isUuid } from "./validation";
 
@@ -38,6 +39,10 @@ export async function createRefundAction(_previous: StaffFormState, formData: Fo
 export async function confirmRefundAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const refundId = field(formData, "refund_id");
   return run(`/admin/refunds/${isUuid(refundId) ? refundId : ""}`, "refunds.manage", formData, ({ api }) => confirmRefundWork(api, formData, revalidatePath));
+}
+export async function recordRefundRecoveryAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const refundId = field(formData, "refund_id");
+  return run(`/admin/refunds/${isUuid(refundId) ? refundId : ""}`, "refunds.manage", formData, ({ api }) => recordRecoveryWork(api, formData, revalidatePath, qatarToday()));
 }
 export async function cancelRefundAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const refundId = field(formData, "refund_id");

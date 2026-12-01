@@ -7,6 +7,7 @@
  * figures the owner SAW, and the database refuses the commit if what it would do has changed since.
  */
 import type { StaffFieldErrors } from "../form-state";
+import { parseRecoveryAmount } from "../refunds";
 import { isUuid } from "../validation";
 import { CSV_LIMITS, decodeCsvBytes } from "./csv";
 import { inspectAttachment, MAX_ATTACHMENT_BYTES } from "./attachments";
@@ -105,11 +106,12 @@ export function parseCustomerChoice(form: FormData): { ok: true; choice: "new" |
   return { ok: false, errors: { choice: "Choose a new profile or an existing customer." } };
 }
 
-export function parseFlagResolution(form: FormData): { ok: true; key: string; resolution: "keep_separate" | "import_anyway"; note: string | null } | { ok: false; errors: StaffFieldErrors } {
+export type FlagResolution = "keep_separate" | "import_anyway" | "verify_unallocated_recovery";
+export function parseFlagResolution(form: FormData): { ok: true; key: string; resolution: FlagResolution; note: string | null } | { ok: false; errors: StaffFieldErrors } {
   const key = text(form, "flag_key", 120);
-  const resolution = text(form, "resolution", 20);
+  const resolution = text(form, "resolution", 40);
   if (!/^[A-Za-z0-9:_-]{3,120}$/.test(key)) return { ok: false, errors: { flag_key: "That item could not be found." } };
-  if (resolution !== "keep_separate" && resolution !== "import_anyway") return { ok: false, errors: { resolution: "Choose a decision." } };
+  if (resolution !== "keep_separate" && resolution !== "import_anyway" && resolution !== "verify_unallocated_recovery") return { ok: false, errors: { resolution: "Choose a decision." } };
   const note = text(form, "note", 300);
   return { ok: true, key, resolution, note: note || null };
 }
@@ -144,7 +146,10 @@ export function parseCommit(form: FormData): { ok: true; intent: CommitIntent; c
     refunds: digits("expected_refunds", 0),
     refund_minor: digits("expected_refund_minor", 0),
   };
-  if (Object.values(expected).some((n) => n < 0)) errors.expected = "The page is out of date. Reload it and review the import again.";
+  // The recovered product cost the owner SAW (only a page that shows it sends it). 0 is a real figure; absent means an older page.
+  const recoveredRaw = text(form, "expected_recovered_minor", 16);
+  const recovered = recoveredRaw === "" ? null : /^\d{1,13}$/.test(recoveredRaw) ? Number(recoveredRaw) : -1;
+  if (Object.values(expected).some((n) => n < 0) || (recovered !== null && recovered < 0)) errors.expected = "The page is out of date. Reload it and review the import again.";
   const hasSales = expected.orders !== 0;
   const hasRefunds = expected.refunds > 0;
   const dateIsCompletion = checked("attest_date");
@@ -172,7 +177,7 @@ export function parseCommit(form: FormData): { ok: true; intent: CommitIntent; c
         costs_complete: costs === "yes",
         ...(hasRefunds ? { refunds_returned: true } : {}),
       },
-      expected: hasRefunds ? expected : { orders: expected.orders, revenue_minor: expected.revenue_minor, cost_minor: expected.cost_minor, points: expected.points },
+      expected: hasRefunds ? { ...expected, ...(recovered !== null ? { recovered_minor: recovered } : {}) } : { orders: expected.orders, revenue_minor: expected.revenue_minor, cost_minor: expected.cost_minor, points: expected.points },
     },
   };
 }
@@ -224,6 +229,20 @@ export function parseRefundLink(form: FormData): { ok: true; choice: "row" | "or
   const order = /^order:([A-Za-z0-9-]{3,40})$/.exec(target);
   if (order) return { ok: true, choice: "order", row: null, orderRef: order[1] };
   return { ok: false, errors: { target: "Choose the sale this refund belongs to, or leave it unallocated." } };
+}
+
+/**
+ * The owner's decision about what product cost was recovered with a refund of the file: an amount (0 when nothing was recovered) or "not stated". Nothing is assumed
+ * from the refund amount or from the file's cost; an empty amount with the "amount" choice is an error, never a silent 0.
+ */
+export function parseRefundRecovery(form: FormData): { ok: true; choice: "amount" | "not_stated"; amountMinor: number | null } | { ok: false; errors: StaffFieldErrors } {
+  const choice = text(form, "choice", 12);
+  if (choice === "not_stated") return { ok: true, choice: "not_stated", amountMinor: null };
+  if (choice !== "amount") return { ok: false, errors: { choice: "Say what was recovered: an amount (0 when nothing was recovered) or not stated." } };
+  const amount = parseRecoveryAmount(text(form, "amount", 20));
+  if (!amount.ok) return { ok: false, errors: { amount: amount.error } };
+  if (amount.minor === null) return { ok: false, errors: { amount: "Enter the recoverable product cost in QAR, or 0 when nothing was recovered. To leave it out, choose Not stated." } };
+  return { ok: true, choice: "amount", amountMinor: amount.minor };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

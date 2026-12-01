@@ -33,6 +33,7 @@ import {
   parseItemLines,
   parseRefundCorrection,
   parseRefundLink,
+  parseRefundRecovery,
   parseRefundMapping,
   parseRowCorrection,
   parseUnavailableReason,
@@ -166,6 +167,28 @@ export async function setRefundLinkAction(_previous: StaffFormState, formData: F
   });
 }
 
+/** What product cost was recovered with a refund of the file. The owner's own decision: an amount (0 included) or not stated; the database checks it against the cost it lands on. */
+export async function setRefundRecoveryAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const batchId = idField(formData, "batch_id");
+  return run(importPath(batchId ?? ""), formData, async ({ api }) => {
+    const rowId = idField(formData, "row_id");
+    if (!batchId || !rowId) return NOT_FOUND;
+    const parsed = parseRefundRecovery(formData);
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    await api.histSetRefundRecovery(batchId, rowId, parsed.choice, parsed.amountMinor);
+    refresh(batchId);
+    return {
+      status: "success",
+      message:
+        parsed.choice === "not_stated"
+          ? "The recovered cost is left not stated: nothing is credited to the direct costs. You can record it later on the refund page."
+          : parsed.amountMinor === 0
+            ? "Recorded: nothing was recovered with this refund (0). The direct costs do not change."
+            : "The recovered cost was saved. It reduces the direct costs once the import is committed.",
+    };
+  });
+}
+
 export async function rowDecisionAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const batchId = idField(formData, "batch_id");
   return run(importPath(batchId ?? ""), formData, async ({ api }) => {
@@ -223,7 +246,15 @@ export async function resolveFlagAction(_previous: StaffFormState, formData: For
     if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
     await api.histResolveFlag(batchId, parsed.key, parsed.resolution, parsed.note);
     refresh(batchId);
-    return { status: "success", message: parsed.resolution === "keep_separate" ? "Kept as separate customers." : "Confirmed: this is a separate purchase." };
+    return {
+      status: "success",
+      message:
+        parsed.resolution === "keep_separate"
+          ? "Kept as separate customers."
+          : parsed.resolution === "verify_unallocated_recovery"
+            ? "Verified: the recovered cost of this refund reverses a direct cost that is in your reports. It is credited once, in the month of the refund."
+            : "Confirmed: this is a separate purchase.",
+    };
   });
 }
 

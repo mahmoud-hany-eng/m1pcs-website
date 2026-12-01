@@ -20,6 +20,7 @@ import {
   rowDecisionAction,
   setOrderItemsAction,
   setRefundLinkAction,
+  setRefundRecoveryAction,
   storeAttachmentAction,
   unmergeGroupAction,
   uploadImportAction,
@@ -28,6 +29,7 @@ import { ATTACHMENT_CLASSES, DATE_FORMAT_CHOICES, MAX_ITEM_LINES } from "@/lib/s
 import { formatFileSize } from "@/lib/staff/receipts";
 import { plainAmount } from "@/lib/staff/format";
 import { formatQar } from "@/lib/platform/money";
+import { RECOVERY_FIELD_LABEL, RECOVERY_ZERO_HELP } from "@/lib/staff/refunds";
 import type { StaffFormState } from "@/lib/staff/form-state";
 import type { ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
 import { Check, echoed, errorOf, Feedback, Field, Input, Select, Submit, useStaffForm, type Action } from "./forms";
@@ -254,6 +256,51 @@ export function RefundLinkForm({ batchId, rowId, candidates, current, view = "x"
   );
 }
 
+/**
+ * What product cost was recovered with a refund row. The owner decides, row by row: an amount (0 when nothing was recovered) or "not stated" (nothing is credited).
+ * The file's own value is only the starting point. Nothing is ever filled in from the refund amount or from the file's cost.
+ */
+export function RefundRecoveryForm({ batchId, row, view = "x" }: { batchId: string; row: ImportRow; view?: string }) {
+  const [state, action, pending] = useStaffForm(setRefundRecoveryAction);
+  const decided = row.refund_recovery_decided === true;
+  const startsAsAmount = row.refund_recovery_minor !== null && row.refund_recovery_minor !== undefined;
+  const [choice, setChoice] = useState<"amount" | "not_stated">(decided && !startsAsAmount ? "not_stated" : "amount");
+  const id = `rr-${row.id}-${view}`;
+  return (
+    <form action={action} noValidate className="flex flex-col gap-2" data-testid="refund-recovery-import-form">
+      <input type="hidden" name="batch_id" value={batchId} />
+      <input type="hidden" name="row_id" value={row.id} />
+      <Feedback state={state} />
+      <Field id={`${id}-c`} label="What was recovered?" error={errorOf(state, "choice")}>
+        <Select state={state} id={`${id}-c`} name="choice" value={choice} onChange={(e) => setChoice(e.target.value === "not_stated" ? "not_stated" : "amount")}>
+          <option value="amount">An amount (0 when nothing was recovered)</option>
+          <option value="not_stated">Not stated: credit nothing</option>
+        </Select>
+      </Field>
+      {choice === "amount" ? (
+        <Field id={`${id}-a`} label={RECOVERY_FIELD_LABEL} hint={RECOVERY_ZERO_HELP} error={errorOf(state, "amount")}>
+          <Input
+            state={state}
+            id={`${id}-a`}
+            name="amount"
+            inputMode="decimal"
+            maxLength={16}
+            autoComplete="off"
+            defaultValue={startsAsAmount ? plainAmount(row.refund_recovery_minor ?? 0) : ""}
+            placeholder="e.g. 170, or 0"
+            data-testid="refund-recovery-import-amount"
+          />
+        </Field>
+      ) : null}
+      <div>
+        <Submit pending={pending} tone="glass" pendingLabel="Saving…">
+          Save the recovered cost
+        </Submit>
+      </div>
+    </form>
+  );
+}
+
 export function RestoreRowForm({ batchId, rowId }: { batchId: string; rowId: string }) {
   const [state, action, pending] = useStaffForm(rowDecisionAction);
   return (
@@ -289,7 +336,7 @@ function DecisionButton({ action, hidden, label, tone = "glass", testId }: { act
   );
 }
 
-export function ResolveFlagForm({ batchId, flagKey, resolution, label, testId }: { batchId: string; flagKey: string; resolution: "keep_separate" | "import_anyway"; label: string; testId?: string }) {
+export function ResolveFlagForm({ batchId, flagKey, resolution, label, testId }: { batchId: string; flagKey: string; resolution: "keep_separate" | "import_anyway" | "verify_unallocated_recovery"; label: string; testId?: string }) {
   return <DecisionButton action={resolveFlagAction} hidden={{ batch_id: batchId, flag_key: flagKey, resolution }} label={label} testId={testId} />;
 }
 
@@ -365,6 +412,8 @@ export interface CommitFigures {
   points: number;
   refunds?: number;
   refundMinor?: number;
+  /** The recovered product cost the owner is looking at (0 is a figure). */
+  recoveredMinor?: number;
 }
 
 export function CommitImportForm({ batchId, figures, blocking }: { batchId: string; figures: CommitFigures; blocking: number }) {
@@ -384,6 +433,7 @@ export function CommitImportForm({ batchId, figures, blocking }: { batchId: stri
       <input type="hidden" name="expected_points" value={String(figures.points)} />
       {refunds > 0 ? <input type="hidden" name="expected_refunds" value={String(refunds)} /> : null}
       {refunds > 0 ? <input type="hidden" name="expected_refund_minor" value={String(refundMinor)} /> : null}
+      {refunds > 0 && figures.recoveredMinor !== undefined ? <input type="hidden" name="expected_recovered_minor" value={String(figures.recoveredMinor)} /> : null}
       <Feedback state={state} />
       {errorOf(state, "expected") ? (
         <p role="alert" className="text-sm text-error">

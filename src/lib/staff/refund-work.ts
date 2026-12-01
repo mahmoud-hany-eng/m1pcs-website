@@ -5,7 +5,7 @@
  */
 import type { StaffApi } from "./api";
 import type { StaffFormState } from "./form-state";
-import { NOT_A_TRANSFER, parseRefundConfirm, parseRefundCreate } from "./refunds";
+import { NOT_A_TRANSFER, parseRecoveryRecord, parseRefundConfirm, parseRefundCreate } from "./refunds";
 import { isUuid, parseIdempotencyKey, parseReason, STALE_FORM_MESSAGE } from "./validation";
 
 export type Revalidate = (path: string) => void;
@@ -43,6 +43,7 @@ export async function createRefundWork(api: Pick<StaffApi, "createRefund">, form
   const result = await api.createRefund({
     orderId: v.orderId, scope: v.scope, items: v.items, amountMinor: v.scope === "full" ? null : v.amountMinor, method: v.method, refundDate: v.refundDate,
     reason: v.reason, notes: v.notes, reference: v.reference, issued: v.issued, loyalty: v.loyalty, idempotencyKey, expectedActiveMinor: v.expectedActiveMinor,
+    recoveryMinor: v.recoveryMinor,
   });
   refreshOrderPages(revalidate, v.orderId);
   return { status: "success", message: refundRecordedMessage(result.refund_ref, result.status, result.replayed), href: `/admin/refunds/${result.refund_id}` };
@@ -54,12 +55,38 @@ export async function confirmRefundWork(api: Pick<StaffApi, "confirmRefund">, fo
   const idempotencyKey = parseIdempotencyKey(formData);
   if (!idempotencyKey) return { status: "error", message: STALE_FORM_MESSAGE };
   const v = parsed.value;
-  const result = await api.confirmRefund(v.refundId, v.issuedOn, v.method, v.reference, v.loyalty, idempotencyKey);
+  const result = await api.confirmRefund(v.refundId, v.issuedOn, v.method, v.reference, v.loyalty, v.recovery, idempotencyKey);
   refreshOrderPages(revalidate, null);
   revalidate(`/admin/refunds/${v.refundId}`);
   return {
     status: "success",
     message: result.replayed ? "This refund was already confirmed earlier, so nothing was changed." : `Refund ${result.refund_ref} confirmed: the money was returned, and it now counts in the reports.`,
+    href: `/admin/refunds/${v.refundId}`,
+  };
+}
+
+/** Recording (or correcting) the recoverable product cost of a pending or confirmed refund. 0 is an amount; the database checks it against the cost still recoverable, under a lock. */
+export async function recordRecoveryWork(
+  api: Pick<StaffApi, "recordRefundRecovery">,
+  formData: FormData,
+  revalidate: Revalidate,
+  today: string,
+): Promise<StaffFormState> {
+  const parsed = parseRecoveryRecord(formData, today);
+  if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+  const idempotencyKey = parseIdempotencyKey(formData);
+  if (!idempotencyKey) return { status: "error", message: STALE_FORM_MESSAGE };
+  const v = parsed.value;
+  const result = await api.recordRefundRecovery(v.refundId, v.amountMinor, v.effectiveDate, v.note, idempotencyKey);
+  refreshOrderPages(revalidate, null);
+  revalidate(`/admin/refunds/${v.refundId}`);
+  return {
+    status: "success",
+    message: result.replayed
+      ? "This recovered cost was already recorded earlier, so nothing was changed."
+      : result.status === "confirmed"
+        ? `Recoverable product cost recorded for refund ${result.refund_ref}. It now reduces the direct costs in the reports. The earlier figure stays in the refund's history.`
+        : `Recoverable product cost recorded as a proposal for refund ${result.refund_ref}. It counts for nothing until the refund is confirmed.`,
     href: `/admin/refunds/${v.refundId}`,
   };
 }

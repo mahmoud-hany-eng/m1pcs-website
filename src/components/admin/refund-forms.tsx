@@ -15,12 +15,16 @@ import {
   correctRefundAction,
   createRefundAction,
   decideRefundLoyaltyAction,
+  recordRefundRecoveryAction,
 } from "@/lib/staff/refund-actions";
-import { NOT_A_TRANSFER, REFUND_METHODS, refundImpactLines, refundMethodLabel } from "@/lib/staff/refunds";
-import type { OrderRefundStatus, RefundItemLine, RefundPreview } from "@/lib/staff/refund-types";
+import {
+  NOT_A_TRANSFER, RECOVERY_PENDING_NOTE, REFUND_METHODS, parseRecoveryAmount, projectOrderFinancials, recoveryImpactLines, refundImpactLines, refundMethodLabel,
+} from "@/lib/staff/refunds";
+import type { OrderRefundStatus, RecoveryHeadroom, RefundItemLine, RefundPreview } from "@/lib/staff/refund-types";
 import { parseQarToMinor } from "@/lib/platform/money";
 import { Check, Feedback, Field, Input, Select, Submit, errorOf, inputClass, useStaffForm } from "./forms";
 import { useIdempotencyKey } from "./use-idempotency-key";
+import { RecoveryField } from "./recovery-field";
 import { orderRefundLabel } from "@/lib/staff/refunds";
 
 const money = (minor: number | null | undefined): string => (minor === null || minor === undefined ? "—" : formatQar(minor));
@@ -56,6 +60,8 @@ export interface RefundFormProps {
   basis: "payments" | "historical_revenue" | null;
   items: RefundItemLine[];
   idempotencyKey: string;
+  /** What the order's recorded cost can still give back, from the page's first preview (the form then follows its own previews). */
+  initialRecovery?: RefundPreview["recovery"] | null;
 }
 
 export function RefundForm(p: RefundFormProps) {
@@ -66,6 +72,7 @@ export function RefundForm(p: RefundFormProps) {
   const [qty, setQty] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<"pending" | "issued">("pending");
   const [loyalty, setLoyalty] = useState<"apply" | "leave">("leave");
+  const [recoveryText, setRecoveryText] = useState("");
   const [preview, setPreview] = useState<RefundPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [, startPreview] = useTransition();
@@ -112,6 +119,10 @@ export function RefundForm(p: RefundFormProps) {
   const loyaltyPlan = preview?.loyalty ?? null;
   const showLoyalty = Boolean(loyaltyPlan?.applicable && (loyaltyPlan.proposed_points ?? 0) > 0);
   const dateDefault = todayQatar();
+  const recoveryContext = preview?.recovery ?? p.initialRecovery ?? null;
+  const recoveryParsed = parseRecoveryAmount(recoveryText);
+  const recoveryMinor = recoveryParsed.ok ? recoveryParsed.minor : null;
+  const projected = ready && recoveryContext ? projectOrderFinancials(recoveryContext.financials, amount, recoveryMinor, preview?.eligibility.revenue_effect === true) : null;
 
   return (
     <form action={action} className="flex flex-col gap-6" noValidate data-testid="refund-form">
@@ -257,6 +268,16 @@ export function RefundForm(p: RefundFormProps) {
       <Field id="rf-notes" label="Internal notes (optional)" hint="Staff only. Never shown to the customer." error={errorOf(state, "notes")}>
         <Input state={state} id="rf-notes" name="notes" maxLength={1000} autoComplete="off" />
       </Field>
+      <RecoveryField
+        state={state}
+        id="rf-recovery"
+        value={recoveryText}
+        onChange={setRecoveryText}
+        headroom={recoveryContext?.headroom}
+        allowed={recoveryContext?.allowed}
+        referenceMinor={scope === "partial" && selected.length > 0 ? (preview?.recovery?.item_cost_reference_minor ?? null) : null}
+        extraHint={status === "pending" ? RECOVERY_PENDING_NOTE : undefined}
+      />
 
       <section aria-label="What this will change" className="grid gap-4 lg:grid-cols-2" data-testid="refund-preview">
         <div className="flex flex-col gap-2 rounded-glass-sm border border-border bg-white/[0.025] p-4">
@@ -288,7 +309,22 @@ export function RefundForm(p: RefundFormProps) {
                 {refundImpactLines({ amountMinor: amount, revenueEffect: preview.eligibility.revenue_effect === true, format: formatQar }).map((l) => (
                   <li key={l}>{l}</li>
                 ))}
+                {recoveryImpactLines({ refundMinor: amount, recoveryMinor, revenueEffect: preview.eligibility.revenue_effect === true, confirmed: status === "issued", format: formatQar }).map((l) => (
+                  <li key={l} data-testid="refund-recovery-impact">{l}</li>
+                ))}
               </ul>
+              {projected ? (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border pt-2 text-sm text-text-secondary" data-testid="refund-projected">
+                  <dt>Net revenue afterwards</dt>
+                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-net">{money(projected.netRevenueMinor)}</dd>
+                  <dt>Direct costs afterwards</dt>
+                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-costs">{money(projected.adjustedCostsMinor)}</dd>
+                  <dt>Profit of this order afterwards</dt>
+                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-profit">{money(projected.adjustedProfitMinor)}</dd>
+                  <dt>Profit reduction from this refund</dt>
+                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-reduction">{money(projected.profitReductionMinor)}</dd>
+                </dl>
+              ) : null}
             </>
           ) : (
             <p className="text-sm text-text-muted">Choose what to refund and the effect appears here.</p>
@@ -348,15 +384,25 @@ export function RefundForm(p: RefundFormProps) {
 // ---------------------------------------------------------------------------------------------------------------
 // The refund page: confirm, cancel, correct, decide the points, tie to an order
 // ---------------------------------------------------------------------------------------------------------------
-export function ConfirmRefundForm({ refundId, idempotencyKey, defaultMethod, defaultReference, intent }: { refundId: string; idempotencyKey: string; defaultMethod: string; defaultReference: string | null; intent: "apply" | "leave" | null }) {
+export function ConfirmRefundForm({
+  refundId, idempotencyKey, defaultMethod, defaultReference, intent, recoveryInitial, headroom, revenueEffect,
+}: {
+  refundId: string; idempotencyKey: string; defaultMethod: string; defaultReference: string | null; intent: "apply" | "leave" | null;
+  /** The recoverable cost proposed when the refund was recorded, as the text the field starts with ("" = not stated). */
+  recoveryInitial: string;
+  headroom: RecoveryHeadroom | null;
+  revenueEffect: boolean;
+}) {
   const [state, action, pending] = useStaffForm(confirmRefundAction);
   const key = useIdempotencyKey(`refund-confirm:${refundId}`, idempotencyKey, "1", state);
+  const [recoveryText, setRecoveryText] = useState(recoveryInitial);
   const today = todayQatar();
   return (
     <form action={action} className="flex flex-col gap-4" noValidate data-testid="refund-confirm-form">
       <input type="hidden" name="refund_id" value={refundId} />
       <input type="hidden" name="idempotency_key" value={key} />
       <input type="hidden" name="loyalty" value={intent ?? ""} />
+      <input type="hidden" name="recovery_initial" value={recoveryInitial} />
       <Feedback state={state} />
       <div className="grid gap-4 sm:grid-cols-3">
         <Field id="cf-date" label="Date the money was returned" error={errorOf(state, "issued_on")}>
@@ -375,12 +421,56 @@ export function ConfirmRefundForm({ refundId, idempotencyKey, defaultMethod, def
           <Input state={state} id="cf-ref" name="reference" maxLength={120} autoComplete="off" defaultValue={defaultReference ?? ""} />
         </Field>
       </div>
+      <RecoveryField
+        state={state}
+        id="cf-recovery"
+        value={recoveryText}
+        onChange={setRecoveryText}
+        headroom={headroom}
+        allowed={revenueEffect}
+        extraHint="Confirm or correct the recovered cost now. It counts in the reports from the moment the refund is confirmed."
+      />
       <Check state={state} name="acknowledged" id="cf-ack">
         I confirm that this money has really been returned to the customer. Confirming it makes it count in the reports.
       </Check>
       <div>
         <Submit pending={pending} pendingLabel="Confirming…">
           Confirm refund
+        </Submit>
+      </div>
+    </form>
+  );
+}
+
+/** Record or correct the recoverable product cost of a pending or confirmed refund later (the product came back afterwards, or the first figure was wrong). */
+export function RecordRecoveryForm({
+  refundId, idempotencyKey, currentText, headroom, revenueEffect, confirmed, revision,
+}: {
+  refundId: string; idempotencyKey: string; currentText: string; headroom: RecoveryHeadroom | null; revenueEffect: boolean; confirmed: boolean; revision: number;
+}) {
+  const [state, action, pending] = useStaffForm(recordRefundRecoveryAction);
+  const key = useIdempotencyKey(`refund-recovery:${refundId}`, idempotencyKey, String(revision), state);
+  const [recoveryText, setRecoveryText] = useState(currentText);
+  const today = todayQatar();
+  return (
+    <form action={action} className="flex flex-col gap-4" noValidate data-testid="refund-recovery-form">
+      <input type="hidden" name="refund_id" value={refundId} />
+      <input type="hidden" name="idempotency_key" value={key} />
+      <Feedback state={state} />
+      <RecoveryField state={state} id="rr-recovery" value={recoveryText} onChange={setRecoveryText} headroom={headroom} allowed={revenueEffect} extraHint={confirmed ? undefined : RECOVERY_PENDING_NOTE} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        {confirmed ? (
+          <Field id="rr-date" label="Date of the recovery (optional)" hint="Empty = the refund's own date. Reports use this date, not the date of the sale." error={errorOf(state, "effective_date")}>
+            <Input state={state} id="rr-date" name="effective_date" type="date" max={today} />
+          </Field>
+        ) : null}
+        <Field id="rr-note" label="Why? (kept in the history)" error={errorOf(state, "note")}>
+          <Input state={state} id="rr-note" name="note" maxLength={500} autoComplete="off" placeholder="e.g. the product came back on 12 May" />
+        </Field>
+      </div>
+      <div>
+        <Submit pending={pending} pendingLabel="Saving…">
+          Save the recoverable product cost
         </Submit>
       </div>
     </form>

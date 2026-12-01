@@ -301,6 +301,24 @@ export function FinancialPerformance({ report, hidden }: { report: FinancialRepo
           </Figure>
         </div>
       ) : null}
+      {refunded && p.recovered_costs_minor !== undefined ? (
+        // The recoverable product cost: what came back of the direct cost of the refunded orders. Direct costs are reduced by it, so the profit is reduced only by
+        // the refund minus the recovery. A refund with no recovery stated credits nothing (never an assumed amount).
+        <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="fin-recovery-figures">
+          <Figure label="Recovered product cost" testId="fin-recovered-costs" hint={`${p.recoveries_count ?? 0} recovery${p.recoveries_count === 1 ? "" : " amounts"} on confirmed refunds, by recovery date${(p.recoveries_not_stated ?? 0) > 0 ? ` · ${p.recoveries_not_stated} refund${p.recoveries_not_stated === 1 ? "" : "s"} with none stated` : ""}`}>
+            <Money minor={p.recovered_costs_minor ?? 0} />
+          </Figure>
+          <Figure label="Adjusted direct cost" testId="fin-adjusted-costs" hint="Recorded direct cost minus the recovered product cost">
+            {p.adjusted_direct_costs_minor === null || p.adjusted_direct_costs_minor === undefined ? "—" : <Money minor={p.adjusted_direct_costs_minor} />}
+          </Figure>
+          <Figure label="Profit reduction from refunds" testId="fin-profit-reduction" hint="Refunds minus the recovered product cost">
+            <Money minor={p.profit_reduction_minor ?? 0} />
+          </Figure>
+          <Figure label="Recovery proposed" testId="fin-pending-recovery" hint="On pending refunds: counts once they are confirmed">
+            <Money minor={p.pending_recovery_minor ?? 0} />
+          </Figure>
+        </div>
+      ) : null}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-5" data-testid="fin-figures">
         <Figure label={refunded ? "Gross revenue (before refunds)" : "Net revenue"} testId="fin-net-revenue" hint="After discounts and loyalty credit">
           <Money minor={p.net_revenue_minor} />
@@ -397,13 +415,19 @@ export function FinancialPerformance({ report, hidden }: { report: FinancialRepo
                 ]
               : []),
             { key: "cost", header: "Direct cost", cell: (m) => (m.completed_orders === 0 ? "—" : <Money minor={m.recorded_cost_minor} />), align: "right" },
+            ...(refunded && p.recovered_costs_minor !== undefined
+              ? [
+                  { key: "recovered", header: "Recovered cost", cell: (m: FinancialBucket) => <Money minor={m.recovered_costs_minor ?? 0} />, align: "right" as const },
+                  { key: "adjcost", header: "Adjusted direct cost", cell: (m: FinancialBucket) => (m.completed_orders === 0 && (m.recovered_costs_minor ?? 0) === 0 ? "—" : m.adjusted_direct_costs_minor === null || m.adjusted_direct_costs_minor === undefined ? "—" : <Money minor={m.adjusted_direct_costs_minor} />), align: "right" as const },
+                ]
+              : []),
             { key: "profit", header: refunded ? "Order profit (after refunds)" : "Order profit", cell: (m) => (m.completed_orders === 0 ? "—" : <ProfitFigure minor={refunded ? (m.profit_after_refunds_minor ?? m.profit_minor) : m.profit_minor} provisional={m.profit_state === "provisional"} />), align: "right" },
             { key: "margin", header: "Margin", cell: (m) => (m.completed_orders === 0 ? "—" : marginText(refunded ? (m.margin_after_refunds_bps ?? m.margin_bps) : m.margin_bps)), align: "right" },
             { key: "costs", header: "Costs", cell: (m) => <CostMix bucket={m} /> },
           ]}
         />
         <p className="mt-3 text-xs text-text-muted" data-testid="fin-definitions">
-          Net revenue is the original order total less the owner-approved discount and the redeemed loyalty credit, taken when the order is completed. Order profit is net revenue less the direct costs recorded for that order. It is not the company&apos;s net profit: rent, salaries, advertising and other overheads are not included. A deposit is part of the order&apos;s revenue, never revenue of its own.
+          Net revenue is the original order total less the owner-approved discount and the redeemed loyalty credit, taken when the order is completed. Order profit is net revenue less the direct costs recorded for that order. When a refund comes with a recovered product cost, the refund reduces revenue, the recovery reduces direct cost, and profit falls only by the refund minus the recovery. It is not the company&apos;s net profit: rent, salaries, advertising and other overheads are not included. A deposit is part of the order&apos;s revenue, never revenue of its own.
         </p>
         {report.unrecognized_costs.open_orders_minor + report.unrecognized_costs.cancelled_orders_minor + report.unrecognized_costs.delivered_unverified_minor > 0 ? (
           <p className="mt-2 text-xs text-text-muted" data-testid="fin-unrecognized">

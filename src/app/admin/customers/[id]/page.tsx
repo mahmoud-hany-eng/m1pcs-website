@@ -11,7 +11,8 @@ import { isUuid } from "@/lib/staff/validation";
 import { requireStaff } from "@/lib/staff/session";
 import { settle } from "@/lib/staff/settle";
 import { RefundStatusBadge } from "@/components/admin/refund-panels";
-import { refundScopeLabel } from "@/lib/staff/refunds";
+import { recoveryAmountText, refundScopeLabel } from "@/lib/staff/refunds";
+import { formatQar } from "@/lib/platform/money";
 import { SYNTHETIC_CLEANUP_PERMISSION, isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
 import type { ClaimCodeRow, CustomerDetail } from "@/lib/staff/types";
 
@@ -166,6 +167,12 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                   <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Pending (not yet returned)</dt>
                   <dd className="text-white"><Money minor={refunds.value.pending_minor} /></dd>
                 </div>
+                {refunds.value.recovered_minor !== undefined ? (
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="text-[11px] font-semibold uppercase tracking-[0.14em] text-text-muted">Product cost recovered (staff only)</dt>
+                    <dd className="text-white" data-testid="customer-recovered"><Money minor={refunds.value.recovered_minor} /></dd>
+                  </div>
+                ) : null}
               </dl>
               <DataTable
                 rows={refunds.value.refunds}
@@ -177,6 +184,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
                   { key: "order", header: "Order", cell: (r) => r.order_ref },
                   { key: "kind", header: "Kind", cell: (r) => refundScopeLabel(r.scope) },
                   { key: "amount", header: "Amount", cell: (r) => <Money minor={r.amount_minor} />, align: "right" },
+                  { key: "recovery", header: "Recovered cost", cell: (r) => recoveryAmountText(r.recovery_minor ?? null, formatQar), align: "right" },
                   { key: "date", header: "Date", cell: (r) => formatDay(r.refund_date) },
                   { key: "state", header: "State", cell: (r) => <RefundStatusBadge status={r.status} />, hideOnCard: true },
                 ]}

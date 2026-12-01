@@ -177,12 +177,15 @@ const CALLS = {
   customer_refunds: "select admin.customer_refunds($1::uuid) as r",
   financial_report_net: "select admin.financial_report_net($1::integer, $2::integer) as r",
   refund_overview: "select admin.refund_overview($1::integer) as r",
-  create_refund: "with c as materialized (select admin.create_refund($1::uuid, $2::text, $3::jsonb, $4::bigint, $5::text, $6::date, $7::text, $8::text, $9::text, $10::boolean, $11::text, $12::text, $13::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
-  confirm_refund: "with c as materialized (select admin.confirm_refund($1::uuid, $2::date, $3::text, $4::text, $5::text, $6::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  create_refund: "with c as materialized (select admin.create_refund($1::uuid, $2::text, $3::jsonb, $4::bigint, $5::text, $6::date, $7::text, $8::text, $9::text, $10::boolean, $11::text, $12::text, $13::bigint, $14::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  confirm_refund: "with c as materialized (select admin.confirm_refund($1::uuid, $2::date, $3::text, $4::text, $5::text, $6::bigint, $7::boolean, $8::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   cancel_refund: "with c as materialized (select admin.cancel_refund($1::uuid, $2::text, $3::boolean, $4::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   correct_refund: "with c as materialized (select admin.correct_refund($1::uuid, $2::text, $3::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   decide_refund_loyalty: "with c as materialized (select admin.decide_refund_loyalty($1::uuid, $2::text, $3::text, $4::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   allocate_historical_refund: "select admin.allocate_historical_refund($1::uuid, $2::uuid, $3::text) as r",
+  // The recoverable product cost of a refund (PLAT-0011, cost recovery): recorded or corrected later (keyed), and decided on the import review screen. 0 is an amount; NULL is "not stated".
+  record_refund_recovery: "with c as materialized (select admin.record_refund_recovery($1::uuid, $2::bigint, $3::date, $4::text, $5::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  hist_set_refund_recovery: "select admin.hist_set_refund_recovery($1::uuid, $2::uuid, $3::text, $4::bigint) as r",
   hist_set_refund_link: "select admin.hist_set_refund_link($1::uuid, $2::uuid, $3::text, $4::integer, $5::text) as r",
   // SYNTHETIC DEV ONLY. These functions exist only in a database where supabase/dev-only/synthetic-cleanup/install.sql was run by hand (never a migration), and they refuse
   // unless the owner holds synthetic.cleanup, has the second factor, and the database's own marker is enabled. The two previews are read only (STABLE in the database).
@@ -207,6 +210,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "publish_tracking_update", "publish_tracking_correction", "set_order_fulfillment_type", "adopt_new_workflow", "retract_tracking_event", "record_payment", "reverse_payment", "set_policy",
   "add_order_receipt", "remove_order_receipt",
   "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "allocate_historical_refund", "hist_set_refund_link",
+  "record_refund_recovery", "hist_set_refund_recovery",
   // Reading a STAGED batch brings it up to date first (a purchase another batch imported meanwhile is skipped), so it is a write call.
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
@@ -217,7 +221,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_order", "create_order_priced", "create_order_costed", "record_payment", "add_order_cost", "edit_order_cost", "void_order_cost", "set_order_costs_complete",
-  "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty",
+  "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "record_refund_recovery",
 ]);
 export const isWriteCall = (name: StaffCallName): boolean => WRITE_CALLS.has(name);
 

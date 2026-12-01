@@ -59,6 +59,7 @@ export default async function IssueRefundPage({ params }: { params: Promise<{ id
             basis={e.basis}
             items={preview.items}
             idempotencyKey={randomUUID()}
+            initialRecovery={preview.recovery ?? null}
           />
         </Section>
       )}

@@ -47,6 +47,9 @@ export function formatDay(iso: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Qatar" }).format(date);
 }
 
+/** Today's calendar date in Asia/Qatar, as YYYY-MM-DD (UTC+3, no daylight saving). */
+export const qatarToday = (now: Date = new Date()): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Qatar" }).format(now);
+
 /** Staff may read a customer's phone number, but a list shows only what is needed to tell two people apart. */
 export function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);

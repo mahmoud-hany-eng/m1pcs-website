@@ -430,9 +430,12 @@ export function purchaseCanonical(p: { nameKey: string; phoneKey: string; happen
  * The text a REFUND row is identified by: who, when, how much and the reference the file gives, numbered by occurrence like a purchase. It is the same text the
  * database builds (private.hist_signatures / hist_refresh), so a re-upload of the same refund is recognised and is never recorded twice.
  */
-export function refundCanonical(p: { nameKey: string; phoneKey: string; happenedOn: string; refundMinor: number; reference: string | null }, occurrence: number): string {
+export function refundCanonical(p: { nameKey: string; phoneKey: string; happenedOn: string; refundMinor: number; reference: string | null; recoveryMinor?: number | null }, occurrence: number): string {
   const ref = (p.reference ?? "").trim();
-  return ["rf1", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(occurrence)].join("|");
+  // A file that does not state a recovery keeps the identity it always had (rf1), so a refund imported by an earlier release is recognised again. A file that states one
+  // (0 included) is rf2 with the amount in it.
+  if (p.recoveryMinor === null || p.recoveryMinor === undefined) return ["rf1", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(occurrence)].join("|");
+  return ["rf2", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(p.recoveryMinor), String(occurrence)].join("|");
 }
 
 export const fingerprintOf = (canonical: string): string => createHash("sha256").update(canonical, "utf8").digest("hex");

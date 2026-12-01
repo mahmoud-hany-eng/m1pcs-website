@@ -104,6 +104,9 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
           <div className="grid grid-cols-2 gap-3 sm:gap-4" data-testid="overview-financial">
             {np ? <Stat label="Gross revenue" value={<Money minor={np.sales_revenue_minor ?? fin.net_revenue_minor} />} hint="Sales completed in the year, after discounts and loyalty credit, before refunds" /> : null}
             {np ? <Stat label="Refunds" value={<Money minor={np.refunds_minor ?? 0} />} hint={`${np.refunds_count ?? 0} confirmed, by refund date${(np.pending_refunds_minor ?? 0) > 0 ? ` · ${formatQar(np.pending_refunds_minor ?? 0)} pending, not taken off` : ""}`} href="/admin/payments?tab=refunds" /> : null}
+            {np && np.recovered_costs_minor !== undefined && (np.recovered_costs_minor > 0 || (np.pending_recovery_minor ?? 0) > 0) ? (
+              <Stat label="Recovered product cost" value={<Money minor={np.recovered_costs_minor ?? 0} />} hint="Direct cost that came back with confirmed refunds; it reduces direct costs, so profit falls only by the refund minus this" />
+            ) : null}
             <Stat label="Total net revenue" value={<Money minor={np ? (np.net_revenue_after_refunds_minor ?? fin.net_revenue_minor) : fin.net_revenue_minor} />} hint={np ? "Gross revenue minus refunds" : "After discounts and loyalty credit"} tone="gold" />
             <Stat
               label="Total order profit"

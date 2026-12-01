@@ -40,6 +40,14 @@ export interface ImportTotals {
   gross_revenue_minor: number;
   net_revenue_minor: number;
   profit_after_refunds_minor: number;
+  // cost recovery (PLAT-0011): the recorded direct costs of the file's sales, what the owner has recovered on its refunds, and the profit the refunds really cost
+  original_costs_minor?: number;
+  recovered_minor?: number;
+  recoveries_stated?: number;
+  recoveries_not_stated?: number;
+  adjusted_direct_costs_minor?: number;
+  refunds_in_profit_minor?: number;
+  profit_reduction_minor?: number;
 }
 
 /** A thing the owner must look at: `error` blocks the import until decided, `warning`/`info` do not. */
@@ -93,6 +101,15 @@ export interface ImportRow {
   refund_remaining_minor: number | null;
   refund_ref: string | null;
   refund_allocation: "order" | "unallocated" | null;
+  // the recoverable product cost of a refund row (null = not stated; 0 is an amount)
+  refund_recovery_minor?: number | null;
+  refund_recovery_file_minor?: number | null;
+  refund_recovery_decided?: boolean;
+  refund_recovery_problem?: string | null;
+  refund_recovery_recognised_minor?: number | null;
+  refund_recovery_needs_verify?: boolean;
+  refund_recovery_verified?: boolean;
+  refund_recovery_recorded_minor?: number | null;
 }
 
 /** A sale a refund row could belong to (never linked on its own: the owner chooses). */
@@ -164,6 +181,10 @@ export interface ImportReport {
   gross_revenue_minor?: number;
   net_revenue_minor?: number;
   profit_after_refunds_minor?: number;
+  original_costs_minor?: number;
+  recovered_minor?: number;
+  adjusted_direct_costs_minor?: number;
+  profit_reduction_minor?: number;
   per_refund?: { row_number: number; refund_ref: string; order_ref: string | null; amount_minor: number; allocated: boolean }[];
   replayed?: boolean;
   dry_run?: boolean;
@@ -214,7 +235,7 @@ export interface StagedBatch {
 export interface CommitConfirmation {
   phrase: string;
   attest: { date_is_completion_date: boolean; revenue_is_final_payable: boolean; orders_fully_paid: boolean; costs_complete: boolean; refunds_returned?: boolean };
-  expected: { orders: number; revenue_minor: number; cost_minor: number; points: number; refunds?: number; refund_minor?: number };
+  expected: { orders: number; revenue_minor: number; cost_minor: number; points: number; refunds?: number; refund_minor?: number; recovered_minor?: number };
 }
 
 /** What a historical order is, for the owner's order page: where it came from, what was attested, which files it has. */
