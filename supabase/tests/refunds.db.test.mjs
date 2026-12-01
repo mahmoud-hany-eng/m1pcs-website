@@ -82,8 +82,7 @@ suite("refunds (PLAT-0011): real PostgreSQL, real migrations, real RLS", () => {
     if (costs !== null) addCost(id, cost({ amount_minor: costs }));
     return id;
   };
-  const today = () => scalar("select private.qatar_today()");
-  const create = (orderId, o = {}, who = AS.olivia) => {
+  const create = (orderId, o = {}) => {
     const a = {
       scope: "partial", items: null, amount: null, method: "bank_transfer", date: null, reason: "Customer returned one component", notes: null, reference: null,
       issued: false, loyalty: "leave", key: newKey("rf"), expected: undefined, ...o,

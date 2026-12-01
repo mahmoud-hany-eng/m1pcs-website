@@ -16,8 +16,8 @@ import { register } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
-import { AS, ID, startDatabase } from "./fixtures.mjs";
-import { lines, lit, makeHelpers, newKey, ONE, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
+import { AS, startDatabase } from "./fixtures.mjs";
+import { lines, lit, newKey, ONE, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
 import { ROOT } from "./support/browser.mjs";
 
 register("./support/alias-loader.mjs", import.meta.url);
@@ -56,7 +56,6 @@ const csvOf = (rows) =>
 
 suite("synthetic cleanup: refunds (PLAT-0011)", () => {
   let db;
-  let h;
   let TABLES = [];
   const made = {};
   const last = (out) => lines(out).pop() ?? "";
@@ -158,7 +157,6 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
   before(() => {
     db = startDatabase({ schedule: "confirmed" });
     seedIdempotencyFixtures(db, { probes: false });
-    h = makeHelpers(db);
     const installed = db.cluster.psql(`begin;\n${ATTEST}${sqlFile("install.sql")}\ncommit;`);
     assert.ok(installed.ok, installed.err);
     const enabled = db.cluster.psql(`begin;\n${sqlFile("enable.sql")}\ncommit;`);

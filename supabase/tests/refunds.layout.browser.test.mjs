@@ -7,7 +7,6 @@
 // fit the screen, are reachable and have comfortable targets; tables turn into cards on a phone; and (when M1_SCREENSHOT_DIR is set) screenshots are written for the
 // owner's visual review.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { join } from "node:path";
@@ -49,7 +48,6 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
   const scalar = (sql) => read(sql).trim();
   const commit = (script, who = AS.olivia) => db.commit(`${who}${script}`);
   const JC = (script) => JSON.parse(lines(commit(/;\s*$/.test(script) ? script : `${script};`)).pop());
-  const rewrite = (script) => db.commit(`set local session_replication_role = replica;\n${script}`);
   const api = () => ({
     ...refundApi((sql) => q(sql)),
     refund: async (id) => {

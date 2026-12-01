@@ -564,7 +564,6 @@ suite("the refund screens, rendered with the database's own answers (real functi
   // =================================================================================================================
   describe("the customer's own view of their refunds", () => {
     const DAVE = ID.alice;
-    let nav;
     const asAlice = AS.alice;
     const rows = (sql) => JSON.parse(read(`select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text from (${sql}) t`, asAlice));
     const client = (who) => ({
