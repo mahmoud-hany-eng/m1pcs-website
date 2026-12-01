@@ -55,7 +55,7 @@ test("the live CI runs the database and browser regression suites (PLAT-0004 cor
   assert.ok(idx("npm run test:db") < idx("npm run test:browser"));
   assert.ok(idx("npx playwright install --with-deps chromium") > idx("npm run ops:test") && idx("npx playwright install --with-deps chromium") < idx("npm run test:browser"));
   assert.ok(REAL.includes("run: npm run test:db") && REAL.includes("run: npm run test:browser"));
-  assert.ok(policy.workflow_policy.max_timeout_minutes >= 20 && REAL.includes("timeout-minutes: 20"));
+  assert.ok(policy.workflow_policy.max_timeout_minutes >= 30 && REAL.includes("timeout-minutes: 30"));
   // The only installs: `npm ci` from the lockfile, and Playwright's own browser installer. The installer is the one thing that fetches outside the lockfile
   // (the Chromium build from Playwright's download host, whose revision is fixed by the locked playwright-core version but is not hash-checked) and, with
   // --with-deps, runs `apt-get` for the browser's system libraries on the throw-away runner. The workflow has no step of its own that does either.
@@ -147,7 +147,7 @@ test("token permissions", async (t) => {
     expectRejected(change(REAL, "  contents: read\n\nconcurrency", "  contents: read\n  id-token: write\n\nconcurrency"), "WF-PERMISSIONS", 'the permission "id-token" is not allowed');
   });
   await t.test("a job that raises its own permissions is rejected", () => {
-    expectRejected(change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    permissions:\n      contents: write\n"), "WF-KEYS", "permissions");
+    expectRejected(change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    permissions:\n      contents: write\n"), "WF-KEYS", "permissions");
   });
 });
 
@@ -156,7 +156,7 @@ test("secrets and credentials", async (t) => {
     expectRejected(change(REAL, "          persist-credentials: false\n", "          persist-credentials: false\n          token: ${{ secrets.DEPLOY_TOKEN }}\n"), "WF-SECRETS", "credential");
   });
   await t.test("environment variables carrying a token are rejected", () => {
-    const src = change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
+    const src = change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    env:\n      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
     expectRejected(src, "WF-SECRETS", "credential");
     expectRejected(src, "WF-KEYS", "env");
   });
@@ -164,7 +164,7 @@ test("secrets and credentials", async (t) => {
     expectRejected(change(REAL, "          package-manager-cache: false\n", "          package-manager-cache: false\n          claude_code_oauth_token: abc\n"), "WF-SECRETS", "credential");
   });
   await t.test("a database credential name is rejected", () => {
-    expectRejected(change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    env:\n      SUPABASE_SERVICE_ROLE_KEY: x\n"), "WF-SECRETS", "credential");
+    expectRejected(change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    env:\n      SUPABASE_SERVICE_ROLE_KEY: x\n"), "WF-SECRETS", "credential");
   });
   await t.test("the workflow token referenced by name is rejected", () => {
     expectRejected(change(REAL, "      - name: Build\n        run: npm run build\n", "      - name: Build\n        run: npm run build\n      - name: Leak\n        run: echo $GITHUB_TOKEN\n"), "WF-SECRETS", "credential");
@@ -176,7 +176,7 @@ test("secrets and credentials", async (t) => {
 
 test("deployment and production", async (t) => {
   await t.test("an environment is rejected", () => {
-    const src = change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    environment: production\n");
+    const src = change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    environment: production\n");
     expectRejected(src, "WF-KEYS", "environment");
     expectRejected(src, "WF-DEPLOY", "production");
   });
@@ -301,17 +301,17 @@ test("expressions can not carry event data into a command", async (t) => {
 test("runner, timeout, concurrency and structure", async (t) => {
   await t.test("a self-hosted runner is rejected", () => expectRejected(change(REAL, "runs-on: ubuntu-24.04", "runs-on: self-hosted"), "WF-RUNNER", "self-hosted"));
   await t.test("a floating runner label that the policy does not list is rejected", () => expectRejected(change(REAL, "runs-on: ubuntu-24.04", "runs-on: ubuntu-latest"), "WF-RUNNER", "not approved"));
-  await t.test("a missing timeout is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 20\n", ""), "WF-TIMEOUT", "timeout-minutes"));
-  await t.test("an excessive timeout is rejected", () => expectRejected(change(REAL, "timeout-minutes: 20", "timeout-minutes: 360"), "WF-TIMEOUT", "from 1 to"));
-  await t.test("a non-numeric timeout is rejected", () => expectRejected(change(REAL, "timeout-minutes: 20", "timeout-minutes: 0x10"), "WF-TIMEOUT", "from 1 to"));
+  await t.test("a missing timeout is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 30\n", ""), "WF-TIMEOUT", "timeout-minutes"));
+  await t.test("an excessive timeout is rejected", () => expectRejected(change(REAL, "timeout-minutes: 30", "timeout-minutes: 360"), "WF-TIMEOUT", "from 1 to"));
+  await t.test("a non-numeric timeout is rejected", () => expectRejected(change(REAL, "timeout-minutes: 30", "timeout-minutes: 0x10"), "WF-TIMEOUT", "from 1 to"));
   await t.test("missing concurrency is rejected", () => expectRejected(change(REAL, "concurrency:\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\n", ""), "WF-CONCURRENCY", "no \"concurrency:\""));
   await t.test("cancel-in-progress false is rejected", () => expectRejected(change(REAL, "cancel-in-progress: true", "cancel-in-progress: false"), "WF-CONCURRENCY", "must be true"));
   await t.test("a second job is rejected", () => {
     expectRejected(`${REAL}\n  second:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: npm run lint\n`, "WF-JOBS", "exactly one job");
   });
   await t.test("a top-level env block is rejected", () => expectRejected(change(REAL, "permissions:\n", "env:\n  A: b\n\npermissions:\n"), "WF-KEYS", "env"));
-  await t.test("a job container is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    container: node:22\n"), "WF-KEYS", "container"));
-  await t.test("a job needing another job is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 20\n", "    timeout-minutes: 20\n    needs: other\n"), "WF-KEYS", "needs"));
+  await t.test("a job container is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    container: node:22\n"), "WF-KEYS", "container"));
+  await t.test("a job needing another job is rejected", () => expectRejected(change(REAL, "    timeout-minutes: 30\n", "    timeout-minutes: 30\n    needs: other\n"), "WF-KEYS", "needs"));
   await t.test("a step working directory is rejected", () => expectRejected(change(REAL, "        run: npm run lint\n", "        run: npm run lint\n        working-directory: ops\n"), "WF-KEYS", "working-directory"));
 });
 

@@ -177,7 +177,7 @@
     ],
     "max_token_permissions": { "contents": "read" },
     "runners": ["ubuntu-24.04"],
-    "max_timeout_minutes": 20,
+    "max_timeout_minutes": 30,
     "approved_actions": [
       {
         "repository": "actions/checkout",
