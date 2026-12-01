@@ -21,7 +21,9 @@ export async function loadOrders() {
   return account().orders ?? [];
 }
 export async function loadOrderDetail(_supabase, ref) {
-  return account().detail?.[ref] ?? null;
+  // The real loader always answers a `refunds` list (empty when the order has none); a test that is not about refunds need not install one.
+  const detail = account().detail?.[ref];
+  return detail ? { refunds: [], ...detail } : null;
 }
 export async function loadPayments() {
   return account().payments ?? [];
