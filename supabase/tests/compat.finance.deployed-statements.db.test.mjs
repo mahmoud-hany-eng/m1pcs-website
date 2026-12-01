@@ -52,6 +52,9 @@ const NEW_STATEMENTS = [
   "list_customers_page",
   // the synthetic test-data cleanup (DEV only; supabase/dev-only/synthetic-cleanup, not a migration; earlier websites never call it)
   "synthetic_batch_delete", "synthetic_batch_preview", "synthetic_customer_delete", "synthetic_customer_preview", "synthetic_selection_delete", "synthetic_selection_preview", "synthetic_status",
+  // the refund-management release (20261201120000 / 20261201120100, PLAT-0011): the owner's refunds, the net reports and the refund rows of the import; earlier websites never call them
+  "allocate_historical_refund", "cancel_refund", "confirm_refund", "correct_refund", "create_refund", "customer_refunds", "decide_refund_loyalty", "financial_report_net",
+  "get_order_refunds", "get_refund", "hist_set_refund_link", "list_refunds", "refund_overview", "refund_preview", "refund_summaries",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);
