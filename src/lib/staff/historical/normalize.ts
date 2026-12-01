@@ -432,10 +432,9 @@ export function purchaseCanonical(p: { nameKey: string; phoneKey: string; happen
  */
 export function refundCanonical(p: { nameKey: string; phoneKey: string; happenedOn: string; refundMinor: number; reference: string | null; recoveryMinor?: number | null }, occurrence: number): string {
   const ref = (p.reference ?? "").trim();
-  // A file that does not state a recovery keeps the identity it always had (rf1), so a refund imported by an earlier release is recognised again. A file that states one
-  // (0 included) is rf2 with the amount in it.
-  if (p.recoveryMinor === null || p.recoveryMinor === undefined) return ["rf1", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(occurrence)].join("|");
-  return ["rf2", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(p.recoveryMinor), String(occurrence)].join("|");
+  // The identity does NOT depend on the recovered cost: adding or changing a recovery on a refund that was already imported must never make it look like another refund.
+  // (recoveryMinor is accepted for callers that still pass it and is deliberately ignored.)
+  return ["rf1", p.nameKey, p.phoneKey, p.happenedOn, String(p.refundMinor), ref === "" ? "-" : ref, String(occurrence)].join("|");
 }
 
 export const fingerprintOf = (canonical: string): string => createHash("sha256").update(canonical, "utf8").digest("hex");

@@ -340,14 +340,38 @@ suite("the recoverable product cost on the historical import: real PostgreSQL, r
       const dup = got.rows.find((r) => r.kind === "refund");
       assert.equal(dup.status, "skipped");
       assert.match(dup.skip_reason, /already imported/);
-      // 3. the same refund, this time with no recovery in the file (a different identity): it looks like a record that exists, and the owner must decide
+      // 3. the same refund, this time with no recovery in the file: the SAME identity, so it is skipped as already imported (the recovery never decides identity)
       const noRecovery = stage(csvOf([["R", a.name, a.phone, "2025-08-05", "220", "", ""]]));
       got = get(noRecovery.batch_id);
-      const flag = flagsOf(got, "possible_duplicate_refund")[0];
-      assert.ok(flag, "the same amount, a date within three days and the same customer");
-      assert.equal(flag.severity, "error");
-      assert.ok(got.blocking >= 1);
+      const same = got.rows.find((r) => r.kind === "refund");
+      assert.equal(same.status, "skipped");
+      assert.match(same.skip_reason, /already imported/);
       assert.equal(Number(scalar("select count(*) from public.order_refunds")), refundsBefore, "nothing was recorded twice");
+    });
+
+    it("adding or changing a recovery on a refund that was already imported creates no second refund; the owner is told, and separate identical refunds stay separate", () => {
+      const { id, a, got: first } = saleAndRefund("2025-09-01", "2025-09-05", "220", "");
+      setRecovery(id, rowOf(first, 3).id, "not_stated");
+      J(commit(commitCall(id, confirmFor(get(id)))));
+      const before = Number(scalar("select count(*) from public.order_refunds"));
+      // the same refund, now with a recovery the first file did not state
+      const later = stage(csvOf([["R", a.name, a.phone, "2025-09-05", "220", "", "170"]]));
+      let got = get(later.batch_id);
+      const row = got.rows.find((r) => r.kind === "refund");
+      assert.equal(row.status, "skipped");
+      assert.match(row.skip_reason, /already imported/);
+      const warn = got.flags.find((f) => f.kind === "already_imported" && f.severity === "warning" && /recorded recovery is not stated/.test(f.message));
+      assert.ok(warn, "a differing recovery is reported, never applied silently");
+      assert.match(warn.message, /170\.00/);
+      assert.equal(got.blocking, 0);
+      const noRef = got.flags.find((f) => f.kind === "already_imported" && /no reference/.test(f.message));
+      assert.ok(noRef, "a match that rests on customer, date and amount alone is flagged as ambiguous");
+      assert.equal(Number(scalar("select count(*) from public.order_refunds")), before);
+      // two identical refund lines in ONE file are two refunds, never merged
+      const c = person();
+      const two = stage(csvOf([["P", c.name, c.phone, "2025-09-10", "3000", "2000"], ["R", c.name, c.phone, "2025-09-12", "100", "", "0"], ["R", c.name, c.phone, "2025-09-12", "100", "", "0"]]));
+      got = get(two.batch_id);
+      assert.equal(got.rows.filter((r) => r.kind === "refund" && r.status !== "skipped").length, 2);
     });
   });
 });

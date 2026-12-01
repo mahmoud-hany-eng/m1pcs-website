@@ -46,7 +46,7 @@ suite("the rollback of the cost-recovery release, rehearsed", () => {
 
   before(() => {
     beforeDb = startDatabase({ schedule: "confirmed", before: "20261202120000_refund_recovery_schema.sql" });
-    afterDb = startDatabase({ schedule: "confirmed" });
+    afterDb = startDatabase({ schedule: "confirmed", before: "20261203120000_refund_identity_without_recovery.sql" });
     for (const db of [beforeDb, afterDb]) seedIdempotencyFixtures(db, { probes: false });
   });
   after(() => {

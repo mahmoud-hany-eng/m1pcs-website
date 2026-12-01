@@ -222,14 +222,14 @@ describe("the recoverable product cost column of a refund row", { skip }, () => 
     assert.ok(codes(sale).includes("recovery_ignored"));
   });
 
-  test("the identity of a refund row: no recovery in the file keeps the old identity (rf1); a stated one (0 too) is another (rf2), so a re-upload is recognised either way", () => {
+  test("the identity of a refund row does not depend on the recovery: blank, 0 and a stated amount are all the same refund (rf1), so adding a recovery later can never make another refund", () => {
     const a = row("220", "");
     const b = row("220", "0");
     const c = row("220", "170");
     assert.match(n.refundCanonical({ nameKey: "alicetester", phoneKey: "97455550001", happenedOn: "2026-11-10", refundMinor: 22000, reference: null }, 1), /^rf1\|/);
-    assert.match(n.refundCanonical({ nameKey: "alicetester", phoneKey: "97455550001", happenedOn: "2026-11-10", refundMinor: 22000, reference: null, recoveryMinor: 0 }, 1), /^rf2\|.*\|0\|1$/);
-    assert.notEqual(a.fingerprint, b.fingerprint);
-    assert.notEqual(b.fingerprint, c.fingerprint);
+    assert.match(n.refundCanonical({ nameKey: "alicetester", phoneKey: "97455550001", happenedOn: "2026-11-10", refundMinor: 22000, reference: null, recoveryMinor: 0 }, 1), /^rf1\|alicetester\|97455550001\|2026-11-10\|22000\|-\|1$/);
+    assert.equal(a.fingerprint, b.fingerprint);
+    assert.equal(b.fingerprint, c.fingerprint);
     assert.equal(row("220", "170").fingerprint, c.fingerprint, "the same row gives the same identity");
     const payload = pl.toDbRow(c);
     assert.equal(payload.recovery_minor, 17000);
