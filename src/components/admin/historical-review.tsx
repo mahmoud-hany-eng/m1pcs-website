@@ -480,6 +480,14 @@ export function RefundsSection({ batch, editable }: { batch: ImportBatch; editab
             cell: (r, view) =>
               !editable || r.status === "imported" ? null : (
                 <div className="flex flex-col gap-2">
+                  {r.decision === "import" && batch.refund_candidates.some((c) => c.row_id === r.id) ? (
+                    <details data-testid={`refund-link-${r.row_number}`}>
+                      <summary className="inline-flex cursor-pointer select-none list-none items-center text-xs font-semibold text-accent hover:underline [&::-webkit-details-marker]:hidden">Where does it belong?…</summary>
+                      <div className="mt-2">
+                        <RefundLinkChooser batch={batch} row={r} />
+                      </div>
+                    </details>
+                  ) : null}
                   {r.decision === "import" ? <CorrectRefundRowForm batchId={id} row={r} view={view} /> : null}
                   {r.decision === "import" ? <SkipRowForm batchId={id} rowId={r.id} view={view} /> : r.skip_reason?.startsWith("already imported") ? null : <RestoreRowForm batchId={id} rowId={r.id} />}
                 </div>
