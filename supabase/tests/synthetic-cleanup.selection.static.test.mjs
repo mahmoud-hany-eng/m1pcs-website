@@ -48,11 +48,15 @@ describe("the new database functions are DEV-only like the rest", () => {
     }
   });
 
-  it("the registry is still the same 36 tables; the import tables learned only a partial removal (by orders and by customers), never a table name that is not already there", () => {
+  it("the registry is the original 36 tables plus the six REFUND tables (PLAT-0011) and nothing else; the import tables learned only a partial removal (by orders and by customers)", () => {
     const registry = /create or replace function private\.synthetic_registry\(\)[\s\S]*?\n\$\$;/.exec(install)[0];
     const tables = [...registry.matchAll(/\(\d+, '((?:public|private)\.[a-z_]+)'/g)].map((m) => m[1]);
-    assert.equal(tables.length, 36);
-    assert.equal(new Set(tables).size, 36);
+    assert.equal(tables.length, 42);
+    assert.equal(new Set(tables).size, 42);
+    // the six additions are exactly the refund tables; every other table is one of the original 36
+    const REFUND_TABLES = ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "public.order_refunds"];
+    for (const t of REFUND_TABLES) assert.ok(tables.includes(t), t);
+    assert.equal(tables.filter((t) => !REFUND_TABLES.includes(t)).length, 36);
     for (const name of ["historical_orders", "historical_import_attachments", "historical_import_rows", "historical_import_groups", "historical_customers"]) {
       const row = new RegExp(`'private\\.${name}'[^\\n]*(?:\\n[^\\n]*)?`).exec(registry)[0];
       assert.match(row, /batch_id = \$4 or /, `${name}: the whole-import rule is unchanged and still first`);

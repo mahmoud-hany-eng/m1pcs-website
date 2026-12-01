@@ -1206,7 +1206,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       assert.equal(entry.entity_id, P.wanda);
       assert.equal(entry.actor, ID.olivia, "the owner who did it");
       assert.deepEqual(Object.keys(entry.details).sort(), [
-        "accounts_deleted", "cost_minor", "customers_deleted", "customers_kept", "fingerprint", "kind", "orders", "points_removed", "profit_minor", "revenue_minor", "rows_deleted", "tables",
+        "accounts_deleted", "cost_minor", "customers_deleted", "customers_kept", "fingerprint", "kind", "net_revenue_minor", "orders", "points_removed", "profit_minor", "refunds", "refunds_minor", "revenue_minor", "rows_deleted", "tables",
       ]);
       assert.doesNotMatch(JSON.stringify(entry), /Wanda|Webster|wanda|\+9745555|@/, "no name, phone number or address in the evidence");
     });

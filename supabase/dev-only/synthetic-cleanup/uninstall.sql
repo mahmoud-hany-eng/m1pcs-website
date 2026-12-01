@@ -19,6 +19,7 @@ drop function if exists private.synthetic_mask_email(text);
 drop function if exists private.synthetic_uuids(jsonb, text[]);
 drop function if exists private.synthetic_trigger_state();
 drop function if exists private.synthetic_orphan_counts();
+drop function if exists private.synthetic_refund_summary(uuid[]);
 drop function if exists private.synthetic_remainder_digest(uuid[], uuid[], uuid[], uuid, uuid[]);
 drop function if exists private.synthetic_unrelated_digest(uuid[], uuid[], uuid[]);
 drop function if exists private.synthetic_financials(uuid[], uuid[]);

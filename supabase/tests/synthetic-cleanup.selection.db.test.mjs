@@ -274,7 +274,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
 
   // ===================================================================================================================
   describe("A. installation", () => {
-    it("the selection functions exist with the right privileges; the status says they exist; the registry is the same 36 tables (only the import predicates learned a partial removal)", () => {
+    it("the selection functions exist with the right privileges; the status says they exist; the registry is the original 36 tables plus the six refund tables (the import predicates learned a partial removal)", () => {
       for (const f of ["admin.synthetic_selection_preview(uuid[], uuid[])", "admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)"]) {
         assert.equal(scalar(`select has_function_privilege('anon', '${f}', 'execute')`), "f", f);
         assert.equal(scalar(`select has_function_privilege('service_role', '${f}', 'execute')`), "f", f);
@@ -284,7 +284,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_preview(uuid[], uuid[])'::regprocedure`), "s", "a preview can never write");
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)'::regprocedure`), "v");
       assert.equal(scalar(`select (admin.synthetic_cleanup_status() ->> 'selection')`, AS.olivia), "true");
-      assert.equal(count(`select count(*) from private.synthetic_registry()`), 36);
+      assert.equal(count(`select count(*) from private.synthetic_registry()`), 42);
     });
 
     it("the helper functions are closed to every API role", () => {
@@ -1051,7 +1051,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
         assert.ok(!text.includes(personal), `the audit entry does not contain ${personal}`);
       }
       assert.ok(Array.isArray(o.row.details.imports), "which imports were touched is recorded by id and counts");
-      assert.deepEqual(Object.keys(o.row.details.imports[0]).sort(), ["batch_id", "customers_remaining", "customers_removed", "groups_removed", "orders_remaining", "orders_removed", "rows_remaining", "rows_removed", "status"]);
+      assert.deepEqual(Object.keys(o.row.details.imports[0]).sort(), ["batch_id", "customers_remaining", "customers_removed", "groups_removed", "orders_remaining", "orders_removed", "refunds_remaining", "refunds_removed", "rows_remaining", "rows_removed", "status"]);
       assert.equal(o.row.details.orders_selected, 2);
       assert.equal(o.row.details.customers_selected, 1);
     });

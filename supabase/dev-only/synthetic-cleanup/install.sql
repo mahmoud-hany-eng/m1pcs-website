@@ -29,6 +29,11 @@
 --        the guards put back and proven put back, then a full verification (deleted exactly what the preview said, nothing orphaned,
 --        every unrelated record and balance unchanged, reporting totals consistent). Any failure rolls everything back.
 --
+-- Refunds (PLAT-0011): a refund belongs to its order and goes with it (a selected order, a deleted customer's orders, an imported order of a removed batch). An
+-- UNALLOCATED historical refund (no order, no customer) is removed only with the import batch it came from, by its provenance, never with a customer or an
+-- order. A refund's own loyalty adjustment goes with the refund, so its points are never taken twice and never left behind. A staged import row that still
+-- points at an order being deleted blocks the removal with that explanation. Everything unrelated stays exactly as it was (digests, before and after).
+--
 -- Not covered by the transaction (said plainly): sign-in tokens already issued stay valid until they expire (they name a user that no longer exists and
 -- reach nothing); the platform's schema-cache notification (NOTIFY) fires on commit; sequences (customer codes, audit ids) keep counting. Files are NOT stored
 -- outside the database (the project has no storage objects): receipts and import attachments are rows, deleted with their order or batch.
@@ -104,7 +109,9 @@ revoke all on function private.synthetic_cleanup_guard() from public;
 -- 4. The registry: EVERY table the cleanup may delete from, in deletion order (children before parents), with the exact rows it takes.
 --    One list serves the count, the fingerprint, the delete and the dependency checks, so they can never disagree.
 --      $1 customers being deleted   $2 orders being deleted   $3 sign-in accounts being deleted   $4 import batch being deleted (or null)
---      $5 loyalty entries that belong to the import (its awards); for a single customer, that customer's own entries.
+--      $5 loyalty entries that belong to the import (its awards); for a single customer, that customer's own entries. It ALSO carries the ids of the REFUNDS being
+--         deleted (and, as loyalty entries, the points adjustments those refunds made): the ids are random uuids of different tables, so an id can only ever match a
+--         row of its own table. The refunds are planned once, before anything is deleted, because the refund import provenance that names them is itself deleted first.
 --    A loyalty entry is selected ONLY by its owner (customer_id) or by the plan ($5: an award of the import, or an entry that belongs to a deleted order of a
 --    profile that stays), never merely because it points at a selected order: an entry of ANOTHER customer that refers to a selected order is an outside
 --    reference and blocks the cleanup.
@@ -121,9 +128,14 @@ set search_path = ''
 as $$
   select * from (values
     (10, 'private.idempotency_keys',               'Saved request keys of these records',
-         'result_id = any($1) or result_id = any($2) or result_id in (select id from public.payments where order_id = any($2)) or result_id in (select id from public.loyalty_ledger where customer_id = any($1) or id = any($5))'),
+         'result_id = any($1) or result_id = any($2) or result_id = any($5) or result_id in (select id from public.payments where order_id = any($2)) or result_id in (select id from public.loyalty_ledger where customer_id = any($1) or id = any($5))'),
     (20, 'private.payment_details',                'Payment details (internal reference and notes)', 'payment_id in (select id from public.payments where order_id = any($2))'),
     (21, 'public.payments',                        'Payments', 'order_id = any($2)'),
+    (22, 'public.order_refund_items',              'Refund items', 'refund_id = any($5)'),
+    (23, 'private.refund_loyalty',                 'Refund loyalty decisions', 'refund_id = any($5)'),
+    (24, 'private.order_refund_events',            'Refund history', 'refund_id = any($5)'),
+    (25, 'private.order_refund_details',           'Refund reasons and notes (internal)', 'refund_id = any($5)'),
+    (26, 'private.refund_import_provenance',       'Refund import provenance', 'refund_id = any($5) or batch_id = $4'),
     (30, 'private.order_item_costs',               'Item costs (supplier, internal)', 'item_id in (select id from public.order_items where order_id = any($2))'),
     (31, 'public.order_items',                     'Order items', 'order_id = any($2)'),
     (40, 'private.order_receipts',                 'Receipts (files stored in the database)', 'order_id = any($2)'),
@@ -146,9 +158,10 @@ as $$
          'batch_id = $4 or row_id in (select id from private.historical_import_rows where order_id = any($2) or group_id in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1))))'),
     (71, 'private.historical_import_resolutions',  'Import decisions', 'batch_id = $4'),
     (72, 'private.historical_import_rows',         'Import rows',
-         'batch_id = $4 or order_id = any($2) or group_id in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1)))'),
+         'batch_id = $4 or order_id = any($2) or refund_id = any($5) or group_id in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1)))'),
     (73, 'private.historical_import_groups',       'Import customer groups', 'batch_id = $4 or customer_id = any($1) or existing_customer_id = any($1) or merged_into in (select id from private.historical_import_groups where customer_id = any($1) or existing_customer_id = any($1))'),
     (74, 'private.historical_customers',           'Import customer provenance', 'batch_id = $4 or customer_id = any($1)'),
+    (75, 'public.order_refunds',                   'Refunds', 'id = any($5)'),
     (80, 'public.orders',                          'Orders', 'id = any($2)'),
     (81, 'public.quotation_lines',                 'Quotation lines', 'quotation_id in (select id from public.quotations where customer_id = any($1))'),
     (82, 'private.quotation_internal',             'Quotation internal data', 'quotation_id in (select id from public.quotations where customer_id = any($1))'),
@@ -319,7 +332,22 @@ as $$
     'loyalty_entries',            (select count(*) from public.loyalty_ledger l where l.id = any(p_ledger)),
     'loyalty_points_net',         (select coalesce(sum(l.points), 0) from public.loyalty_ledger l where l.id = any(p_ledger)),
     'loyalty_points_awarded',     (select coalesce(sum(l.points), 0) from public.loyalty_ledger l where l.id = any(p_ledger) and l.points > 0),
-    'loyalty_points_deducted',    (select coalesce(sum(l.points), 0) from public.loyalty_ledger l where l.id = any(p_ledger) and l.points < 0)
+    'loyalty_points_deducted',    (select coalesce(sum(l.points), 0) from public.loyalty_ledger l where l.id = any(p_ledger) and l.points < 0),
+    -- refunds (their ids travel in p_ledger, see the registry): every figure is a count or a sum, so "after = before - removed" holds key by key; net revenue and profit
+    -- after refunds are differences of sums
+    'refund_rows',                (select count(*) from public.order_refunds r where r.id = any(p_ledger)),
+    'refunds_confirmed_minor',    (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed'),
+    'refunds_pending_minor',      (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'pending'),
+    'refunds_unallocated_minor',  (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed' and r.allocation = 'unallocated'),
+    'refunds_revenue_minor',      (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed' and r.revenue_effect),
+    'net_revenue_minor',          (select coalesce(sum(c.net_revenue_minor), 0) from private.order_completions c where c.order_id = any(p_orders))
+                                  - (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed' and r.revenue_effect),
+    'profit_after_refunds_minor', (select coalesce(sum(c.net_revenue_minor), 0) from private.order_completions c where c.order_id = any(p_orders))
+                                  - (select coalesce(sum(r.actual_minor + r.estimated_minor), 0) from private.order_cost_rollup() r
+                                     where r.order_id = any(p_orders) and exists (select 1 from private.order_completions c where c.order_id = r.order_id))
+                                  - (select coalesce(sum(rf.amount_minor), 0) from public.order_refunds rf
+                                     where rf.id = any(p_ledger) and rf.status = 'confirmed' and rf.revenue_effect and rf.allocation = 'order'
+                                       and exists (select 1 from private.order_cost_rollup() cr where cr.order_id = rf.order_id and cr.cost_state <> 'missing'))
   )
 $$;
 revoke all on function private.synthetic_financials(uuid[], uuid[]) from public;
@@ -485,6 +513,26 @@ as $$
 $$;
 revoke all on function private.synthetic_looks_synthetic(text, text, text[]) from public;
 
+-- What the refunds of a plan look like (for the preview): counts and sums by kind. Identifiers and amounts only; no name, reason or note.
+create or replace function private.synthetic_refund_summary(p_refunds uuid[])
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'total', count(*),
+    'confirmed', count(*) filter (where r.status = 'confirmed'), 'confirmed_minor', coalesce(sum(r.amount_minor) filter (where r.status = 'confirmed'), 0),
+    'pending', count(*) filter (where r.status = 'pending'), 'pending_minor', coalesce(sum(r.amount_minor) filter (where r.status = 'pending'), 0),
+    'other_status', count(*) filter (where r.status not in ('confirmed', 'pending')),
+    'unallocated', count(*) filter (where r.allocation = 'unallocated'), 'unallocated_minor', coalesce(sum(r.amount_minor) filter (where r.allocation = 'unallocated'), 0),
+    'imported', count(*) filter (where r.source = 'historical_import'),
+    'with_points_adjustment', (select count(*) from private.refund_loyalty rl where rl.refund_id = any(p_refunds) and rl.entry_id is not null))
+  from public.order_refunds r where r.id = any(p_refunds)
+$$;
+revoke all on function private.synthetic_refund_summary(uuid[]) from public;
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- 7. The plan for ONE customer.
 -- ---------------------------------------------------------------------------------------------------------------
@@ -499,6 +547,7 @@ declare
   c public.customers%rowtype;
   v_orders uuid[];
   v_ledger uuid[];
+  v_refunds uuid[];
   v_users uuid[] := '{}';
   blockers jsonb := '[]'::jsonb;
   accounts jsonb := '[]'::jsonb;
@@ -528,6 +577,8 @@ begin
   v_orders := array(select o.id from public.orders o where o.customer_id = c.id order by o.id);
   -- ONLY the customer's own entries. An entry of ANOTHER customer that merely refers to one of these orders is not theirs to delete: it is an outside reference, and it blocks.
   v_ledger := array(select l.id from public.loyalty_ledger l where l.customer_id = c.id order by l.id);
+  -- the customer's refunds: those of the customer, and those of its orders
+  v_refunds := array(select rf.id from public.order_refunds rf where rf.customer_id = c.id or rf.order_id = any(v_orders) order by rf.id);
 
   for u in
     select ca.user_id, ca.linked_via, au.email,
@@ -552,15 +603,15 @@ begin
     end if;
   end loop;
 
-  scope := private.synthetic_scope(array[c.id], v_orders, v_users, null, v_ledger);
+  scope := private.synthetic_scope(array[c.id], v_orders, v_users, null, v_ledger || v_refunds);
   blockers := blockers || (scope -> 'blockers');
-  fin := private.synthetic_financials(v_orders, v_ledger);
+  fin := private.synthetic_financials(v_orders, v_ledger || v_refunds);
   looks := private.synthetic_looks_synthetic(c.phone, c.email, account_emails);
   needs_ack := not looks;
   phrase := case when needs_ack then 'DELETE NON-SYNTHETIC CUSTOMER ' else 'DELETE TEST CUSTOMER ' end || c.customer_code;
 
   ids := jsonb_build_object('customers', to_jsonb(array[c.id]), 'affected', to_jsonb(array[c.id]), 'orders', to_jsonb(v_orders), 'users', to_jsonb(v_users),
-                            'ledger', to_jsonb(v_ledger), 'awards', '[]'::jsonb);
+                            'ledger', to_jsonb(v_ledger), 'awards', '[]'::jsonb, 'refunds', to_jsonb(v_refunds));
   fp := md5(jsonb_build_object('v', 1, 'kind', 'customer', 'ids', ids, 'tables', scope -> 'tables', 'needs_ack', needs_ack, 'accounts', accounts)::text);
 
   audit_ids := array[c.id::text] || array(select x::text from unnest(v_orders) x) || array(select p.id::text from public.payments p where p.order_id = any(v_orders));
@@ -578,6 +629,7 @@ begin
                           'payments', (select count(*) from public.payments p where p.order_id = o.id)) order by o.created_at, o.id)
                         from (select * from public.orders where id = any(v_orders) order by created_at, id limit 100) o), '[]'::jsonb),
     'financials', fin,
+    'refunds', private.synthetic_refund_summary(v_refunds),
     'loyalty', jsonb_build_object('balance_points', coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id), 0), 'entries', cardinality(v_ledger)),
     'scope', scope,
     'audit', jsonb_build_object(
@@ -608,6 +660,9 @@ declare
   b private.historical_import_batches%rowtype;
   v_orders uuid[];
   v_awards uuid[];
+  v_led uuid[];
+  v_refunds uuid[];
+  v_refund_ledger uuid[];
   v_affected uuid[];
   v_del uuid[] := '{}';
   v_keep uuid[] := '{}';
@@ -648,9 +703,17 @@ begin
     select hc.customer_id as x from private.historical_customers hc where hc.batch_id = b.id
     union select o.customer_id from public.orders o where o.id = any(v_orders)) s order by x);
 
+  -- The refunds that go with this import: those of its orders, and EVERY refund this import recorded (by provenance), including an unallocated one and one tied to an
+  -- order that stays. Their own loyalty adjustments go with them (a refund is never deleted while its points stay deducted, and never twice).
+  v_refunds := array(select rf.id from public.order_refunds rf
+                      where rf.order_id = any(v_orders) or rf.id in (select p.refund_id from private.refund_import_provenance p where p.batch_id = b.id) order by rf.id);
+  v_refund_ledger := array(select x from (select rl.entry_id as x from private.refund_loyalty rl where rl.refund_id = any(v_refunds) and rl.entry_id is not null
+                                           union select rl.reversal_entry_id from private.refund_loyalty rl where rl.refund_id = any(v_refunds) and rl.reversal_entry_id is not null) s order by x);
+  v_led := v_awards || v_refund_ledger;
+
   -- Imported points that were spent or changed afterwards: block, never guess.
   select count(*) into adjusted from public.loyalty_ledger l
-   where l.order_id = any(v_orders) and l.id <> all(v_awards);
+   where l.order_id = any(v_orders) and l.id <> all(v_led);
   if adjusted > 0 then
     blockers := blockers || jsonb_build_array(jsonb_build_object('code', 'imported_points_adjusted', 'rows', adjusted,
       'message', adjusted || ' loyalty entr(ies) were recorded against imported orders after the import (a reversal or an adjustment). The points cannot be removed safely.'));
@@ -672,7 +735,7 @@ begin
     if exists (select 1 from public.quotations q where q.customer_id = c.id) then
       reasons := reasons || to_jsonb('Has quotations.'::text);
     end if;
-    if exists (select 1 from public.loyalty_ledger l where l.customer_id = c.id and l.id <> all(v_awards)) then
+    if exists (select 1 from public.loyalty_ledger l where l.customer_id = c.id and l.id <> all(v_led)) then
       reasons := reasons || to_jsonb('Has loyalty entries that are not awards of this import.'::text);
     end if;
     if exists (select 1 from private.historical_customers h2 where h2.customer_id = c.id and h2.batch_id <> b.id)
@@ -683,7 +746,7 @@ begin
     action := case when jsonb_array_length(reasons) = 0 then 'delete' else 'keep' end;
 
     -- imported points spent or reversed: any negative entry that is not part of the import
-    if exists (select 1 from public.loyalty_ledger l where l.customer_id = c.id and l.id <> all(v_awards) and l.points < 0) then
+    if exists (select 1 from public.loyalty_ledger l where l.customer_id = c.id and l.id <> all(v_led) and l.points < 0) then
       redeemed := redeemed + 1;
       reasons := reasons || to_jsonb('Points were spent or deducted after the import.'::text);
     end if;
@@ -725,21 +788,21 @@ begin
 
     people := people || jsonb_build_array(jsonb_build_object('id', c.id, 'code', c.customer_code, 'name', c.full_name, 'action', action, 'looks_synthetic', looks, 'reasons', reasons,
       'balance_points', coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id), 0),
-      'award_points', coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id and l.id = any(v_awards)), 0)));
+      'award_points', coalesce((select sum(l.points) from public.loyalty_ledger l where l.customer_id = c.id and l.id = any(v_led)), 0)));
   end loop;
   if redeemed > 0 then
     blockers := blockers || jsonb_build_array(jsonb_build_object('code', 'imported_points_redeemed', 'rows', redeemed,
       'message', redeemed || ' customer(s) of this import have loyalty points that were spent or deducted after the import, so the imported points cannot be removed without corrupting a balance.'));
   end if;
 
-  scope := private.synthetic_scope(v_del, v_orders, v_users, b.id, v_awards);
+  scope := private.synthetic_scope(v_del, v_orders, v_users, b.id, v_led || v_refunds);
   blockers := blockers || (scope -> 'blockers');
-  fin := private.synthetic_financials(v_orders, v_awards);
+  fin := private.synthetic_financials(v_orders, v_led || v_refunds);
   needs_ack := any_unlooking;
   phrase := case when needs_ack then 'DELETE NON-SYNTHETIC IMPORT ' else 'DELETE IMPORT ' end || cardinality(v_orders) || ' ORDERS ' || cardinality(v_del) || ' CUSTOMERS';
 
   ids := jsonb_build_object('customers', to_jsonb(v_del), 'affected', to_jsonb(v_affected), 'orders', to_jsonb(v_orders), 'users', to_jsonb(v_users),
-                            'ledger', to_jsonb(v_awards), 'awards', to_jsonb(v_awards), 'batch', to_jsonb(b.id));
+                            'ledger', to_jsonb(v_led), 'awards', to_jsonb(v_awards), 'batch', to_jsonb(b.id), 'refunds', to_jsonb(v_refunds));
   fp := md5(jsonb_build_object('v', 1, 'kind', 'batch', 'ids', ids, 'tables', scope -> 'tables', 'needs_ack', needs_ack, 'people', people, 'accounts', accounts)::text);
 
   audit_ids := array[b.id::text] || array(select x::text from unnest(v_orders) x) || array(select x::text from unnest(v_del) x);
@@ -756,6 +819,7 @@ begin
                           'net_payable_minor', o.net_payable_minor) order by o.completed_at, o.id)
                         from (select * from public.orders where id = any(v_orders) order by completed_at, id limit 100) o join public.customers cu on cu.id = o.customer_id), '[]'::jsonb),
     'financials', fin,
+    'refunds', private.synthetic_refund_summary(v_refunds),
     'loyalty', jsonb_build_object('awards', cardinality(v_awards), 'points_awarded', (fin ->> 'loyalty_points_awarded')::bigint),
     'scope', scope,
     'audit', jsonb_build_object(
@@ -798,6 +862,7 @@ declare
   v_kept uuid[];
   v_affected uuid[];
   v_ledger uuid[];
+  v_refunds uuid[];
   v_groups uuid[];
   v_users uuid[] := '{}';
   blockers jsonb := '[]'::jsonb;
@@ -854,6 +919,9 @@ begin
       union
       select r.id from public.loyalty_ledger r join l on r.reverses_entry_id = l.id where r.customer_id = any(v_affected))
     select id from l order by id);
+
+  -- the refunds that go: those of every order that goes (an unallocated historical refund belongs to no order and no customer, so a selection never touches it)
+  v_refunds := array(select rf.id from public.order_refunds rf where rf.order_id = any(v_orders) or rf.customer_id = any(v_cust) order by rf.id);
 
   -- the import customer groups that go with the customers that go (and the groups merged into them)
   v_groups := array(
@@ -934,9 +1002,9 @@ begin
       'orders', n_own, 'balance_points', balance, 'award_points', removed_points));
   end loop;
 
-  scope := private.synthetic_scope(v_cust, v_orders, v_users, null, v_ledger);
+  scope := private.synthetic_scope(v_cust, v_orders, v_users, null, v_ledger || v_refunds);
   blockers := blockers || (scope -> 'blockers');
-  fin := private.synthetic_financials(v_orders, v_ledger);
+  fin := private.synthetic_financials(v_orders, v_ledger || v_refunds);
   needs_ack := any_unlooking;
 
   n_orders := cardinality(v_orders);
@@ -957,18 +1025,20 @@ begin
              'orders_remaining', (select count(*) from private.historical_orders h where h.batch_id = b.id and h.order_id <> all(v_orders)),
              'customers_removed', (select count(*) from private.historical_customers hc where hc.batch_id = b.id and hc.customer_id = any(v_cust)),
              'customers_remaining', (select count(*) from private.historical_customers hc where hc.batch_id = b.id and hc.customer_id <> all(v_cust)),
-             'rows_removed', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and (r.order_id = any(v_orders) or r.group_id = any(v_groups))),
-             'rows_remaining', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and not (coalesce(r.order_id = any(v_orders), false) or coalesce(r.group_id = any(v_groups), false))),
+             'rows_removed', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and (r.order_id = any(v_orders) or r.group_id = any(v_groups) or r.refund_id = any(v_refunds))),
+             'rows_remaining', (select count(*) from private.historical_import_rows r where r.batch_id = b.id and not (coalesce(r.order_id = any(v_orders), false) or coalesce(r.group_id = any(v_groups), false) or coalesce(r.refund_id = any(v_refunds), false))),
+             'refunds_removed', (select count(*) from private.refund_import_provenance p where p.batch_id = b.id and p.refund_id = any(v_refunds)),
+             'refunds_remaining', (select count(*) from private.refund_import_provenance p where p.batch_id = b.id and p.refund_id <> all(v_refunds)),
              'groups_removed', (select count(*) from private.historical_import_groups g where g.batch_id = b.id and g.id = any(v_groups))) order by b.created_at, b.id)
     from private.historical_import_batches b
     where b.id in (
       select h.batch_id from private.historical_orders h where h.order_id = any(v_orders)
       union select hc.batch_id from private.historical_customers hc where hc.customer_id = any(v_cust)
-      union select r.batch_id from private.historical_import_rows r where r.order_id = any(v_orders) or r.group_id = any(v_groups)
+      union select r.batch_id from private.historical_import_rows r where r.order_id = any(v_orders) or r.group_id = any(v_groups) or r.refund_id = any(v_refunds)
       union select g.batch_id from private.historical_import_groups g where g.id = any(v_groups))), '[]'::jsonb);
 
   ids := jsonb_build_object('customers', to_jsonb(v_cust), 'affected', to_jsonb(v_affected), 'orders', to_jsonb(v_orders), 'users', to_jsonb(v_users),
-                            'ledger', to_jsonb(v_ledger), 'awards', '[]'::jsonb);
+                            'ledger', to_jsonb(v_ledger), 'awards', '[]'::jsonb, 'refunds', to_jsonb(v_refunds));
   fp := md5(jsonb_build_object('v', 1, 'kind', 'selection', 'ids', ids, 'tables', scope -> 'tables', 'needs_ack', needs_ack, 'people', people, 'accounts', accounts,
                                'imports', imports, 'warnings', warnings)::text);
 
@@ -992,6 +1062,7 @@ begin
     'imports', imports,
     'audit_imports', coalesce((select jsonb_agg(e - 'label') from jsonb_array_elements(imports) e), '[]'::jsonb),
     'financials', fin,
+    'refunds', private.synthetic_refund_summary(v_refunds),
     'loyalty', jsonb_build_object('entries', cardinality(v_ledger), 'points_net', (fin ->> 'loyalty_points_net')::bigint,
                                   'points_awarded', (fin ->> 'loyalty_points_awarded')::bigint, 'points_deducted', (fin ->> 'loyalty_points_deducted')::bigint),
     'scope', scope,
@@ -1026,6 +1097,7 @@ declare
   v_users uuid[];
   v_ledger uuid[];
   v_awards uuid[];
+  v_refunds uuid[];
   v_batch uuid;
   tbl_list text;
   reg record;
@@ -1099,7 +1171,10 @@ begin
   v_users     := private.synthetic_uuids(plan, '{ids,users}');
   v_ledger    := private.synthetic_uuids(plan, '{ids,ledger}');
   v_awards    := private.synthetic_uuids(plan, '{ids,awards}');
+  v_refunds   := private.synthetic_uuids(plan, '{ids,refunds}');
   v_batch     := nullif(plan #>> '{ids,batch}', '')::uuid;
+  -- the ids that go as "$5": the loyalty entries and the refunds (see the registry)
+  v_ledger    := v_ledger || v_refunds;
 
   -- before: everything that must still be true afterwards
   trig_before := private.synthetic_trigger_state();
@@ -1110,7 +1185,7 @@ begin
   select coalesce(md5(string_agg(md5(to_jsonb(cu)::text), ',' order by cu.id)), '') into kept_rows_before
     from public.customers cu where cu.id = any(v_affected) and cu.id <> all(v_customers);
   all_orders := array(select o.id from public.orders o);
-  all_ledger := array(select l.id from public.loyalty_ledger l);
+  all_ledger := array(select l.id from public.loyalty_ledger l) || array(select rf.id from public.order_refunds rf);
   totals_before := private.synthetic_financials(all_orders, all_ledger);
   removed := private.synthetic_financials(v_orders, v_ledger);
   select coalesce(jsonb_object_agg(x.id::text, x.bal), '{}'::jsonb) into balances_before
@@ -1203,7 +1278,7 @@ begin
                                                           'balance_after', (balances_after ->> p.id)::bigint));
   end loop;
   -- reporting: everything after = everything before - what was removed
-  totals_after := private.synthetic_financials(array(select o.id from public.orders o), array(select l.id from public.loyalty_ledger l));
+  totals_after := private.synthetic_financials(array(select o.id from public.orders o), array(select l.id from public.loyalty_ledger l) || array(select rf.id from public.order_refunds rf));
   for k in select jsonb_object_keys(totals_before) loop
     if (totals_before ->> k)::bigint - (removed ->> k)::bigint is distinct from (totals_after ->> k)::bigint then
       raise exception 'the reporting total % does not add up (before %, removed %, after %). Everything was rolled back.', k, totals_before ->> k, removed ->> k, totals_after ->> k using errcode = '55000';
@@ -1218,6 +1293,7 @@ begin
                                 'tables', jsonb_array_length(deleted), 'orders', cardinality(v_orders), 'customers_deleted', cardinality(v_customers),
                                 'customers_kept', cardinality(v_affected) - cardinality(v_customers), 'accounts_deleted', cardinality(v_users),
                                 'revenue_minor', removed ->> 'recognised_revenue_minor', 'cost_minor', removed ->> 'direct_cost_minor', 'profit_minor', removed ->> 'profit_minor',
+                                'refunds', cardinality(v_refunds), 'refunds_minor', removed ->> 'refunds_confirmed_minor', 'net_revenue_minor', removed ->> 'net_revenue_minor',
                                 'points_removed', removed ->> 'loyalty_points_net');
   -- the audit evidence: identifiers and counts only. No name, phone number or address of anyone.
   perform private.audit('synthetic_cleanup.' || p_kind || '_deleted', case p_kind when 'customer' then 'customer' when 'batch' then 'import_batch' else 'selection' end,
