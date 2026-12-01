@@ -8,6 +8,7 @@ import type {
   OrderItemView,
   OrderSummaryView,
   PaymentView,
+  RefundSummaryView,
   TimelineEntryView,
 } from "@/lib/accounts/shared/view-models";
 import { ProgressSteps, StatusPill } from "./ui";
@@ -199,6 +200,63 @@ export function PaymentList({ payments }: { payments: PaymentView[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The refunds of one order, as the customer sees them: what was returned, by which method and on which date, and, for a refund the business has only recorded, a plain
+ * statement that the money has not been returned yet. Nothing here is an internal note or a reason: the customer's session cannot read those.
+ */
+export function RefundList({ summary, orderRef }: { summary: RefundSummaryView; orderRef: string }) {
+  return (
+    <div className="flex flex-col gap-4" data-testid="customer-refunds">
+      <ul className="flex flex-col divide-y divide-border">
+        {summary.refunds.map((refund) => (
+          <li key={refund.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm first:pt-0 last:pb-0" data-testid="customer-refund">
+            <div>
+              <p className="font-semibold text-white">
+                {refund.scopeLabel} · {refund.ref}
+              </p>
+              <p className="text-text-muted">
+                {refund.returned ? refund.statusLabel : <span className="text-warning">{refund.statusLabel}</span>} · {refund.returned ? "Returned" : "Planned"} {refund.when} · {refund.method}
+                {refund.reference ? ` · Reference ${refund.reference}` : ""}
+              </p>
+              <Link
+                href={`/account/orders/${encodeURIComponent(orderRef)}/refunds/${encodeURIComponent(refund.ref)}/receipt`}
+                className="mt-1 inline-block text-sm font-semibold text-accent underline-offset-2 hover:underline"
+                prefetch={false}
+              >
+                {refund.returned ? "Download the refund receipt (PDF)" : "Download the refund record (PDF)"}
+              </Link>
+            </div>
+            <p className={`font-display text-base font-semibold ${refund.returned ? "text-white" : "text-text-secondary"}`}>{refund.returned ? `− ${refund.amount}` : refund.amount}</p>
+          </li>
+        ))}
+      </ul>
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-text-muted">Refunded so far</dt>
+          <dd className="font-display text-base font-semibold text-white" data-testid="customer-refunded">
+            {summary.returned}
+          </dd>
+        </div>
+        {summary.pendingMinor > 0 ? (
+          <div>
+            <dt className="text-text-muted">Recorded, not returned yet</dt>
+            <dd className="font-display text-base font-semibold text-warning" data-testid="customer-refund-pending">
+              {summary.pending}
+            </dd>
+          </div>
+        ) : null}
+        {summary.net ? (
+          <div>
+            <dt className="text-text-muted">Your order after refunds</dt>
+            <dd className="font-display text-base font-semibold text-white">{summary.net}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <p className="text-xs text-text-muted">A refund receipt is a record of money returned to you. It is not a tax invoice.</p>
+    </div>
   );
 }
 

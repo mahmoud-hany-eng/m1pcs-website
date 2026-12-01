@@ -93,7 +93,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
     it("the whole customer-visible surface is exactly this set of tables and views", () => {
       assert.equal(
         db.ok("select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema = 'public';"),
-        "customer_accounts,customers,loyalty_balances,loyalty_ledger,order_items,order_statuses,order_tracking_events,order_workflow_stages,orders,payments,quotation_lines,quotations,quote_categories",
+        "customer_accounts,customers,loyalty_balances,loyalty_ledger,order_items,order_refund_items,order_refunds,order_statuses,order_tracking_events,order_workflow_stages,orders,payments,quotation_lines,quotations,quote_categories",
       );
     });
 
@@ -151,7 +151,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
       it("every public table and view has an interface with exactly the database's columns", () => {
         const map = source.match(/export interface PublicTables \{([\s\S]*?)\n\}/)[1];
         const tables = [...map.matchAll(/^ {2}([a-z_]+): ([A-Za-z]+);/gm)].map((m) => ({ table: m[1], iface: m[2] }));
-        assert.equal(tables.length, 13);
+        assert.equal(tables.length, 14);
         for (const { table, iface } of tables) {
           const typed = interfaceProps(iface).map((p) => p.name).sort().join(",");
           const real = db.ok(`select string_agg(column_name, ',' order by column_name) from information_schema.columns where table_schema = 'public' and table_name = '${table}';`);
@@ -536,7 +536,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
   // =================================================================================================================
   describe("staff authorization is decided on the server from the staff tables", () => {
     it("lists the permissions of a role", () => {
-      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "27");
+      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "29");
       assert.equal(db.ok("select string_agg(p, ',' order by p) from admin.my_permissions() p;", AS.sam),
         "customers.manage,customers.read,notes.read,notes.write,orders.create,orders.read,orders.transition,quotations.manage,quotations.read,tracking.publish");
       assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.alice), "0");
@@ -585,12 +585,12 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
     it("the second-factor rule: a staff session without aal2 has no permission while the policy requires it", () => {
       assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.oliviaAal1), "0");
       db.denied(newOrder({ items: oneItem(100), who: AS.oliviaAal1 }), "", /permission denied: orders\.create/);
-      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "27");
+      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "29");
     });
 
     it("the second-factor rule fails closed when its policy row is missing, and can be relaxed only by the owner's policy", () => {
       assert.equal(db.ok("delete from private.business_policies where key = 'admin.mfa'; reset role;" + AS.oliviaAal1 + "select count(*) from admin.my_permissions();", AS.superuser), "0");
-      assert.equal(db.ok(`update private.business_policies set value = '{"required": false}', version = version + 1 where key = 'admin.mfa';${AS.oliviaAal1}select count(*) from admin.my_permissions();`, AS.superuser), "27");
+      assert.equal(db.ok(`update private.business_policies set value = '{"required": false}', version = version + 1 where key = 'admin.mfa';${AS.oliviaAal1}select count(*) from admin.my_permissions();`, AS.superuser), "29");
     });
 
     it("a staff member row alone is what grants access: removing it removes every permission", () => {

@@ -11,6 +11,7 @@ import type {
   LoyaltyBalanceRow,
   LoyaltyLedgerRow,
   OrderItemRow,
+  OrderRefundRow,
   OrderRow,
   OrderStatusRow,
   OrderWorkflowStageRow,
@@ -116,6 +117,8 @@ export interface OrderDetail {
   items: OrderItemRow[];
   events: OrderTrackingEventRow[];
   payments: PaymentRow[];
+  /** The refunds of this order the customer may see (recorded or returned), oldest first. Empty on a database that has no refund table yet. */
+  refunds: OrderRefundRow[];
 }
 
 /** One order by its reference. A reference that is not the signed-in customer's own finds nothing: the same as one that does not exist. */
@@ -124,15 +127,19 @@ export async function loadOrderDetail(supabase: AppSupabaseClient, ref: string):
   if (found.error) fail("order", found.error);
   const order = found.data;
   if (!order) return null;
-  const [items, events, payments] = await Promise.all([
+  const [items, events, payments, refunds] = await Promise.all([
     supabase.from("order_items").select("*").eq("order_id", order.id).order("position", { ascending: true }),
     supabase.from("order_tracking_events").select("*").eq("order_id", order.id).order("published_at", { ascending: true }),
     supabase.from("payments").select("*").eq("order_id", order.id).order("received_at", { ascending: true }),
+    supabase.from("order_refunds").select("*").eq("order_id", order.id).order("refund_date", { ascending: true }).order("created_at", { ascending: true }),
   ]);
   if (items.error) fail("order items", items.error);
   if (events.error) fail("order tracking", events.error);
   if (payments.error) fail("order payments", payments.error);
-  return { order, items: items.data ?? [], events: events.data ?? [], payments: payments.data ?? [] };
+  // Only "the refund table does not exist yet" (a database that has not been given the refund migration) reads as no refunds. Any other failure is a failure: a customer
+  // is never shown an order as if it had no refund when the refunds could not be read.
+  if (refunds.error && !(refunds.error.code === "42P01" || refunds.error.code === "PGRST205")) fail("order refunds", refunds.error);
+  return { order, items: items.data ?? [], events: events.data ?? [], payments: payments.data ?? [], refunds: refunds.error ? [] : (refunds.data ?? []) };
 }
 
 export async function loadPayments(supabase: AppSupabaseClient): Promise<PaymentRow[]> {

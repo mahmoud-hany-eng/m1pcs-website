@@ -232,6 +232,33 @@ export interface PaymentRow {
   created_at: Timestamp;
 }
 
+export type OrderRefundStatus = "pending" | "confirmed" | "cancelled" | "failed" | "corrected";
+
+/**
+ * table: public.order_refunds. A customer's row level security shows them only the refunds of THEIR orders that are recorded (`pending`) or returned (`confirmed`); never a
+ * cancelled, failed or corrected one, and never the reason or the internal notes (those are in the private schema). `pending` means the refund is recorded and the money
+ * has NOT been returned yet.
+ */
+export interface OrderRefundRow {
+  id: Uuid;
+  refund_ref: string;
+  order_id: Uuid | null;
+  customer_id: Uuid | null;
+  allocation: "order" | "unallocated";
+  source: "staff" | "historical_import";
+  status: OrderRefundStatus;
+  scope: "full" | "partial";
+  amount_minor: MinorUnits;
+  currency: "QAR";
+  method: PaymentMethod;
+  refund_date: string;
+  revenue_effect: boolean;
+  reference: string | null;
+  created_at: Timestamp;
+  confirmed_at: Timestamp | null;
+  status_changed_at: Timestamp;
+}
+
 /** `redemption` spends points on an order (an order credit, not a payment); `redemption_restore` gives them back when that order is cancelled. */
 export type LoyaltyEntryType = "award" | "reversal" | "adjustment" | "redemption" | "redemption_restore";
 
@@ -308,6 +335,7 @@ export interface PublicTables {
   order_items: OrderItemRow;
   order_tracking_events: OrderTrackingEventRow;
   payments: PaymentRow;
+  order_refunds: OrderRefundRow;
   loyalty_ledger: LoyaltyLedgerRow;
   loyalty_balances: LoyaltyBalanceRow;
 }

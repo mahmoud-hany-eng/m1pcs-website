@@ -504,6 +504,8 @@ suite("refunds (PLAT-0011): real PostgreSQL, real migrations, real RLS", () => {
       const cols = lines(db.ok(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'order_refunds' order by 1;`));
       for (const forbidden of ["reason", "internal_notes", "notes", "requested_by", "confirmed_by"]) assert.ok(!cols.includes(forbidden), `public.order_refunds must not carry ${forbidden}`);
       assert.equal(scalar(`select count(*) from public.order_refunds where id = '${r.refund_id}'`, AS.alice), "1");
+      // The item lines of a refund are the owner's documentation: a customer is shown the refund, not its lines.
+      assert.equal(scalar(`select count(*) from public.order_refund_items where refund_id = '${r.refund_id}'`, AS.alice), "0");
     });
 
     it("a customer cannot write refunds", () => {

@@ -228,8 +228,7 @@ grant select on public.order_refunds, public.order_refund_items to authenticated
 create policy order_refunds_select_own on public.order_refunds for select to authenticated
   using (order_id is not null and private.owns_order(order_id) and status in ('pending', 'confirmed'));
 create policy order_refunds_select_staff on public.order_refunds for select to authenticated using (private.has_permission('refunds.read'));
-create policy order_refund_items_select_own on public.order_refund_items for select to authenticated
-  using (exists (select 1 from public.order_refunds r where r.id = refund_id and r.order_id is not null and private.owns_order(r.order_id) and r.status in ('pending', 'confirmed')));
+-- A customer is shown the refund itself (above), never its item lines: they are the owner's own documentation. So the items table has a staff policy only.
 create policy order_refund_items_select_staff on public.order_refund_items for select to authenticated using (private.has_permission('refunds.read'));
 
 -- ---------------------------------------------------------------------------------------------------------------

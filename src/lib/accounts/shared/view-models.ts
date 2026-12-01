@@ -12,6 +12,7 @@ import type {
   LoyaltyBalanceRow,
   LoyaltyLedgerRow,
   OrderItemRow,
+  OrderRefundRow,
   OrderRow,
   OrderStatusRow,
   OrderTrackingEventRow,
@@ -235,6 +236,61 @@ export function buildPayments(payments: readonly PaymentRow[]): PaymentView[] {
       reducesPaid: payment.amount_minor < 0,
       when: formatDate(payment.received_at),
     }));
+}
+
+// ----- refunds --------------------------------------------------------------------------------------------------
+
+export interface RefundView {
+  id: string;
+  ref: string;
+  /** "Returned" only for a refund the business recorded as returned; a pending one says in words that the money has not been returned yet. */
+  statusLabel: string;
+  returned: boolean;
+  scopeLabel: string;
+  amount: string;
+  method: string;
+  /** The date the refund was returned (or, while pending, the date it is planned for). */
+  when: string;
+  reference: string | null;
+}
+
+export interface RefundSummaryView {
+  refunds: RefundView[];
+  /** Confirmed refunds only: what has really been returned. */
+  returnedMinor: number;
+  returned: string;
+  /** Recorded but not yet returned. */
+  pendingMinor: number;
+  pending: string;
+  /** What the order cost the customer after the refunds that were returned. */
+  net: string | null;
+}
+
+const REFUND_SCOPE: Record<string, string> = { full: "Full refund", partial: "Partial refund" };
+
+/** A refund is shown only when it is recorded or returned; the database already hides every other state from a customer, and this keeps that true if it ever sent one. */
+export function buildRefunds(refunds: readonly OrderRefundRow[], payableMinor: number | null = null): RefundSummaryView {
+  const shown = [...refunds].filter((r) => r.status === "confirmed" || r.status === "pending").sort((a, b) => (a.refund_date < b.refund_date ? -1 : a.refund_date > b.refund_date ? 1 : 0));
+  const returnedMinor = shown.filter((r) => r.status === "confirmed").reduce((sum, r) => sum + r.amount_minor, 0);
+  const pendingMinor = shown.filter((r) => r.status === "pending").reduce((sum, r) => sum + r.amount_minor, 0);
+  return {
+    refunds: shown.map((r) => ({
+      id: r.id,
+      ref: r.refund_ref,
+      returned: r.status === "confirmed",
+      statusLabel: r.status === "confirmed" ? "Refunded" : "Recorded: not returned yet",
+      scopeLabel: REFUND_SCOPE[r.scope] ?? "Refund",
+      amount: formatQar(r.amount_minor),
+      method: PAYMENT_METHOD[r.method] ?? "Other method",
+      when: formatDate(`${r.refund_date}T12:00:00+03:00`),
+      reference: r.reference,
+    })),
+    returnedMinor,
+    returned: formatQar(returnedMinor),
+    pendingMinor,
+    pending: formatQar(pendingMinor),
+    net: payableMinor === null ? null : formatQar(payableMinor - returnedMinor),
+  };
 }
 
 /** True when the ledger entries add up to the amount the order says has been paid (a consistency check). */

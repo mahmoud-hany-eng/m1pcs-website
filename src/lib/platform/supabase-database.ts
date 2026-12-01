@@ -19,6 +19,7 @@ import type {
   OrderStatusRow,
   OrderTrackingEventRow,
   OrderWorkflowStageRow,
+  OrderRefundRow,
   PaymentRow,
   QuotationLineRow,
   QuotationRow,
@@ -50,6 +51,7 @@ export type Database = {
       order_items: ReadOnlyTable<OrderItemRow>;
       order_tracking_events: ReadOnlyTable<OrderTrackingEventRow>;
       payments: ReadOnlyTable<PaymentRow>;
+      order_refunds: ReadOnlyTable<OrderRefundRow>;
       loyalty_ledger: ReadOnlyTable<LoyaltyLedgerRow>;
     };
     Views: {

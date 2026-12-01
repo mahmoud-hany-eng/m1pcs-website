@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccountShell } from "@/components/account/AccountShell";
-import { ItemsTable, MoneySummary, PaymentList, Timeline } from "@/components/account/dashboard";
+import { ItemsTable, MoneySummary, PaymentList, RefundList, Timeline } from "@/components/account/dashboard";
 import { EmptyState, Panel, ProgressSteps, StatusPill } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
-import { buildItems, buildOrderSummary, buildPayments, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
+import { buildItems, buildOrderSummary, buildPayments, buildRefunds, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
 import { buildWorkflowTimeline, stagesForOrder } from "@/lib/workflow/timeline";
 
 /**
@@ -36,6 +36,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
         })
       : null;
   const payments = buildPayments(detail.payments);
+  const refunds = buildRefunds(detail.refunds, detail.order.net_payable_minor ?? null);
   const items = buildItems(detail.items);
   const latest = timeline.length > 0 ? timeline[timeline.length - 1] : null;
 
@@ -83,6 +84,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
           )}
         </div>
       </Panel>
+
+      {refunds.refunds.length > 0 ? (
+        <Panel title="Refunds">
+          <RefundList summary={refunds} orderRef={summary.ref} />
+        </Panel>
+      ) : null}
 
       <Panel title="What is in your order">
         <ItemsTable items={items} />
