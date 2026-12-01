@@ -1,5 +1,7 @@
 # Refunds (PLAT-0011)
 
+> **Cost recovery.** What part of the order's direct cost came back with a refund (the *recoverable product cost*), how it changes direct costs and profit, how the historical import states it, and how the 490-versus-120 import discrepancy was fixed are in [REFUND_COST_RECOVERY.md](REFUND_COST_RECOVERY.md). Where this page says a refund never changes a cost, read it as: a refund never changes a cost **entry**; a recovery is a separate, traceable record that reduces the direct cost in the reports.
+
 Status: implemented on the PLAT-0011 branch and released to the synthetic DEV project only. Production is untouched. Owner only: nobody else can see or record a refund.
 
 This page is the single description of how a refund is recorded, what it does to orders, payments, revenue, profit and loyalty points, how the historical CSV import brings refund rows in, and what the owner still has to decide. Money is always an integer in QAR minor units (1/100 QAR); dates are Qatar calendar days.
