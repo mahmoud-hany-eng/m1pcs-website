@@ -14,6 +14,7 @@ import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { ensureBuild, loadPlaywright, ROOT } from "./support/browser.mjs";
+import { randomUUID } from "node:crypto";
 import { ONE, lines, newKey, seedIdempotencyFixtures } from "./support/idempotency-helpers.mjs";
 import { refundApi } from "./support/refund-api.mjs";
 
@@ -88,12 +89,13 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
   };
   const expected = (id) => Number(scalar(`select (private.refund_eligibility('${id}') ->> 'active_minor')::bigint`));
   const record = (id, o = {}) => {
-    const a = { scope: "partial", amount: null, method: "bank_transfer", date: null, reason: "One component was returned", notes: "Customer called on Sunday", reference: null, issued: false, loyalty: "leave", ...o };
+    const a = { scope: "partial", amount: null, method: "bank_transfer", date: null, reason: "One component was returned", notes: "Customer called on Sunday", reference: null, issued: false, loyalty: "leave", recovery: null, ...o };
     const lit2 = (v) => (v === null ? "null" : `'${String(v).replaceAll("'", "''")}'`);
     return JC(
-      `select admin.create_refund('${id}', ${lit2(a.scope)}, null::jsonb, ${a.amount ?? "null"}::bigint, ${lit2(a.method)}, ${a.date ? `${lit2(a.date)}::date` : "null::date"}, ${lit2(a.reason)}, ${lit2(a.notes)}, ${lit2(a.reference)}, ${a.issued}, ${lit2(a.loyalty)}, ${lit2(newKey("rf"))}, ${expected(id)}::bigint)`,
+      `select admin.create_refund('${id}', ${lit2(a.scope)}, null::jsonb, ${a.amount ?? "null"}::bigint, ${lit2(a.method)}, ${a.date ? `${lit2(a.date)}::date` : "null::date"}, ${lit2(a.reason)}, ${lit2(a.notes)}, ${lit2(a.reference)}, ${a.issued}, ${lit2(a.loyalty)}, ${lit2(newKey("rf"))}, ${expected(id)}::bigint, ${a.recovery === null ? "null" : a.recovery}::bigint)`,
     );
   };
+  const addCost = (id, amount) => commit(`select admin.add_order_cost('${id}', '${randomUUID()}', 'components', 'Components purchase', ${amount}, 'actual', null, null::date, null);`);
   const today = () => {
     const d = new Date(Date.now() + 3 * 3_600_000);
     return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
@@ -120,6 +122,12 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     ids.ref1 = scalar(`select order_ref from public.orders where id = '${ids.o1}'`);
     ids.rr1 = scalar(`select refund_ref from public.order_refunds where id = '${ids.r1}'`);
     ids.rr2 = scalar(`select refund_ref from public.order_refunds where id = '${ids.r2}'`);
+    // cost recovery: order 6 has a recorded cost of QAR 2,900 and a confirmed refund of 220 with 170 recovered; order 7 is untouched with the same cost (the refund form)
+    ids.o6 = completed(339000);
+    addCost(ids.o6, 290000);
+    ids.r6 = record(ids.o6, { amount: 22000, issued: true, method: "fawran", reference: "FAWRAN-0006", recovery: 17000 }).refund_id;
+    ids.o7 = completed(339000);
+    addCost(ids.o7, 290000);
 
     // a synthetic import with a sale, two refunds and one decision waiting
     const csv =
@@ -144,6 +152,9 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     html.order = document(await draw(p.order, params({ id: ids.o1 })));
     html.form = document(await draw(p.form, params({ id: ids.o1 })));
     html.formDone = document(await draw(p.form, params({ id: ids.o4 })));
+    html.formRecovery = document(await draw(p.form, params({ id: ids.o7 })));
+    html.refundRecovered = document(await draw(p.refund, params({ id: ids.r6 })));
+    html.orderRecovered = document(await draw(p.order, params({ id: ids.o6 })));
     html.refundPending = document(await draw(p.refund, params({ id: ids.r2 })));
     html.refundConfirmed = document(await draw(p.refund, params({ id: ids.r1 })));
     html.orders = document(await draw(p.orders, search({})));
@@ -185,7 +196,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     ["tablet", { width: 768, height: 1024 }],
     ["phone", { width: 390, height: 844 }],
   ];
-  const NAMES = ["order", "form", "formDone", "refundPending", "refundConfirmed", "orders", "refunds", "customer", "review", "account"];
+  const NAMES = ["order", "form", "formDone", "formRecovery", "refundPending", "refundConfirmed", "refundRecovered", "orderRecovered", "orders", "refunds", "customer", "review", "account"];
   async function open(name, viewport) {
     const context = await browser.newContext({ viewport, deviceScaleFactor: SHOTS ? 2 : 1 });
     const page = await context.newPage();
@@ -263,6 +274,54 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
         }
       });
 
+      it("the recoverable product cost field: labelled, empty, a comfortable target, with the sentence about zero, the recorded cost and what is still recoverable inside the screen", async () => {
+        const { page, close } = await open("formRecovery", viewport);
+        try {
+          await fits(page, '[data-testid="recovery-field"]', viewport.width);
+          const input = page.locator('[data-testid="refund-recovery"]');
+          await input.scrollIntoViewIfNeeded();
+          const box = await input.boundingBox();
+          assert.ok(box && box.height >= 40 && box.x >= -1 && box.x + box.width <= viewport.width + 1, `the field is at least 40px tall and fits (${JSON.stringify(box)})`);
+          assert.equal(await input.inputValue(), "", "nothing is filled in for the owner");
+          const id = await input.getAttribute("id");
+          assert.ok(id && (await page.locator(`label[for="${id}"]`).count()) === 1, "the field has its label");
+          assert.match(await page.locator(`label[for="${id}"]`).innerText(), /Recoverable product cost \(QAR\)/);
+          const text = await page.locator('[data-testid="recovery-field"]').innerText();
+          for (const must of ["Enter 0 when nothing is recovered", "Leave the field empty if you have not decided yet", "Recorded direct cost of this order: QAR 2,900.00", "still recoverable: QAR 2,900.00", "Nothing is restocked"]) assert.ok(text.includes(must), `the field says "${must}"`);
+          // typing an amount shows what it does, without sending anything
+          await page.locator('[data-testid="refund-form"] #rf-amount, [data-testid="refund-form"] input[name="amount"]').first().fill("220").catch(() => {});
+          await input.fill("170");
+          assert.equal(await input.inputValue(), "170");
+        } finally {
+          await close();
+        }
+      });
+
+      it("the refund page and the order page show the recovered cost and the figures after it (3,170 / 2,730 / 440 / 50) inside the screen", async () => {
+        const refund = await open("refundRecovered", viewport);
+        try {
+          await fits(refund.page, '[data-testid="refund-order-financials"]', viewport.width);
+          await refund.page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+          await fits(refund.page, '[data-testid="refund-recovery-form"]', viewport.width);
+          const text = await refund.page.locator("body").innerText();
+          for (const must of ["Recoverable product cost", "QAR 170.00", "QAR 2,730.00", "QAR 440.00", "QAR 50.00"]) assert.ok(text.includes(must), `the refund page says "${must}"`);
+          const submit = refund.page.locator('[data-testid="refund-recovery-form"] button[type="submit"]').first();
+          await submit.scrollIntoViewIfNeeded();
+          const box = await submit.boundingBox();
+          assert.ok(box && box.height >= 40 && box.x + box.width <= viewport.width + 1, `the save button is a comfortable target (${JSON.stringify(box)})`);
+        } finally {
+          await refund.close();
+        }
+        const order = await open("orderRecovered", viewport);
+        try {
+          await fits(order.page, '[data-testid="order-recovery-summary"]', viewport.width);
+          const text = await order.page.locator('[data-testid="order-recovery-summary"]').innerText();
+          for (const must of ["QAR 3,170.00", "QAR 2,900.00", "QAR 170.00", "QAR 2,730.00", "QAR 440.00", "QAR 50.00"]) assert.ok(text.includes(must), `the order panel says "${must}"`);
+        } finally {
+          await order.close();
+        }
+      });
+
       it("a fully refunded order's form page says why there is no form, and fits", async () => {
         const { page, close } = await open("formDone", viewport);
         try {
@@ -334,7 +393,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
           const text = await page.locator("body").innerText();
           // the small headings are drawn in capitals by the stylesheet, so the page's text is compared without regard to case
           const lower = text.toLowerCase();
-          for (const must of ["Full refunds", "Partial refunds", "Unallocated historical refunds", "Gross sales revenue", "Total refunds", "Net revenue", "Adjusted profit", "QAR 220.00", "QAR 150.00"]) assert.ok(lower.includes(must.toLowerCase()), `the review says "${must}"`);
+          for (const must of ["Full refunds", "Partial refunds", "Unallocated historical refunds", "Gross sales revenue", "Total refunds", "Net revenue", "Adjusted profit", "QAR 220.00", "QAR 150.00", "Needs your decision"]) assert.ok(lower.includes(must.toLowerCase()), `the review says "${must}"`);
           const importButton = page.locator('button[name="intent"][value="import"]');
           await importButton.scrollIntoViewIfNeeded();
           assert.equal(await importButton.isDisabled(), true, "the import button starts switched off");

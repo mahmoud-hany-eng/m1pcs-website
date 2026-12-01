@@ -136,6 +136,7 @@ as $$
     (24, 'private.order_refund_events',            'Refund history', 'refund_id = any($5)'),
     (25, 'private.order_refund_details',           'Refund reasons and notes (internal)', 'refund_id = any($5)'),
     (26, 'private.refund_import_provenance',       'Refund import provenance', 'refund_id = any($5) or batch_id = $4'),
+    (27, 'private.refund_cost_recoveries',         'Refund recoverable product cost (internal)', 'refund_id = any($5)'),
     (30, 'private.order_item_costs',               'Item costs (supplier, internal)', 'item_id in (select id from public.order_items where order_id = any($2))'),
     (31, 'public.order_items',                     'Order items', 'order_id = any($2)'),
     (40, 'private.order_receipts',                 'Receipts (files stored in the database)', 'order_id = any($2)'),
@@ -178,7 +179,8 @@ revoke all on function private.synthetic_registry() from public;
 
 -- The only functions behind delete triggers that this cleanup may switch off (reviewed one by one):
 --   forbid_mutation (append-only), require_write_ctx (writes only through staff functions), guard_historical_purge (an import is never deleted),
---   guard_order_cost_identity and guard_order_receipt_identity (a cost / receipt is never deleted).
+--   guard_order_cost_identity and guard_order_receipt_identity (a cost / receipt is never deleted), and order_costs_recovery_guard (a cost may not fall below the product
+--   cost that refunds recovered: the recoveries (step 27) are removed with their refunds before any cost entry (step 46), so nothing is left for it to protect).
 -- A delete trigger on a listed table that is NOT one of these (a future guard, or a trigger that keeps a summary) blocks the cleanup until it is reviewed.
 create or replace function private.synthetic_allowed_guards()
 returns text[]
@@ -187,7 +189,7 @@ immutable
 set search_path = ''
 as $$
   select array['private.forbid_mutation()', 'private.require_write_ctx()', 'private.guard_historical_purge()',
-               'private.guard_order_cost_identity()', 'private.guard_order_receipt_identity()']::text[]
+               'private.guard_order_cost_identity()', 'private.guard_order_receipt_identity()', 'private.order_costs_recovery_guard()']::text[]
 $$;
 revoke all on function private.synthetic_allowed_guards() from public;
 
@@ -342,12 +344,31 @@ as $$
     'refunds_revenue_minor',      (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed' and r.revenue_effect),
     'net_revenue_minor',          (select coalesce(sum(c.net_revenue_minor), 0) from private.order_completions c where c.order_id = any(p_orders))
                                   - (select coalesce(sum(r.amount_minor), 0) from public.order_refunds r where r.id = any(p_ledger) and r.status = 'confirmed' and r.revenue_effect),
+    -- the refunds that count against profit (an order with no recorded cost is left out, like its revenue; a refund that belongs to no order always counts), the product cost
+    -- the owner says came back with the confirmed refunds (an unallocated refund's only once the owner verified it), and the figures built from them. All are sums.
+    'refunds_in_profit_minor',    (select coalesce(sum(rf.amount_minor), 0) from public.order_refunds rf
+                                   where rf.id = any(p_ledger) and rf.status = 'confirmed' and rf.revenue_effect
+                                     and (rf.allocation = 'unallocated' or exists (select 1 from private.order_cost_rollup() cr where cr.order_id = rf.order_id and cr.cost_state <> 'missing'))),
+    'recovered_minor',            (select coalesce(sum(c.amount_minor), 0) from private.refund_cost_recoveries c join public.order_refunds rf on rf.id = c.refund_id
+                                   where rf.id = any(p_ledger) and rf.status = 'confirmed' and (rf.allocation = 'order' or c.verified)),
+    'recoveries_stated',          (select count(*) from private.refund_cost_recoveries c join public.order_refunds rf on rf.id = c.refund_id
+                                   where rf.id = any(p_ledger) and rf.status = 'confirmed' and c.amount_minor is not null),
+    'recoveries_not_stated',      (select count(*) from public.order_refunds rf left join private.refund_cost_recoveries c on c.refund_id = rf.id
+                                   where rf.id = any(p_ledger) and rf.status = 'confirmed' and c.amount_minor is null),
+    'proposed_recovery_minor',    (select coalesce(sum(c.amount_minor), 0) from private.refund_cost_recoveries c join public.order_refunds rf on rf.id = c.refund_id
+                                   where rf.id = any(p_ledger) and rf.status = 'pending'),
+    'adjusted_direct_cost_minor', (select coalesce(sum(r.actual_minor + r.estimated_minor), 0) from private.order_cost_rollup() r
+                                   where r.order_id = any(p_orders) and exists (select 1 from private.order_completions c where c.order_id = r.order_id))
+                                  - (select coalesce(sum(c.amount_minor), 0) from private.refund_cost_recoveries c join public.order_refunds rf on rf.id = c.refund_id
+                                     where rf.id = any(p_ledger) and rf.status = 'confirmed' and (rf.allocation = 'order' or c.verified)),
     'profit_after_refunds_minor', (select coalesce(sum(c.net_revenue_minor), 0) from private.order_completions c where c.order_id = any(p_orders))
                                   - (select coalesce(sum(r.actual_minor + r.estimated_minor), 0) from private.order_cost_rollup() r
                                      where r.order_id = any(p_orders) and exists (select 1 from private.order_completions c where c.order_id = r.order_id))
                                   - (select coalesce(sum(rf.amount_minor), 0) from public.order_refunds rf
-                                     where rf.id = any(p_ledger) and rf.status = 'confirmed' and rf.revenue_effect and rf.allocation = 'order'
-                                       and exists (select 1 from private.order_cost_rollup() cr where cr.order_id = rf.order_id and cr.cost_state <> 'missing'))
+                                     where rf.id = any(p_ledger) and rf.status = 'confirmed' and rf.revenue_effect
+                                       and (rf.allocation = 'unallocated' or exists (select 1 from private.order_cost_rollup() cr where cr.order_id = rf.order_id and cr.cost_state <> 'missing')))
+                                  + (select coalesce(sum(c.amount_minor), 0) from private.refund_cost_recoveries c join public.order_refunds rf on rf.id = c.refund_id
+                                     where rf.id = any(p_ledger) and rf.status = 'confirmed' and (rf.allocation = 'order' or c.verified))
   )
 $$;
 revoke all on function private.synthetic_financials(uuid[], uuid[]) from public;
@@ -528,7 +549,11 @@ as $$
     'other_status', count(*) filter (where r.status not in ('confirmed', 'pending')),
     'unallocated', count(*) filter (where r.allocation = 'unallocated'), 'unallocated_minor', coalesce(sum(r.amount_minor) filter (where r.allocation = 'unallocated'), 0),
     'imported', count(*) filter (where r.source = 'historical_import'),
-    'with_points_adjustment', (select count(*) from private.refund_loyalty rl where rl.refund_id = any(p_refunds) and rl.entry_id is not null))
+    'with_points_adjustment', (select count(*) from private.refund_loyalty rl where rl.refund_id = any(p_refunds) and rl.entry_id is not null),
+    -- the recoverable product cost recorded on these refunds (internal): how many state one (0 included), how many do not, and the sum of the confirmed ones
+    'recoveries_stated', (select count(*) from private.refund_cost_recoveries c where c.refund_id = any(p_refunds) and c.amount_minor is not null),
+    'recoveries_not_stated', (select count(*) from public.order_refunds x left join private.refund_cost_recoveries c on c.refund_id = x.id where x.id = any(p_refunds) and c.amount_minor is null),
+    'recovered_minor', (select coalesce(sum(c.amount_minor), 0) from private.refund_cost_recoveries c join public.order_refunds x on x.id = c.refund_id where x.id = any(p_refunds) and x.status = 'confirmed'))
   from public.order_refunds r where r.id = any(p_refunds)
 $$;
 revoke all on function private.synthetic_refund_summary(uuid[]) from public;

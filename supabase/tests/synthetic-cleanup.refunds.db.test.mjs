@@ -38,7 +38,7 @@ const DEVONLY = join(ROOT, "supabase/dev-only/synthetic-cleanup");
 const sqlFile = (name) => readFileSync(join(DEVONLY, name), "utf8");
 const ATTEST = `select set_config('m1.install_synthetic_cleanup', 'this-is-the-synthetic-dev-database', true);\n`;
 const U = (n) => `00000000-0000-4000-8000-0000000000${n}`;
-const P = { rita: U("f1"), ritaUser: U("f2"), sven: U("f3"), neil: U("f4") };
+const P = { rita: U("f1"), ritaUser: U("f2"), sven: U("f3"), neil: U("f4"), tess: U("f5"), uma: U("f6") };
 const qatarToday = () => {
   const q = new Date(Date.now() + 3 * 3_600_000);
   return { y: q.getUTCFullYear(), m: q.getUTCMonth() + 1, d: q.getUTCDate() };
@@ -76,11 +76,12 @@ suite("synthetic cleanup: refunds (PLAT-0011)", () => {
     for (const to of ["deposit_received", "sourcing", "building", "quality_check", "ready_for_delivery", "delivered"]) commitAs(`select admin.transition_order('${id}', '${to}');`);
     return id;
   };
-  const refund = (orderId, { amount = null, scope = "partial", issued = true, loyalty = "leave", reason = "Customer returned one component" } = {}) => {
+  const addCost = (orderId, amount) => commitAs(`select admin.add_order_cost('${orderId}', '${randomUUID()}', 'components', 'Components', ${amount}, 'actual', null, null::date, null);`);
+  const refund = (orderId, { amount = null, scope = "partial", issued = true, loyalty = "leave", reason = "Customer returned one component", recovery = null } = {}) => {
     const active = count(`select (private.refund_eligibility('${orderId}') ->> 'active_minor')::bigint`);
-    return J(commitAs(`select admin.create_refund('${orderId}', '${scope}', null::jsonb, ${amount ?? "null"}::bigint, 'bank_transfer', null::date, '${reason}', 'internal note', 'REF-${randomUUID().slice(0, 6)}', ${issued}, '${loyalty}', '${newKey("rf")}', ${active}::bigint);`));
+    return J(commitAs(`select admin.create_refund('${orderId}', '${scope}', null::jsonb, ${amount ?? "null"}::bigint, 'bank_transfer', null::date, '${reason}', 'internal note', 'REF-${randomUUID().slice(0, 6)}', ${issued}, '${loyalty}', '${newKey("rf")}', ${active}::bigint, ${recovery === null ? "null" : recovery}::bigint);`));
   };
-  const importWithRefunds = (rows, { links = [] } = {}) => {
+  const importWithRefunds = (rows, { links = [], recoveries = {} } = {}) => {
     const a = lib.p.analyzeHistoricalCsv(csvOf(rows), { today: qatarToday(), ratePerPointMinor: 1000 });
     assert.equal(a.ok, true, a.message);
     const staged = J(commitAs(`select admin.hist_stage_batch($j$${JSON.stringify(lib.pl.stagePayload(a, "synthetic"))}$j$::jsonb);`));
@@ -91,6 +92,14 @@ suite("synthetic cleanup: refunds (PLAT-0011)", () => {
     }
     got = J(commitAs(`select admin.hist_get_batch('${staged.batch_id}');`));
     for (const f of got.flags.filter((x) => x.severity === "error" && !x.resolved && x.kind === "refund_link")) commitAs(`select admin.hist_resolve_flag('${staged.batch_id}', '${f.flag_key}', 'leave_unallocated', null);`);
+    // the owner decides what product cost was recovered with every refund row (0 unless the test says otherwise); an unallocated one above 0 is verified
+    got = J(commitAs(`select admin.hist_get_batch('${staged.batch_id}');`));
+    for (const row of got.rows.filter((r) => r.kind === "refund")) {
+      const amount = recoveries[row.row_number] ?? 0;
+      commitAs(`select admin.hist_set_refund_recovery('${staged.batch_id}', '${row.id}', 'amount', ${amount});`);
+    }
+    got = J(commitAs(`select admin.hist_get_batch('${staged.batch_id}');`));
+    for (const f of got.flags.filter((x) => x.severity === "error" && !x.resolved && x.kind === "unallocated_recovery")) commitAs(`select admin.hist_resolve_flag('${staged.batch_id}', '${f.flag_key}', 'verify_unallocated_recovery', null);`);
     got = J(commitAs(`select admin.hist_get_batch('${staged.batch_id}');`));
     assert.equal(got.blocking, 0, JSON.stringify(got.flags.filter((f) => f.severity === "error" && !f.resolved)));
     const t = got.totals;
@@ -98,7 +107,7 @@ suite("synthetic cleanup: refunds (PLAT-0011)", () => {
     const confirm = {
       phrase: `IMPORT ${parts.join(" AND ")}`,
       attest: { date_is_completion_date: true, revenue_is_final_payable: true, orders_fully_paid: true, costs_complete: true, refunds_returned: true },
-      expected: { orders: t.orders, revenue_minor: t.revenue_minor, cost_minor: t.cost_minor, points: t.points, refunds: t.refunds, refund_minor: t.refund_minor },
+      expected: { orders: t.orders, revenue_minor: t.revenue_minor, cost_minor: t.cost_minor, points: t.points, refunds: t.refunds, refund_minor: t.refund_minor, recovered_minor: t.recovered_minor },
     };
     J(commitAs(`select admin.hist_commit_batch('${staged.batch_id}', $c$${JSON.stringify(confirm)}$c$::jsonb, false);`));
     return staged.batch_id;
@@ -139,6 +148,8 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
     const o = J(out);
     return { preview: o.preview, result: o.result, removed: o.diff.removed, appeared: o.diff.appeared };
   };
+  const rowsOf = (pv, table) => pv.scope.tables.find((t) => t.table === table)?.rows ?? 0;
+  const rowsOfBatch = rowsOf;
   const promised = (pv) => Object.fromEntries(pv.scope.tables.filter((t) => t.rows > 0).map((t) => [t.table, t.rows]));
   const removedExactlyAsPromised = (r) => {
     const own = { ...r.removed };
@@ -179,6 +190,15 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
     addCustomer(P.neil, "Neil Negative", "+97455559403", "neil.negative@example.test");
     made.n1 = completed(P.neil, 200_000);
     made.n1a = refund(made.n1, { amount: 20_000 });
+    // Tess and Uma: an order each with a recorded direct cost of QAR 2,900 and a confirmed refund of QAR 220 that states a recovered product cost (170 and 60)
+    addCustomer(P.tess, "Tess Recovery", "+97455559405", "tess.recovery@example.test");
+    made.t1 = completed(P.tess, 339_000);
+    addCost(made.t1, 290_000);
+    made.t1a = refund(made.t1, { amount: 22_000, recovery: 17_000 });
+    addCustomer(P.uma, "Uma Unrelated", "+97455559406", "uma.unrelated@example.test");
+    made.u1 = completed(P.uma, 339_000);
+    addCost(made.u1, 290_000);
+    made.u1a = refund(made.u1, { amount: 22_000, recovery: 6_000 });
     const award = count(`select points from public.loyalty_ledger where order_id = '${made.n1}' and entry_type = 'award'`);
     commitAs(`select admin.adjust_loyalty('${P.neil}', ${-(award - 1)}, 'points spent elsewhere (test)', '${newKey("neil")}');`);
 
@@ -200,15 +220,17 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
 
   // ===================================================================================================================
   describe("A. installation", () => {
-    it("the six refund tables are registered, every table that refers to a registered table is covered, and nothing is blocked on a clean database", () => {
+    it("the seven refund tables (the recoverable product cost with them) are registered, every table that refers to a registered table is covered, and nothing is blocked on a clean database", () => {
       const reg = lines(tx(`select tbl from private.synthetic_registry() order by step;`)).join(",");
-      for (const t of ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "public.order_refunds"]) assert.ok(reg.includes(t), t);
+      for (const t of ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "private.refund_cost_recoveries", "public.order_refunds"]) assert.ok(reg.includes(t), t);
       assert.equal(count(`select count(*) from private.synthetic_coverage_gaps()`), 0);
-      assert.equal(count(`select count(*) from private.synthetic_registry()`), 42);
+      assert.equal(count(`select count(*) from private.synthetic_registry()`), 43);
       // children before parents: the refund tables come out before the loyalty ledger, the import rows and the orders they refer to
       const order = Object.fromEntries(lines(tx(`select tbl || '=' || step from private.synthetic_registry();`)).map((l) => l.split("=")));
       assert.ok(Number(order["private.refund_loyalty"]) < Number(order["public.loyalty_ledger"]));
       assert.ok(Number(order["private.refund_import_provenance"]) < Number(order["private.historical_import_rows"]));
+      assert.ok(Number(order["private.refund_cost_recoveries"]) < Number(order["public.order_refunds"]), "a recovery is deleted before the refund it belongs to");
+      assert.ok(Number(order["private.refund_cost_recoveries"]) < Number(order["private.order_costs"]), "and before the cost entries it reverses");
       assert.ok(Number(order["private.historical_import_rows"]) < Number(order["public.order_refunds"]));
       assert.ok(Number(order["public.order_refunds"]) < Number(order["public.orders"]));
       assert.ok(Number(order["public.order_refund_items"]) < Number(order["public.order_items"]));
@@ -381,6 +403,57 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       assert.match(msg, /^REFUSED: /);
       db.commit(sqlFile("enable.sql"));
       assert.equal(preview({ orders: [made.s1] }).can_execute, true);
+    });
+  });
+
+  // ===================================================================================================================
+  describe("F. the recoverable product cost of a refund", () => {
+    it("the preview promises it and the figures reconcile: the recovery of a deleted order's refund goes with the refund (its own table, its own row), the recovered cost and the adjusted profit fall by exactly it, and the other order's recovery stays", () => {
+      const pv = preview({ orders: [made.t1] });
+      assert.equal(pv.can_execute, true, JSON.stringify(pv.blockers));
+      assert.equal(rowsOf(pv, "private.refund_cost_recoveries"), 1, "the recovery is part of what the preview promises");
+      assert.equal(pv.refunds.recoveries_stated, 1);
+      assert.equal(pv.refunds.recovered_minor, 17_000);
+      assert.deepEqual([pv.financials.recovered_minor, pv.financials.direct_cost_minor, pv.financials.adjusted_direct_cost_minor], [17_000, 290_000, 273_000]);
+      assert.equal(pv.financials.net_revenue_minor, 339_000 - 22_000);
+      assert.equal(pv.financials.profit_after_refunds_minor, 339_000 - 290_000 - 22_000 + 17_000, "revenue - costs - refunds + recovered = 440");
+      const r = run({ orders: [made.t1] });
+      assert.equal(r.result.ok, true, JSON.stringify(r.result));
+      removedExactlyAsPromised(r);
+      assert.equal(r.removed["private.refund_cost_recoveries"], 1);
+      assert.equal(r.removed["public.order_refunds"], 1);
+      assert.equal(r.removed["private.order_costs"], 1, "the cost entry goes too, after the recovery that reversed part of it");
+      assert.equal(count(`select count(*) from private.refund_cost_recoveries where refund_id = '${made.u1a.refund_id}'`), 1, "(rolled back) the unrelated recovery is untouched");
+    });
+
+    it("a committed deletion leaves every other recovery exactly as it was, and the unrelated refund's figures are the same afterwards", () => {
+      const before = scalar(`select md5(string_agg(c::text, ',' order by c.refund_id)) from private.refund_cost_recoveries c where c.refund_id = '${made.u1a.refund_id}'`);
+      const beforeFinancials = scalar(`select private.synthetic_financials(array['${made.u1}']::uuid[], array['${made.u1a.refund_id}']::uuid[])::text`);
+      const done = db.cluster.psql(`begin;\n${AS.olivia}select admin.synthetic_selection_preview(${arr([])}, ${arr([made.t1])})::text as pv \\gset\nselect (:'pv'::jsonb) ->> 'fingerprint' as fp \\gset\nselect (:'pv'::jsonb) ->> 'confirm_phrase' as ph \\gset\nselect admin.synthetic_selection_delete(${arr([])}, ${arr([made.t1])}, :'fp', :'ph', false)::text;\ncommit;`);
+      assert.ok(done.ok, done.err);
+      assert.equal(count(`select count(*) from private.refund_cost_recoveries where refund_id = '${made.t1a.refund_id}'`), 0, "its recovery is gone");
+      assert.equal(count(`select count(*) from public.order_refunds where id = '${made.t1a.refund_id}'`), 0);
+      assert.equal(scalar(`select md5(string_agg(c::text, ',' order by c.refund_id)) from private.refund_cost_recoveries c where c.refund_id = '${made.u1a.refund_id}'`), before);
+      assert.equal(scalar(`select private.synthetic_financials(array['${made.u1}']::uuid[], array['${made.u1a.refund_id}']::uuid[])::text`), beforeFinancials);
+      assert.equal(count(`select count(*) from private.synthetic_coverage_gaps()`), 0);
+    });
+
+    it("a historical import's refund recovery (the file's value, the owner's 0 and a verified unallocated one) goes with its batch, by provenance, and a recovery above zero on an unallocated refund keeps its verification until then", () => {
+      const batch = importWithRefunds(
+        [["P", "Imp Three", "+97455559413", "2025-06-10", "3390", "2900"], ["R", "Imp Three", "+97455559413", "2025-06-20", "220"], ["R", "Nobody Else", "+97455559499", "2025-06-21", "150"]],
+        { links: [[3, 2]], recoveries: { 3: 17_000, 4: 5_000 } },
+      );
+      const refunds = lines(tx(`select p.refund_id from private.refund_import_provenance p where p.batch_id = '${batch}' order by p.source_row_number;`));
+      assert.equal(refunds.length, 2);
+      assert.equal(count(`select count(*) from private.refund_cost_recoveries where refund_id in ('${refunds[0]}', '${refunds[1]}')`), 2);
+      assert.equal(scalar(`select verified from private.refund_cost_recoveries where refund_id = '${refunds[1]}'`), "t", "the unallocated recovery was verified by the owner");
+      const pv = J(tx(`select admin.synthetic_batch_preview('${batch}')::text;`, AS.olivia));
+      assert.equal(pv.can_execute, true, JSON.stringify(pv.blockers));
+      assert.equal(rowsOfBatch(pv, "private.refund_cost_recoveries"), 2);
+      const r = runBatch(batch);
+      assert.equal(r.result.ok, true, JSON.stringify(r.result));
+      removedExactlyAsPromised(r);
+      assert.equal(r.removed["private.refund_cost_recoveries"], 2);
     });
   });
 });

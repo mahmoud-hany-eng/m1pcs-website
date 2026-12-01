@@ -274,7 +274,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
 
   // ===================================================================================================================
   describe("A. installation", () => {
-    it("the selection functions exist with the right privileges; the status says they exist; the registry is the original 36 tables plus the six refund tables (the import predicates learned a partial removal)", () => {
+    it("the selection functions exist with the right privileges; the status says they exist; the registry is the original 36 tables plus the seven refund tables (the import predicates learned a partial removal)", () => {
       for (const f of ["admin.synthetic_selection_preview(uuid[], uuid[])", "admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)"]) {
         assert.equal(scalar(`select has_function_privilege('anon', '${f}', 'execute')`), "f", f);
         assert.equal(scalar(`select has_function_privilege('service_role', '${f}', 'execute')`), "f", f);
@@ -284,7 +284,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_preview(uuid[], uuid[])'::regprocedure`), "s", "a preview can never write");
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)'::regprocedure`), "v");
       assert.equal(scalar(`select (admin.synthetic_cleanup_status() ->> 'selection')`, AS.olivia), "true");
-      assert.equal(count(`select count(*) from private.synthetic_registry()`), 42);
+      assert.equal(count(`select count(*) from private.synthetic_registry()`), 43);
     });
 
     it("the helper functions are closed to every API role", () => {
