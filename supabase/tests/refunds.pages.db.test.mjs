@@ -421,13 +421,13 @@ suite("the refund screens, rendered with the database's own answers (real functi
 
   // =================================================================================================================
   describe("the historical import: refund rows", () => {
-    const HEADER = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund\n";
+    const HEADER = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Recoverable Product Cost\n";
     const CSV =
       HEADER +
       // a sale, a partial refund of it with the revenue cell BLANK (the case the importer used to refuse), and a refund with no sale to belong to
-      "Import Alpha Test,+97455550191,2025-04-10,3390,2900,490,,,\n" +
-      "Import Alpha Test,+97455550191,2025-04-20,,,,,,220\n" +
-      "Import Zed Test,+97455550192,2025-05-02,,,,,,150\n";
+      "Import Alpha Test,+97455550191,2025-04-10,3390,2900,490,,,,\n" +
+      "Import Alpha Test,+97455550191,2025-04-20,,,,,,220,0\n" +
+      "Import Zed Test,+97455550192,2025-05-02,,,,,,150,0\n";
     const qatarToday = () => {
       const d = new Date(Date.now() + 3 * 3_600_000);
       return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };

@@ -137,8 +137,8 @@ describe("the gateway statements are fixed, bound, and classified as writes", ()
   const names = [...gateway.matchAll(/^\s*(hist_[a-z_]+|order_origin): "(.+)",$/gm)];
   const calls = Object.fromEntries(names.map((m) => [m[1], m[2]]));
 
-  it("the twenty import statements exist (the nineteen of the import and the refund link of PLAT-0011), each a single call of its admin function with bound parameters only", () => {
-    assert.equal(Object.keys(calls).length, 20);
+  it("the twenty-one import statements exist (the nineteen of the import, the refund link and the refund recovery of PLAT-0011), each a single call of its admin function with bound parameters only", () => {
+    assert.equal(Object.keys(calls).length, 21);
     for (const [name, sql] of Object.entries(calls)) {
       const fn = name === "order_origin" ? "order_origin" : name;
       assert.match(sql, new RegExp(`^select admin\\.${fn}\\(`), name);
@@ -194,7 +194,10 @@ describe("the browser gets only plain data and the server keeps its own code", (
     const code = strip(read("src/components/admin/historical-forms.tsx"));
     assert.match(code, /^\s*["']use client["']/);
     const imports = [...code.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
-    for (const mod of imports) assert.match(mod, /^(react|\.\/forms|@\/lib\/platform\/money|@\/lib\/staff\/(historical\/(actions|choices|types)|form-state|receipts|format))$/, `unexpected import in a client component: ${mod}`);
+    for (const mod of imports) assert.match(mod, /^(react|\.\/forms|@\/lib\/platform\/money|@\/lib\/staff\/(historical\/(actions|choices|types)|form-state|receipts|format|refunds))$/, `unexpected import in a client component: ${mod}`);
+    // the refund helpers a client component may use are pure: they import only the money formatter and types
+    const helper = strip(read("src/lib/staff/refunds.ts"));
+    for (const m of helper.matchAll(/^import\s+(?!type)[^;]*from\s+["']([^"']+)["']/gm)) assert.match(m[1], /^@\/lib\/platform\/money$/, `refunds.ts must stay browser-safe: ${m[1]}`);
     assert.doesNotMatch(code, /from\s+["']@\/lib\/staff\/historical\/(forms|parse|payload|normalize|csv|attachments)["']/, "the form readers use Node's crypto and never reach the browser");
   });
 

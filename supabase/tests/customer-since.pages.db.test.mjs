@@ -142,7 +142,9 @@ suite("the staff's customer page and the Customers list agree on Customer since"
     const before = digest();
     for (const r of listRows()) await renderDetail(r.id);
     assert.equal(digest(), before);
-    const page = text(await renderDetail(who["Hadi Historic"]));
-    assert.doesNotMatch(page, /\b(cost|costs|profit|margin|receipt|receipts|supplier)\b/i);
+    // The owner's page legitimately carries the staff-only refund summary ("Product cost recovered (staff only)"), so the check is made on what a person who may read
+    // customers but not orders or refunds is sent: none of the private words reaches it.
+    const page = text(await renderDetail(who["Hadi Historic"], { as: AS_LOOKUP(), permissions: lookupPerms }));
+    assert.doesNotMatch(page, /\b(cost|costs|profit|margin|receipt|receipts|supplier|recovered|recovery)\b/i);
   });
 });

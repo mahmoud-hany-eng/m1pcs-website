@@ -177,3 +177,71 @@ describe("refund rows in the historical import: explicit indicators only", { ski
     assert.equal(r.summary.revenueMinor, 100000);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+// PLAT-0011 cost recovery: the recovery column of a refund row, read from a DEDICATED column only.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+describe("the recoverable product cost column of a refund row", { skip }, () => {
+  const H2 = `${H},Refund,Recoverable Product Cost`;
+  const row = (refund, recovery) => first(analyze(`${H2}\nAlice Tester,+97455550001,2026-11-10,,,,,,${refund},${recovery}\n`));
+
+  test("blank = the file does not say; 0 = nothing recovered; an amount is read in integer minor units; none of them is derived from the refund or the cost", () => {
+    assert.equal(row("220", "").recoveryMinor, null);
+    assert.equal(row("220", "0").recoveryMinor, 0);
+    assert.equal(row("220", "0.00").recoveryMinor, 0);
+    assert.equal(row("220", "170").recoveryMinor, 17000);
+    assert.equal(row("220", '"1,000.50"').recoveryMinor, 100050, "a thousands separator inside a quoted cell");
+    assert.equal(row("220", "300").recoveryMinor, 30000, "larger than the refund is accepted: there is no such rule");
+  });
+
+  test("a negative or unreadable value makes the row a row to correct, with the reason", () => {
+    for (const bad of ["-1", "abc", "1.234"]) {
+      const r = row("220", bad);
+      assert.equal(r.kind, "invalid", bad);
+      assert.ok(codes(r).some((c) => c.startsWith("recovery_")), bad);
+    }
+  });
+
+  test("the ordinary Cost column is never read as a recovery, and a file with no such column states none", () => {
+    const viaCost = first(analyze(`${H},Refund\nAlice Tester,+97455550001,2026-11-10,,170,,,,220\n`));
+    assert.equal(viaCost.kind, "refund");
+    assert.equal(viaCost.recoveryMinor, null);
+    assert.ok(codes(viaCost).includes("refund_cost_ignored"));
+    const noColumn = first(analyze(`${H},Refund\nAlice Tester,+97455550001,2026-11-10,,,,,,220\n`));
+    assert.equal(noColumn.recoveryMinor, null);
+  });
+
+  test("several spellings of the header are the same column; a sale row with a value ignores it and says so", () => {
+    for (const name of ["Recoverable Product Cost", "recoverable cost", "Recovered cost", "Cost recovered", "Recoverable Product Cost (QAR)"]) {
+      const r = first(analyze(`${H},Refund,${name}\nAlice Tester,+97455550001,2026-11-10,,,,,,220,170\n`));
+      assert.equal(r.recoveryMinor, 17000, name);
+    }
+    const sale = first(analyze(`${H},Recoverable Product Cost\nAlice Tester,+97455550001,2026-11-10,3390,2900,490,,,170\n`));
+    assert.equal(sale.kind, "purchase");
+    assert.equal(sale.recoveryMinor, null);
+    assert.ok(codes(sale).includes("recovery_ignored"));
+  });
+
+  test("the identity of a refund row: no recovery in the file keeps the old identity (rf1); a stated one (0 too) is another (rf2), so a re-upload is recognised either way", () => {
+    const a = row("220", "");
+    const b = row("220", "0");
+    const c = row("220", "170");
+    assert.match(n.refundCanonical({ nameKey: "alicetester", phoneKey: "97455550001", happenedOn: "2026-11-10", refundMinor: 22000, reference: null }, 1), /^rf1\|/);
+    assert.match(n.refundCanonical({ nameKey: "alicetester", phoneKey: "97455550001", happenedOn: "2026-11-10", refundMinor: 22000, reference: null, recoveryMinor: 0 }, 1), /^rf2\|.*\|0\|1$/);
+    assert.notEqual(a.fingerprint, b.fingerprint);
+    assert.notEqual(b.fingerprint, c.fingerprint);
+    assert.equal(row("220", "170").fingerprint, c.fingerprint, "the same row gives the same identity");
+    const payload = pl.toDbRow(c);
+    assert.equal(payload.recovery_minor, 17000);
+    assert.equal(pl.toDbRow(a).recovery_minor, null, "blank is sent as null, never as 0");
+  });
+
+  test("the summary counts the file's stated recoveries", () => {
+    const text = `${H2}\nAlice Tester,+97455550001,2026-11-10,,,,,,220,170\nBob Tester,+97455550002,2026-11-11,,,,,,100,0\nCara Tester,+97455550003,2026-11-12,,,,,,50,\n`;
+    const r = analyze(text);
+    assert.equal(r.ok, true);
+    assert.equal(r.summary.refundRows, 3);
+    assert.equal(r.summary.recoveryRows, 2, "the 0 counts as stated, the blank does not");
+    assert.equal(r.summary.recoveryMinor, 17000);
+  });
+});

@@ -55,6 +55,8 @@ const NEW_STATEMENTS = [
   // the refund-management release (20261201120000 / 20261201120100, PLAT-0011): the owner's refunds, the net reports and the refund rows of the import; earlier websites never call them
   "allocate_historical_refund", "cancel_refund", "confirm_refund", "correct_refund", "create_refund", "customer_refunds", "decide_refund_loyalty", "financial_report_net",
   "get_order_refunds", "get_refund", "hist_set_refund_link", "list_refunds", "refund_overview", "refund_preview", "refund_summaries",
+  // the refund cost-recovery release (20261202120000 / 20261202120100, PLAT-0011): the recovered product cost of a refund, and the owner's decision about one on the import review
+  "hist_set_refund_recovery", "record_refund_recovery",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);

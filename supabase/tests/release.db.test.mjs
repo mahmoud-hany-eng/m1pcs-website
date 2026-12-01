@@ -120,8 +120,10 @@ suite("release sequence: expand -> new website -> contract, with undo scripts (P
         "the owner's historical-orders import (an additive schema migration and its functions) is the release after that");
       assert.deepEqual(names.filter((f) => f >= "20261129" && f < "20261201"), ["20261129120000_customers_sorted_list.sql"],
         "the Customers page's sorted, searched and paged listing (one additive migration: two new functions, nothing changed) is the release after that");
-      assert.deepEqual(names.filter((f) => f >= "20261201"), ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql"],
+      assert.deepEqual(names.filter((f) => f >= "20261201" && f < "20261202"), ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql"],
         "the refund-management pair (PLAT-0011: an additive schema migration and its functions) is the release after that");
+      assert.deepEqual(names.filter((f) => f >= "20261202"), ["20261202120000_refund_recovery_schema.sql", "20261202120100_refund_recovery_functions.sql"],
+        "the refund cost-recovery pair (PLAT-0011: an additive schema migration and its functions) is the release after that");
     });
 
     it("this release's operator scripts live outside supabase/migrations, so no pipeline applies them by itself", () => {

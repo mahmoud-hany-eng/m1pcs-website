@@ -5,6 +5,7 @@ import { RefundsTable } from "@/components/admin/refund-panels";
 import { Badge, DataTable, Money, Section, Stat } from "@/components/admin/ui";
 import { Notice } from "@/components/account/ui";
 import { entryLabel, formatWhen, methodLabel, purposeLabel } from "@/lib/staff/format";
+import { formatQar } from "@/lib/platform/money";
 import { REFUND_METHODS, isRealDay, refundMethodLabel, refundStatusLabel } from "@/lib/staff/refunds";
 import { requireStaff } from "@/lib/staff/session";
 import { settle } from "@/lib/staff/settle";
@@ -169,6 +170,9 @@ async function RefundsView({ staff, api, can, params, tabs }: { staff: { email: 
             <Stat label="Pending (not yet returned)" value={<Money minor={data.totals.pending_minor} />} hint={`${data.totals.pending_count} pending`} />
             <Stat label="Unallocated historical" value={<Money minor={data.totals.unallocated_minor} />} hint={`${data.totals.unallocated_count} not tied to an order`} />
             <Stat label="Refunds in this list" value={String(data.total)} hint={from || to ? `${from || "…"} to ${to || "…"}` : "all dates"} />
+            {data.totals.recovered_minor !== undefined ? (
+              <Stat label="Product cost recovered" value={<Money minor={data.totals.recovered_minor} />} hint={`${formatQar(data.totals.proposed_recovery_minor ?? 0)} proposed on pending refunds · staff only`} />
+            ) : null}
           </div>
           <Section title="Refunds" aside={<span className="text-xs text-text-muted">{data.total} refund{data.total === 1 ? "" : "s"}</span>}>
             <RefundsTable rows={data.rows} empty={q || status || method || from || to || kind ? "No refund matches these filters." : "No refund has been recorded yet."} />

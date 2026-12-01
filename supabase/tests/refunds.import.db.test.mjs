@@ -31,18 +31,21 @@ const qatarToday = () => {
   return { y: q.getUTCFullYear(), m: q.getUTCMonth() + 1, d: q.getUTCDate() };
 };
 const analyze = (text, extra = {}) => lib.p.analyzeHistoricalCsv(text, { today: qatarToday(), ratePerPointMinor: 1000, ...extra });
-const HEADER = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref,Notes\n";
-/** rows: ["P", name, phone, date, revenue, cost] a sale, ["R", name, phone, date, refund, orderRef?] a refund. */
+const HEADER = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref,Notes,Recoverable Product Cost\n";
+/**
+ * rows: ["P", name, phone, date, revenue, cost] a sale, ["R", name, phone, date, refund, orderRef?, recovery?] a refund. A refund states "0" recovered unless a test says
+ * otherwise (the owner must decide every refund's recoverable cost before an import; the recovery itself is covered in refunds.recovery.import.db.test.mjs).
+ */
 const csvOf = (rows) =>
   HEADER +
   rows
     .map((r) => {
       if (r[0] === "P") {
         const [, name, phone, date, revenue, cost = ""] = r;
-        return [name, phone, date, revenue, cost, cost === "" ? "" : String(Number(revenue) - Number(cost)), "", "", "", "", ""].join(",");
+        return [name, phone, date, revenue, cost, cost === "" ? "" : String(Number(revenue) - Number(cost)), "", "", "", "", "", ""].join(",");
       }
-      const [, name, phone, date, refund, ref = ""] = r;
-      return [name, phone, date, "", "", "", "", "", refund, ref, ""].join(",");
+      const [, name, phone, date, refund, ref = "", recovery = "0"] = r;
+      return [name, phone, date, "", "", "", "", "", refund, ref, "", recovery].join(",");
     })
     .join("\n") +
   "\n";
@@ -375,7 +378,7 @@ suite("historical refund rows: real PostgreSQL, real migrations, the real import
       const rep = report(2025, 11).period;
       assert.ok(rep.refunds_minor >= 35000);
       assert.ok(rep.refunds_unallocated_minor >= 35000);
-      assert.equal(rep.refunds_on_costed_orders_minor, 0, "an unallocated refund is not taken off any order's profit");
+      assert.ok(rep.refunds_in_profit_minor >= 35000, "an unallocated refund always counts against profit: nothing shows which order's cost it reverses (the owner may state and verify a recovery)");
       assert.equal(scalar(`select status from private.refund_loyalty where refund_id = '${rf.id}'`), "not_applicable");
     });
 

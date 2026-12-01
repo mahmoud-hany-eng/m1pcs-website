@@ -393,7 +393,7 @@ suite("refunds (PLAT-0011): real PostgreSQL, real migrations, real RLS", () => {
       const p = report(2023, 3).period;
       assert.equal(p.refunds_minor, 25000);
       assert.equal(p.profit_minor, null);
-      assert.equal(p.refunds_on_costed_orders_minor, 0);
+      assert.equal(p.refunds_in_profit_minor, 0, "no cost is recorded, so the refund moves neither the profit nor the margin");
     });
 
     it("the refund is not a payment reversal: the payment ledger and the order's paid amount are never touched, so nothing is deducted twice", () => {

@@ -291,7 +291,6 @@ export interface RefundFigures {
   refunds_minor: number;
   refunds_count: number;
   refunds_unallocated_minor: number;
-  refunds_on_costed_orders_minor: number;
   cash_refunded_minor: number;
   pending_refunds_minor: number;
   pending_refunds_count: number;
