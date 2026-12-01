@@ -124,13 +124,6 @@ suite("the recoverable product cost on the screens, rendered with the database's
   const addCost = (id, amount) =>
     commit(`select admin.add_order_cost('${id}', '${randomUUID()}', 'components', 'Components purchase', ${amount}, 'actual', null, null::date, null);`);
   const expected = (id) => Number(scalar(`select (private.refund_eligibility('${id}') ->> 'active_minor')::bigint`));
-  const record = (id, o = {}) => {
-    const a = { scope: "partial", amount: null, method: "bank_transfer", date: null, reason: REASON, notes: NOTE, reference: null, issued: false, loyalty: "leave", ...o };
-    return JC(
-      `select admin.create_refund('${id}', ${q(a.scope)}, null::jsonb, ${a.amount ?? "null"}::bigint, ${q(a.method)}, ${a.date ? `${q(a.date)}::date` : "null::date"}, ${q(a.reason)}, ${q(a.notes)}, ${q(a.reference)}, ${a.issued}, ${q(a.loyalty)}, ${q(newKey("rf"))}, ${expected(id)}::bigint)`,
-    );
-  };
-
   const record2 = (id, o = {}) => {
     const a = { scope: "partial", amount: null, method: "bank_transfer", date: null, reason: REASON, notes: NOTE, reference: null, issued: false, loyalty: "leave", recovery: null, ...o };
     return JC(
