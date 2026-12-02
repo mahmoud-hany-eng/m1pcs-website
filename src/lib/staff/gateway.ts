@@ -199,6 +199,9 @@ const CALLS = {
   // only; the delete takes the preview's fingerprint and the typed confirmation, recomputes everything under a lock and deletes all of it or none of it. Ids travel as bound uuid[] parameters.
   synthetic_selection_preview: "select admin.synthetic_selection_preview($1::uuid[], $2::uuid[]) as r",
   synthetic_selection_delete: "select admin.synthetic_selection_delete($1::uuid[], $2::uuid[], $3::text, $4::text, $5::boolean) as r",
+  // Targeted administrative deletion of customers and orders (records.delete, owner only); independent of the DEV-only cleanup above.
+  records_delete_preview: "select admin.records_delete_preview($1::uuid[], $2::uuid[]) as r",
+  records_delete: "select admin.records_delete($1::uuid[], $2::uuid[], $3::text, $4::text) as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -216,7 +219,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
-  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete",
+  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([

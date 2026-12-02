@@ -9,9 +9,11 @@ import "server-only";
  */
 import type { StaffContext } from "./session";
 import { settle } from "./settle";
-import { SYNTHETIC_CLEANUP_PERMISSION, syntheticCleanupGate } from "./synthetic-cleanup";
+import { RECORDS_DELETE_PERMISSION, SYNTHETIC_CLEANUP_PERMISSION, syntheticCleanupGate } from "./synthetic-cleanup";
 
 export async function deletionControlsAvailable({ api, can }: Pick<StaffContext, "api" | "can">): Promise<boolean> {
+  // Administrative deletion (records.delete, owner only, applied with the migrations) needs nothing else: no marker, no environment switch. The database checks it again.
+  if (can(RECORDS_DELETE_PERMISSION)) return true;
   if (!syntheticCleanupGate(process.env).available) return false;
   if (!can(SYNTHETIC_CLEANUP_PERMISSION)) return false;
   const status = await settle(() => api.syntheticStatus());

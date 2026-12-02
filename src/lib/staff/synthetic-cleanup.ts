@@ -48,6 +48,9 @@ export function syntheticCleanupGate(env: EnvSource): CleanupGate {
   return { available: true, reason: "enabled" };
 }
 
+/** Targeted administrative deletion of customers and orders (owner only). It does not depend on the DEV-only cleanup or its marker. */
+export const RECORDS_DELETE_PERMISSION = "records.delete";
+
 export const isSyntheticCleanupAvailable = (env: EnvSource): boolean => syntheticCleanupGate(env).available;
 
 /** What the page says when the tool is not available. Fixed text: it never names a variable's value. */

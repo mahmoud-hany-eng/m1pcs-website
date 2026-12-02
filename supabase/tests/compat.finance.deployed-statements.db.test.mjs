@@ -57,6 +57,8 @@ const NEW_STATEMENTS = [
   "get_order_refunds", "get_refund", "hist_set_refund_link", "list_refunds", "refund_overview", "refund_preview", "refund_summaries",
   // the refund cost-recovery release (20261202120000 / 20261202120100, PLAT-0011): the recovered product cost of a refund, and the owner's decision about one on the import review
   "hist_set_refund_recovery", "record_refund_recovery",
+  // the administrative deletion of customers and orders (PLAT-0012, migration 20261203130000): owner only; earlier websites never call them
+  "records_delete", "records_delete_preview",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);

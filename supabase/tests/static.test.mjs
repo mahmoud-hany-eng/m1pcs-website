@@ -88,6 +88,8 @@ describe("migrations are well formed", () => {
       "20261128120100_historical_import_functions.sql: private.historical_import_resolutions",
       "20261128120100_historical_import_functions.sql: private.historical_import_rows",
       "20261128120100_historical_import_functions.sql: public.order_items",
+      // PLAT-0012: the owner-only administrative deletion (records.delete) removes the sign-in account of a customer it deletes together with them
+      "20261203130000_admin_record_deletion.sql: auth.users",
     ]);
   });
 

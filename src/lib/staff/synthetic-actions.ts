@@ -19,7 +19,7 @@ import { revalidatePath } from "next/cache";
 import { requireStaff, type StaffContext } from "./session";
 import { echoValues, type StaffFormState } from "./form-state";
 import { DENIED, failureState } from "./outcomes";
-import { GATE_MESSAGE, SYNTHETIC_CLEANUP_PERMISSION, describeResult, readDeletionForm, readSelectionDeletionForm, syntheticCleanupGate, type CleanupPreview } from "./synthetic-cleanup";
+import { GATE_MESSAGE, RECORDS_DELETE_PERMISSION, SYNTHETIC_CLEANUP_PERMISSION, describeResult, readDeletionForm, readSelectionDeletionForm, syntheticCleanupGate, type CleanupPreview } from "./synthetic-cleanup";
 import { cleanSelection, MAX_SELECTION, RESOLVE_PAGE_SIZE } from "./selection";
 import { parseCustomersListQuery } from "./customers-list";
 import { ORDER_STATUS_OPTIONS, parseOrdersListQuery } from "./orders-list";
@@ -27,14 +27,17 @@ import { ORDER_STATUS_OPTIONS, parseOrdersListQuery } from "./orders-list";
 const BAD_FORM: StaffFormState = { status: "error", message: "The form was incomplete. Nothing was deleted." };
 
 /** Runs one action as the verified owner, with the gate and the permission checked first, and turns every failure into a safe message. */
-async function run(nextPath: string, formData: FormData, work: (ctx: StaffContext) => Promise<StaffFormState>): Promise<StaffFormState> {
+async function run(nextPath: string, formData: FormData, work: (ctx: StaffContext) => Promise<StaffFormState>, allowAdmin = false): Promise<StaffFormState> {
   const ctx = await requireStaff(nextPath);
   // Whatever goes wrong, what was typed goes back to the form (never the confirmation words: echoValues leaves those out).
   const failed = (state: StaffFormState): StaffFormState => (state.status === "error" && !state.values ? { ...state, values: echoValues(formData) } : state);
-  const gate = syntheticCleanupGate(process.env);
-  if (!gate.available) return failed({ status: "error", message: GATE_MESSAGE[gate.reason] });
-  // The database checks the permission again; this only avoids a round trip and gives a clear message.
-  if (!ctx.can(SYNTHETIC_CLEANUP_PERMISSION)) return failed({ status: "error", message: DENIED });
+  // Administrative deletion (records.delete) needs neither the DEV-only gate nor its permission; the selection actions are the only ones that may take this path.
+  if (!(allowAdmin && ctx.can(RECORDS_DELETE_PERMISSION))) {
+    const gate = syntheticCleanupGate(process.env);
+    if (!gate.available) return failed({ status: "error", message: GATE_MESSAGE[gate.reason] });
+    // The database checks the permission again; this only avoids a round trip and gives a clear message.
+    if (!ctx.can(SYNTHETIC_CLEANUP_PERMISSION)) return failed({ status: "error", message: DENIED });
+  }
   try {
     return failed(await work(ctx));
   } catch (error) {
@@ -78,9 +81,11 @@ const BAD_SELECTION = `The selection was empty or too large. At most ${MAX_SELEC
 /** The same four checks as `run()`, for the two read-only actions that answer with data instead of a form state. */
 async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: StaffContext) => Promise<T>): Promise<T | { ok: false; message: string }> {
   const ctx = await requireStaff(nextPath);
-  const gate = syntheticCleanupGate(process.env);
-  if (!gate.available) return { ok: false, message: GATE_MESSAGE[gate.reason] };
-  if (!ctx.can(SYNTHETIC_CLEANUP_PERMISSION)) return { ok: false, message: DENIED };
+  if (!ctx.can(RECORDS_DELETE_PERMISSION)) {
+    const gate = syntheticCleanupGate(process.env);
+    if (!gate.available) return { ok: false, message: GATE_MESSAGE[gate.reason] };
+    if (!ctx.can(SYNTHETIC_CLEANUP_PERMISSION)) return { ok: false, message: DENIED };
+  }
   try {
     return await work(ctx);
   } catch (error) {
@@ -91,10 +96,10 @@ async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: 
 
 /** What deleting these customers and orders would do, exactly. Read only: nothing is changed by asking. */
 export async function previewSelectionAction(customerIds: unknown, orderIds: unknown): Promise<SelectionPreviewState> {
-  return guarded("/admin/customers", async ({ api }) => {
+  return guarded("/admin/customers", async ({ api, can }) => {
     const ids = cleanSelection(customerIds, orderIds);
     if (!ids) return { ok: false as const, message: BAD_SELECTION };
-    return { ok: true as const, preview: await api.syntheticSelectionPreview(ids.customers, ids.orders) };
+    return { ok: true as const, preview: can(RECORDS_DELETE_PERMISSION) ? await api.recordsPreview(ids.customers, ids.orders) : await api.syntheticSelectionPreview(ids.customers, ids.orders) };
   });
 }
 
@@ -138,10 +143,12 @@ export async function resolveMatchingAction(kind: unknown, filters: unknown): Pr
 /** Permanently deletes the selection the person previewed and confirmed. All of it or none of it. */
 export async function deleteSelectionAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const form = readSelectionDeletionForm(formData);
-  return run("/admin/customers", formData, async ({ api }) => {
+  return run("/admin/customers", formData, async ({ api, can }) => {
     if (!form) return BAD_FORM;
-    const result = await api.syntheticSelectionDelete(form.customers, form.orders, form.fingerprint, form.typed, form.acknowledge);
+    const result = can(RECORDS_DELETE_PERMISSION)
+      ? await api.recordsDelete(form.customers, form.orders, form.fingerprint, form.typed)
+      : await api.syntheticSelectionDelete(form.customers, form.orders, form.fingerprint, form.typed, form.acknowledge);
     refreshEverything();
     return { status: "success", ...describeResult(result) };
-  });
+  }, true);
 }

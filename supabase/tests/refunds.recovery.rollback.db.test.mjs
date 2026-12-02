@@ -72,7 +72,7 @@ suite("the rollback of the cost-recovery release, rehearsed", () => {
 
   it("on a database where nothing of the release was used, it puts the catalogue back exactly as it was before the release", () => {
     // a fresh copy: the release applied, nothing recorded
-    const fresh = startDatabase({ schedule: "confirmed" });
+    const fresh = startDatabase({ schedule: "confirmed", before: "20261203120000_refund_identity_without_recovery.sql" });
     try {
       seedIdempotencyFixtures(fresh, { probes: false });
       const wanted = catalog(beforeDb);
