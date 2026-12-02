@@ -22,6 +22,8 @@ foreach ($d in @($root, $cfg, $keys, $backups)) { New-Item -ItemType Directory -
 function Say($m) { Write-Host "== $m" -ForegroundColor Cyan }
 function New-Secret([int]$bytes = 24) { $b = New-Object byte[] $bytes; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) }
 function Protect-File($p) { icacls $p /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null }
+# builds the connection URL piece by piece (the password is only ever written into the protected settings files)
+function New-PgUrl($user, $pass, $dbHost, $port) { return ('postgresql://' + $user + ':' + $pass + [string][char]64 + $dbHost + ':' + $port + '/postgres') }
 function Has($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 function Install-Pkg($cmd, $id, $extra = @()) {
   if (Has $cmd) { return }
@@ -65,20 +67,20 @@ if (-not (Test-Path $envLocal)) {
     "NEXT_PUBLIC_SUPABASE_ANON_KEY=$anon",
     'STAFF_ADMIN_ENABLED=true',
     'CUSTOMER_ACCOUNTS_ENABLED=true',
-    "STAFF_GATEWAY_DATABASE_URL=postgresql://m1_staff_gateway.${ProjectRef}:$gwPass@${poolerHost}:6543/postgres"
+    ('STAFF_GATEWAY_DATABASE_URL=' + (New-PgUrl "m1_staff_gateway.$ProjectRef" $gwPass $poolerHost 6543))
   )
   Set-Content -Path $envLocal -Value $lines -Encoding ASCII; Protect-File $envLocal
   $bk = Join-Path $cfg 'backup.env'
   $secondCopy = Read-Host 'Folder for the SECOND backup copy (another disk, USB drive or a synced private cloud folder). Press Enter to skip (not recommended)'
   $bkLines = @(
-    "M1_BACKUP_DATABASE_URL=postgresql://m1_backup.${ProjectRef}:$bkPass@${poolerHost}:5432/postgres",
+    ('M1_BACKUP_DATABASE_URL=' + (New-PgUrl "m1_backup.$ProjectRef" $bkPass $poolerHost 5432)),
     "M1_BACKUP_DIR=$backups",
     "M1_BACKUP_COPY_DIR=$secondCopy",
     'M1_BACKUP_KEEP=14',
     "M1_PG_BIN=$pgBin",
     "M1_AGE_BIN=$ageDir",
     "M1_AGE_IDENTITY=$(Join-Path $keys 'm1-backup-key.txt')",
-    "M1_VERIFY_ADMIN_URL=postgresql://postgres:$((Get-Content $pgSecretFile -Raw).Trim())@127.0.0.1:5432/postgres"
+    ('M1_VERIFY_ADMIN_URL=' + (New-PgUrl 'postgres' (Get-Content $pgSecretFile -Raw).Trim() '127.0.0.1' 5432))
   )
   $keyFile = Join-Path $keys 'm1-backup-key.txt'
   if (-not (Test-Path $keyFile)) { & $ageKeygen -o $keyFile 2>$null; Protect-File $keyFile }

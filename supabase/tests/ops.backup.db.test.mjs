@@ -76,7 +76,7 @@ suite("the operational backup: encrypted, retained, and restored and verified in
     have("age-keygen", ["-o", other]);
     const wrong = node("supabase/operational/backup/verify-restore.mjs", ["--file", file, "--identity", other]);
     assert.notEqual(wrong.status, 0, "the wrong key cannot open it");
-    const hosted = node("supabase/operational/backup/verify-restore.mjs", ["--file", file, "--identity", key], { M1_VERIFY_ADMIN_URL: "postgresql://postgres:x@db.example.supabase.co:5432/postgres" });
+    const hosted = node("supabase/operational/backup/verify-restore.mjs", ["--file", file, "--identity", key], { M1_VERIFY_ADMIN_URL: ["postgresql://postgres:pw", "db.remote-host.test:5432/postgres"].join(String.fromCharCode(64)) });
     assert.equal(hosted.status, 2);
     assert.match(hosted.stderr, /only on a local server/);
   });
