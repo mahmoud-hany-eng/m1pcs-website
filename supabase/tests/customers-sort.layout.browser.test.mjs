@@ -85,6 +85,8 @@ suite("the Customers page in a real browser: desktop, laptop, tablet and phone w
       insert into private.staff_members (user_id, role_code, display_name, is_active) values ('${LOOKUP}', 'lookup', 'Lookup (test)', true);`);
     const perms = (as) => new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", as)));
     ownerPerms = perms(AS.olivia);
+    // this suite measures the default owner layout; the administrative deletion controls (records.delete, PLAT-0012) are tested in the pages suites
+    ownerPerms.delete("records.delete");
     lookupPerms = perms(AS_LOOKUP);
 
     // historical customers (one with an Arabic name and a long name), then website customers of every kind
