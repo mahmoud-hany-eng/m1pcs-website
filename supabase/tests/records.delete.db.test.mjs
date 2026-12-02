@@ -250,7 +250,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
 
   it("an erroneous IMPORTED order with its refund, recovered cost and loyalty goes completely: the exact rows promised, the customer stays, the audit is the only addition; a selection holding an issued financial record is blocked as a whole", () => {
     const HEAD = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref,Notes,Recoverable Product Cost\n";
-    const name = "Refundtest Alpha", phone = "+97455588811";
+    const name = "Refundtest Alpha", phone = "+97455559311";
     const csv = HEAD + [name, phone, "2025-08-01", "3390", "2900", "490", "", "", "", "", "", ""].join(",") + "\n" + [name, phone, "2025-08-05", "", "", "", "", "", "220", "", "", "170"].join(",") + "\n";
     const a = lib.p.analyzeHistoricalCsv(csv, { today: qatarToday(), ratePerPointMinor: 1000 });
     assert.equal(a.ok, true, a.message);
