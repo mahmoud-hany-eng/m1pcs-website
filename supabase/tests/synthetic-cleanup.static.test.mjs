@@ -279,7 +279,7 @@ describe("the website's side", () => {
     assert.match(form, /import \{ isDeletionReady \} from "@\/lib\/staff\/synthetic-cleanup";/);
     const pure = strip(read("src/lib/staff/synthetic-cleanup.ts"));
     assert.doesNotMatch(pure, /server-only|from\s+["']pg["']|staff\/(?:gateway|session)|process\.env|STAFF_GATEWAY|SERVICE_ROLE|\bfetch\(/);
-    assert.deepEqual([...pure.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]).sort(), ["./selection", "./validation", "@/lib/platform/money"]);
+    assert.deepEqual([...pure.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]).sort(), ["./selection", "./validation", "@/lib/platform/deployment-mode", "@/lib/platform/money"]);
     // and the existing rule that keeps staff code out of client components names exactly these three modules (the server actions, this pure module and the selection rules) as the additions
     assert.match(read("supabase/tests/static.test.mjs"), /\(\?:synthetic-\(\?:actions\|cleanup\)\|selection\)\(\?=\["'\]\)/);
   });
@@ -290,7 +290,7 @@ describe("the website's side", () => {
     assert.match(example, /^# SYNTHETIC_CLEANUP_PROJECT_REF=$/m);
     assert.doesNotMatch(example, /NEXT_PUBLIC_SYNTHETIC/);
     const users = walk("src", (p) => /\.(ts|tsx)$/.test(p)).filter((p) => /SYNTHETIC_CLEANUP_(ENABLED|PROJECT_REF)/.test(strip(read(p))));
-    assert.deepEqual(users, ["src/lib/staff/synthetic-cleanup.ts"]);
+    assert.deepEqual(users, ["src/lib/platform/deployment-mode.ts", "src/lib/staff/synthetic-cleanup.ts"]);
     assert.doesNotMatch(read("src/lib/staff/synthetic-cleanup.ts"), /NEXT_PUBLIC_SYNTHETIC/);
   });
 
