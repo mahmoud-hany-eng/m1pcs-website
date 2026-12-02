@@ -122,6 +122,28 @@ suite("the Customers and Orders pages with Select and Delete: drawn only where t
       assert.match(html, /aria-label="Delete order O-/);
     });
 
+    it("records.delete (administrative deletion): the owner gets the SAME controls on both pages with the website's cleanup flag off and the cleanup marker disabled, without the cleanup status being asked; staff do not", async () => {
+      const perms = new Set([...ownerPerms, "records.delete"]);
+      const markerOff = { ...api, syntheticStatus: async () => ({ installed: true, enabled: false, selection: true }) };
+      calls.length = 0;
+      const c = await draw(customersPage, {}, CLOSED_FLAG, { perms, apiOverride: markerOff });
+      const o = await draw(ordersPage, { size: "25" }, CLOSED_FLAG, { perms, apiOverride: markerOff });
+      const rows = count(c, "customers-delete-row");
+      assert.ok(rows >= 22, `a delete icon per customer row (${rows})`);
+      assert.equal(count(c, "customers-select-row"), rows);
+      assert.equal(count(c, "customers-select-button"), 1);
+      assert.equal(count(c, "customers-select-page"), 1);
+      assert.ok(c.indexOf("customers-select-button") < c.indexOf("New customer"), "Select next to New customer");
+      assert.equal(count(o, "orders-delete-row"), 50, "a delete icon per order row (table and phone card)");
+      assert.equal(count(o, "orders-select-row"), 50);
+      assert.equal(count(o, "orders-select-button"), 1);
+      assert.ok(o.indexOf("orders-select-button") < o.indexOf("New order"), "Select next to New order");
+      assert.doesNotMatch(c + o, /deletion-controls-notice/, "no 'hidden' notice when the controls are drawn");
+      assert.ok(!calls.some((x) => /status/i.test(JSON.stringify(x))), "the cleanup status is not asked: the administrative path does not depend on the marker");
+      const staff = await draw(customersPage, {}, CLOSED_FLAG, { perms: staffPerms, apiOverride: markerOff });
+      assert.equal(count(staff, "customers-delete-row") + count(staff, "customers-select-button"), 0, "staff get nothing");
+    });
+
     for (const [why, env, opts] of [
       ["the website's own flag is off", CLOSED_FLAG, {}],
       ["the deployment is Production", PRODUCTION, {}],

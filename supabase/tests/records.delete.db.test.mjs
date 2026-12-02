@@ -248,6 +248,41 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
     assert.deepEqual([r.same_orders, r.same_customers, r.same_ledger], [true, true, true]);
   });
 
+  it("an erroneous IMPORTED order with its refund, recovered cost and loyalty goes completely: the exact rows promised, the customer stays, the audit is the only addition; a selection holding an issued financial record is blocked as a whole", () => {
+    const HEAD = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref,Notes,Recoverable Product Cost\n";
+    const name = "Refundtest Alpha", phone = "+97455588811";
+    const csv = HEAD + [name, phone, "2025-08-01", "3390", "2900", "490", "", "", "", "", "", ""].join(",") + "\n" + [name, phone, "2025-08-05", "", "", "", "", "", "220", "", "", "170"].join(",") + "\n";
+    const a = lib.p.analyzeHistoricalCsv(csv, { today: qatarToday(), ratePerPointMinor: 1000 });
+    assert.equal(a.ok, true, a.message);
+    const batch = J(db.commit(`${AS.olivia}select admin.hist_stage_batch($j$${JSON.stringify(lib.pl.stagePayload(a, "synthetic"))}$j$::jsonb)::text;`)).batch_id;
+    let got = J(db.commit(`${AS.olivia}select admin.hist_get_batch('${batch}')::text;`));
+    J(db.commit(`${AS.olivia}select admin.hist_set_refund_link('${batch}', '${got.rows.find((r) => r.row_number === 3).id}', 'row', 2, null)::text;`));
+    got = J(db.commit(`${AS.olivia}select admin.hist_get_batch('${batch}')::text;`));
+    const t = got.totals;
+    const confirm = {
+      phrase: `IMPORT ${t.orders} ORDERS AND ${t.refunds} REFUNDS`,
+      attest: { date_is_completion_date: true, revenue_is_final_payable: true, orders_fully_paid: true, costs_complete: true, refunds_returned: true },
+      expected: { orders: t.orders, revenue_minor: t.revenue_minor, cost_minor: t.cost_minor, points: t.points, refunds: t.refunds, refund_minor: t.refund_minor, recovered_minor: t.recovered_minor },
+    };
+    J(db.commit(`${AS.olivia}select admin.hist_commit_batch('${batch}', $c$${JSON.stringify(confirm)}$c$::jsonb, false)::text;`));
+    const customer = scalar(`select id from public.customers where full_name = '${name}'`);
+    const order = scalar(`select id from public.orders where customer_id = '${customer}'`);
+    assert.equal(count(`select count(*) from public.order_refunds where order_id = '${order}'`), 1, "the refund exists");
+    assert.equal(count(`select count(*) from private.refund_cost_recoveries c join public.order_refunds r on r.id = c.refund_id where r.order_id = '${order}'`), 1, "the recovered cost exists");
+    assert.ok(count(`select count(*) from public.loyalty_ledger where customer_id = '${customer}'`) >= 1, "loyalty entries exist");
+    // a selection that also holds an issued financial record (a platform order with a payment) is blocked as a whole, and nothing changes
+    const mixed = tryDelete({ orders: [order, made.kenA] });
+    assert.ok(mixed.preview.blockers.some((b) => b.code === "issued_financial_record"));
+    assert.deepEqual([mixed.same_orders, mixed.same_customers, mixed.same_ledger, mixed.guards_on], [true, true, true, true]);
+    // the imported order alone: everything of it goes, exactly as promised, and the customer stays
+    const r = run({ orders: [order] });
+    assert.equal(r.preview.can_execute, true, JSON.stringify(r.preview.blockers));
+    for (const table of ["public.orders", "public.order_refunds", "private.refund_cost_recoveries"]) assert.equal(r.removed[table], 1, table);
+    assert.ok((r.removed["public.loyalty_ledger"] ?? 0) >= 1, "its loyalty entries go with it");
+    assert.equal(r.removed["public.customers"] ?? 0, 0, "the customer stays");
+    assert.deepEqual(r.appeared, { "private.audit_log": 1 }, "nothing changed or appeared except the audit entry");
+  });
+
   it("a stale fingerprint and a wrong confirmation are refused and change nothing; a customer with no orders is deleted", () => {
     const a = tryDelete({ customers: [P.solo], fingerprint: "0".repeat(32) });
     assert.match(a.msg, /impact has changed/);
