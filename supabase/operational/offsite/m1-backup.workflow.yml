@@ -1,0 +1,53 @@
+# Daily encrypted off-site backup with a PostgreSQL 17 restore check, run by GitHub Actions in a SEPARATE private repository (free), never on the owner's computer.
+# This file is a TEMPLATE: it lives here so it is reviewed with the code, and is copied to .github/workflows/ of the private backup repository, together with
+# the three files of supabase/operational/backup/ (copied to backup/). It is deliberately not in this repository's .github (its CI policy forbids schedules).
+# Secrets of the backup repository: M1_BACKUP_DATABASE_URL (session-pooler URL of the read-only m1_backup login), M1_AGE_RECIPIENT (public key age1...).
+# The private key of the age pair is never stored here. Artifacts of a private repository are private; they are kept 14 days. A failed run e-mails the owner.
+name: m1-backup
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      restore-target:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL 17 client tools and age
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17 age
+          pg_dump --version
+      - name: Back up, encrypted to the owner's key and to a throwaway key
+        env:
+          M1_BACKUP_DATABASE_URL: ${{ secrets.M1_BACKUP_DATABASE_URL }}
+          OWNER_RECIPIENT: ${{ secrets.M1_AGE_RECIPIENT }}
+          M1_BACKUP_DIR: ${{ github.workspace }}/out
+          M1_BACKUP_KEEP: "14"
+        run: |
+          age-keygen -o "$RUNNER_TEMP/throwaway.txt" 2> "$RUNNER_TEMP/throwaway.pub"
+          THROWAWAY="$(grep -o 'age1[a-z0-9]*' "$RUNNER_TEMP/throwaway.pub" | head -1)"
+          M1_AGE_RECIPIENT="$OWNER_RECIPIENT,$THROWAWAY" node backup/backup.mjs
+          grep -q WARNING out/backup.log && echo "::warning::database storage is above 80% of the Free plan" || true
+      - name: Restore it into the isolated PostgreSQL 17 server and compare everything (grants, row-level security, policies, roles)
+        env:
+          M1_BACKUP_DIR: ${{ github.workspace }}/out
+          M1_VERIFY_ADMIN_URL: postgresql://postgres@127.0.0.1:5432/postgres
+        run: node backup/verify-restore.mjs --identity "$RUNNER_TEMP/throwaway.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m1-backup-${{ github.run_id }}
+          path: out/m1-ops-*
+          retention-days: 14
+          if-no-files-found: error

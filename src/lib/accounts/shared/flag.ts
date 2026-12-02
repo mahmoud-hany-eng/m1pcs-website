@@ -15,14 +15,19 @@
  * accounts in production is a deliberate, separately approved change that removes this guard; it is not done here.
  */
 
+import { deploymentMode } from "@/lib/platform/deployment-mode";
+
 export type EnvSource = Readonly<Record<string, string | undefined>>;
 
 export type AccountsGate =
   | { enabled: true; reason: "enabled" }
-  | { enabled: false; reason: "flag_off" | "blocked_in_production" };
+  | { enabled: false; reason: "flag_off" | "blocked_in_production" | "blocked_deployment" };
 
 export function customerAccountsGate(env: EnvSource): AccountsGate {
   if (env.CUSTOMER_ACCOUNTS_ENABLED !== "true") return { enabled: false, reason: "flag_off" };
+  const mode = deploymentMode(env).mode;
+  if (mode === "operational") return { enabled: true, reason: "enabled" };
+  if (mode === "blocked") return { enabled: false, reason: "blocked_deployment" };
   if (env.VERCEL_ENV === "production") return { enabled: false, reason: "blocked_in_production" };
   return { enabled: true, reason: "enabled" };
 }

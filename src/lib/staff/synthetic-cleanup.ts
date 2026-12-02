@@ -13,6 +13,7 @@
  * The database has its own, separate gate (the functions exist only where supabase/dev-only/synthetic-cleanup/install.sql was run by hand, the marker must be
  * enabled, and the permission synthetic.cleanup is owner-only with a second factor). A static test proves no migration can carry the tool anywhere.
  */
+import { deploymentMode } from "@/lib/platform/deployment-mode";
 import { formatQar } from "@/lib/platform/money";
 import { cleanSelection } from "./selection";
 import { isUuid } from "./validation";
@@ -38,6 +39,8 @@ export function projectRefOf(url: string | undefined): string | null {
 
 export function syntheticCleanupGate(env: EnvSource): CleanupGate {
   if (env.VERCEL_ENV === "production") return { available: false, reason: "blocked_in_production" };
+  // only a plain development deployment may show the DEV-only tool: never an operational one, never one that reaches the operational database
+  if (deploymentMode(env).mode !== "development") return { available: false, reason: "blocked_in_production" };
   if (env.SYNTHETIC_CLEANUP_ENABLED !== "true") return { available: false, reason: "flag_off" };
   const named = (env.SYNTHETIC_CLEANUP_PROJECT_REF ?? "").trim().toLowerCase();
   if (!/^[a-z0-9]{8,40}$/.test(named)) return { available: false, reason: "project_not_named" };

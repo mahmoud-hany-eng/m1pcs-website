@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, appendFileSync, statSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { SCHEMAS, ageTool, assertCanReadEverything, loadEnvFile, manifest, need, pgEnv, run, same, security, tool } from "./lib.mjs";
+import { SCHEMAS, ageTool, assertCanReadEverything, loadEnvFile, manifest, need, pgEnv, run, same, security, sql, tool } from "./lib.mjs";
 
 const envArg = process.argv.indexOf("--env");
 if (envArg > 0) loadEnvFile(process.argv[envArg + 1]);
@@ -30,8 +30,9 @@ function prune(folder) {
 try {
   const env = pgEnv(need("M1_BACKUP_DATABASE_URL"));
   assertCanReadEverything(env);
-  const recipient = need("M1_AGE_RECIPIENT");
-  if (!/^age1[a-z0-9]+$/.test(recipient)) throw new Error("M1_AGE_RECIPIENT must be an age public key (age1...)");
+  // one or more age public keys, comma-separated (the off-site job adds a throwaway key so that it can prove the restore, then discards it)
+  const recipients = need("M1_AGE_RECIPIENT").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!recipients.length || !recipients.every((r) => /^age1[a-z0-9]+$/.test(r))) throw new Error("M1_AGE_RECIPIENT must be age public keys (age1...)");
   const name = `m1-ops-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
   const plain = join(dir, `${name}.dump.partial`);
   const enc = join(dir, `${name}.dump.age`);
@@ -45,8 +46,12 @@ try {
     rmSync(plain, { force: true });
     if (attempt === 3) throw new Error("the data kept changing while the backup ran; try again");
   }
-  try { run(ageTool("age"), ["--recipient", recipient, "--output", enc, plain]); } finally { rmSync(plain, { force: true }); }
+  try { run(ageTool("age"), [...recipients.flatMap((r) => ["--recipient", r]), "--output", enc, plain]); } finally { rmSync(plain, { force: true }); }
   const size = statSync(enc).size;
+  // storage against the Free plan's 500 MB: receipts are PDFs stored in the database
+  const [dbBytes, receiptBytes] = sql(env, "select pg_database_size(current_database()), coalesce((select sum(size_bytes) from private.order_receipts), 0)").split("|").map(Number);
+  const pct = Math.round((dbBytes / (500 * 1024 * 1024)) * 100);
+  log(`storage database ${(dbBytes / 1048576).toFixed(1)} MB (${pct}% of the Free 500 MB), receipts ${(receiptBytes / 1048576).toFixed(1)} MB${pct >= 80 ? " WARNING: above 80%, plan an upgrade or remove old receipts" : ""}`);
   const sha = createHash("sha256").update(readFileSync(enc)).digest("hex");
   const meta = { created_at: new Date().toISOString(), file: `${name}.dump.age`, bytes: size, sha256: sha, ...before };
   writeFileSync(join(dir, `${name}.manifest.json`), JSON.stringify(meta, null, 2));
