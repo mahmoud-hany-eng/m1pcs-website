@@ -35,12 +35,22 @@ suite("the operational backup: encrypted, retained, and restored and verified in
     key = join(work, "key.txt");
     const k = have("age-keygen", ["-o", key]);
     recipient = /(age1[a-z0-9]+)/.exec(k.stderr + k.stdout)[1];
+    // the backup login exactly as the setup creates it: read everything, never write; row-level security is added in the first test
+    assert.ok(db.cluster.psql(`create role m1_backup login; grant pg_read_all_data to m1_backup; alter role m1_backup set default_transaction_read_only = on;`).ok);
     env = {
-      ...process.env, PGSSLMODE: "disable", M1_PG_BIN: bin, M1_BACKUP_DATABASE_URL: url(db.cluster, db.cluster.database), M1_AGE_RECIPIENT: recipient,
+      ...process.env, PGSSLMODE: "disable", M1_PG_BIN: bin, M1_BACKUP_DATABASE_URL: url(db.cluster, db.cluster.database).replace("postgres@", "m1_backup@"), M1_AGE_RECIPIENT: recipient,
       M1_BACKUP_DIR: join(work, "local"), M1_BACKUP_COPY_DIR: join(work, "second"), M1_VERIFY_ADMIN_URL: url(restore, "postgres"),
     };
   });
   after(() => { db?.stop(); restore?.stop(); if (work) rmSync(work, { recursive: true, force: true }); });
+
+  it("a backup login that cannot bypass row-level security is refused (pg_read_all_data alone does not)", () => {
+    const r = node("supabase/operational/backup/backup.mjs", []);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout + r.stderr, /BYPASSRLS/);
+    assert.ok(!existsSync(join(work, "local")) || !readdirSync(join(work, "local")).some((f) => f.endsWith(".dump.age")), "no backup was written");
+    assert.ok(db.cluster.psql("alter role m1_backup bypassrls;").ok);
+  });
 
   it("writes an encrypted dump, a manifest and a second copy; the plain dump is gone and nothing readable is in the file", () => {
     const r = node("supabase/operational/backup/backup.mjs", []);
@@ -54,10 +64,13 @@ suite("the operational backup: encrypted, retained, and restored and verified in
     assert.ok(!enc.includes("PGDMP"), "the dump magic is not visible");
     const m = JSON.parse(readFileSync(join(work, "local", files.find((f) => f.endsWith(".manifest.json"))), "utf8"));
     assert.ok(Object.values(m.tables).reduce((a, t) => a + t.rows, 0) > 10, "the synthetic data is populated");
+    assert.ok(m.security.grants.count > 0 && m.security.rls.count > 0, "grants and row-level security are recorded");
+    assert.ok(m.security.roles.some((r) => r.name === "m1_staff_gateway") && m.security.roles.some((r) => r.name === "m1_backup" && r.bypassrls), "the roles the grants name are recorded");
+    assert.ok(m.tables["private.staff_members"]?.rows > 0, "rows of a row-level-security table are in the backup");
     assert.doesNotMatch(readFileSync(join(work, "local", "backup.log"), "utf8"), /password|postgresql:\/\//i, "the log holds no credential");
   });
 
-  it("the restore into an isolated server reproduces every table (rows and hashes) and every function", () => {
+  it("the restore into an isolated server reproduces every table, function, grant, row-level-security switch and policy, with the roles recreated", () => {
     const file = join(work, "local", readdirSync(join(work, "local")).find((f) => f.endsWith(".dump.age")));
     const r = node("supabase/operational/backup/verify-restore.mjs", ["--file", file, "--identity", key]);
     assert.equal(r.status, 0, r.stdout + r.stderr);

@@ -1,14 +1,14 @@
 <#
   M1 operational setup for Windows (PLAT-0012). Run it in PowerShell as your normal user:
-      powershell -ExecutionPolicy Bypass -File setup.ps1
+      powershell -ExecutionPolicy Bypass -File setup.ps1 -Commit <the approved 40-character commit>
   It installs what is missing (Node.js LTS, Git, PostgreSQL 17, age) with winget, fetches and builds the admin website, writes its settings to files that only
   your Windows account can read, creates the encrypted daily backup (14 copies, plus a second location) with a weekly restore check, and puts two shortcuts on
-  your desktop. It can be run again at any time; it keeps what already exists. Nothing secret is printed: the two SQL statements you must paste into the
+  your desktop. The website is installed at exactly the commit you pass (no branch is followed, nothing is pulled); the script stops at the first failure. It can be run again with the same command; it keeps what already exists. Nothing secret is printed: the two SQL statements you must paste into the
   Supabase SQL editor are copied to the clipboard.
 #>
 param(
   [string]$ProjectRef = 'vhtfuhicounxgvfqylop',
-  [string]$Branch = 'claude/plat-0011-refund-management',
+  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
   [string]$Repo = 'https://github.com/mahmoud-hany-eng/m1pcs-website.git'
 )
 $ErrorActionPreference = 'Stop'
@@ -19,6 +19,12 @@ $keys = Join-Path $root 'keys'
 $backups = Join-Path $root 'backups'
 foreach ($d in @($root, $cfg, $keys, $backups)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 
+# A native program's failure does not stop PowerShell by itself: every external command goes through Exec, which stops the whole script on a bad exit code.
+function Exec([string]$What, [scriptblock]$Cmd, [int[]]$Ok = @(0)) {
+  & $Cmd
+  if ($Ok -notcontains $LASTEXITCODE) { throw "$What failed (exit code $LASTEXITCODE). The setup stopped here; fix the problem and run the same command again." }
+}
+function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function Say($m) { Write-Host "== $m" -ForegroundColor Cyan }
 function New-Secret([int]$bytes = 24) { $b = New-Object byte[] $bytes; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) }
 function Protect-File($p) { icacls $p /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null }
@@ -28,8 +34,9 @@ function Has($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 function Install-Pkg($cmd, $id, $extra = @()) {
   if (Has $cmd) { return }
   Say "Installing $id"
-  winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements @extra
-  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+  Exec "Installing $id" { winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements @extra } @(0, -1978335189)
+  Refresh-Path
+  if (-not (Has $cmd)) { throw "$id was installed but '$cmd' is still not found. Close PowerShell, open it again and run the same command." }
 }
 
 if (-not (Has winget)) { throw 'winget is missing. Install "App Installer" from the Microsoft Store, then run this script again.' }
@@ -41,7 +48,8 @@ if (-not (Test-Path 'C:\Program Files\PostgreSQL\17\bin\pg_dump.exe')) {
   Say 'Installing PostgreSQL 17 (it asks for administrator approval; it is used only for the restore check)'
   $pgPass = New-Secret 16
   Set-Content -Path $pgSecretFile -Value $pgPass -Encoding ASCII; Protect-File $pgSecretFile
-  winget install --id PostgreSQL.PostgreSQL.17 --exact --silent --accept-package-agreements --accept-source-agreements --override "--mode unattended --unattendedmodeui none --superpassword $pgPass --servicename postgresql-x64-17"
+  Exec 'Installing PostgreSQL 17' { winget install --id PostgreSQL.PostgreSQL.17 --exact --silent --accept-package-agreements --accept-source-agreements --override "--mode unattended --unattendedmodeui none --superpassword $pgPass --servicename postgresql-x64-17" } @(0, -1978335189)
+  if (-not (Test-Path 'C:\Program Files\PostgreSQL\17\bin\pg_dump.exe')) { throw 'PostgreSQL 17 did not install (pg_dump.exe is missing). Run the same command again and approve the administrator prompt.' }
 }
 if (-not (Test-Path $pgSecretFile)) { throw "PostgreSQL 17 is installed but its local administrator password file ($pgSecretFile) is missing. Create that file containing the postgres password (set it again with pgAdmin if needed) and run this script again." }
 $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
@@ -49,8 +57,16 @@ $node = (Get-Command node).Source
 $ageDir = Split-Path (Get-Command age).Source
 $ageKeygen = Join-Path $ageDir 'age-keygen.exe'
 
-Say 'Fetching the website'
-if (-not (Test-Path (Join-Path $app '.git'))) { git clone --branch $Branch $Repo $app } else { git -C $app fetch origin $Branch; git -C $app checkout $Branch; git -C $app pull --ff-only origin $Branch }
+Say "Fetching the website at commit $Commit"
+if (-not (Test-Path (Join-Path $app '.git'))) {
+  if (Test-Path $app) { throw "$app exists but is not a Git checkout. Rename or delete it and run the same command again." }
+  Exec 'git clone' { git clone $Repo $app }
+}
+Exec 'git fetch' { git -C $app fetch --quiet origin }
+if (@(git -C $app status --porcelain).Count -gt 0) { throw "$app has local changes. The approved commit is installed only on a clean checkout: remove the changes (or delete the folder) and run the same command again." }
+Exec 'git checkout of the approved commit' { git -C $app checkout --quiet --detach $Commit }
+$head = (git -C $app rev-parse HEAD).Trim()
+if ($head -ne $Commit) { throw "The checkout is at $head, not the approved commit $Commit." }
 
 # ---- settings (secrets stay in files only your account can read) ----
 $envLocal = Join-Path $app '.env.local'
@@ -87,7 +103,8 @@ if (-not (Test-Path $envLocal)) {
   $recipient = ((Get-Content $keyFile) | Where-Object { $_ -match '^# public key: (age1\S+)' } | ForEach-Object { $Matches[1] })[0]
   $bkLines += "M1_AGE_RECIPIENT=$recipient"
   Set-Content -Path $bk -Value $bkLines -Encoding ASCII; Protect-File $bk
-  $gatewaySql = "alter role m1_staff_gateway login password '$gwPass';`ncreate role m1_backup login password '$bkPass';`ngrant pg_read_all_data to m1_backup;"
+  # The backup login reads every row and can never write: BYPASSRLS (pg_read_all_data does not bypass row-level security), pg_read_all_data, and read-only sessions.
+  $gatewaySql = "alter role m1_staff_gateway login password '$gwPass';`ndo `$`$ begin if not exists (select 1 from pg_roles where rolname = 'm1_backup') then create role m1_backup login; end if; end `$`$;`nalter role m1_backup login bypassrls password '$bkPass';`ngrant pg_read_all_data to m1_backup;`nalter role m1_backup set default_transaction_read_only = on;"
 } else { Say 'Settings already exist; kept' }
 
 if ($gatewaySql) {
@@ -100,7 +117,8 @@ if ($gatewaySql) {
 }
 
 Say 'Building the website (a few minutes)'
-Push-Location $app; npm ci; npm run build; Pop-Location
+Push-Location $app
+try { Exec 'npm ci' { npm ci }; Exec 'the website build' { npm run build } } finally { Pop-Location }
 
 Say 'Encrypted daily backup'
 $bkEnv = Join-Path $cfg 'backup.env'
@@ -110,6 +128,10 @@ $act = New-ScheduledTaskAction -Execute $node -Argument "`"$backupJs`" --env `"$
 Register-ScheduledTask -TaskName 'M1 Ops Backup (daily)' -Action $act -Trigger (New-ScheduledTaskTrigger -Daily -At 2:30am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable) -Force | Out-Null
 $act2 = New-ScheduledTaskAction -Execute $node -Argument "`"$verifyJs`" --env `"$bkEnv`"" -WorkingDirectory $app
 Register-ScheduledTask -TaskName 'M1 Ops Restore Check (weekly)' -Action $act2 -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3:30am) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -Force | Out-Null
+
+Say 'First backup and restore check (must end with RESTORE VERIFIED)'
+Exec 'the first backup' { & $node $backupJs --env $bkEnv }
+Exec 'the first restore check' { & $node $verifyJs --env $bkEnv }
 
 # ---- shortcuts ----
 $desk = [Environment]::GetFolderPath('Desktop')
@@ -125,4 +147,4 @@ Write-Host "  2. Save a copy of your backup KEY somewhere that is NOT this PC (p
 Write-Host '  3. Supabase Dashboard > Authentication: Confirm email ON, Site URL and Redirect URL http://127.0.0.1:3000 (and http://127.0.0.1:3000/**), TOTP (MFA) ON, and the email templates from supabase\templates (token-hash links).'
 Write-Host '  4. Double-click "Start M1 Admin", sign up with your email, confirm it, then run in the SQL Editor (replace the address):'
 Write-Host "       insert into private.staff_members (user_id, role_code, display_name) select id, 'owner', 'Owner' from auth.users where lower(email) = lower('YOU@EXAMPLE.COM');"
-Write-Host '     Sign in again and set up your authenticator app (MFA). Then double-click "M1 Backup Now" once: it must end with RESTORE VERIFIED.'
+Write-Host '     Sign in again and set up your authenticator app (MFA). The first backup and restore check already ran during setup.'

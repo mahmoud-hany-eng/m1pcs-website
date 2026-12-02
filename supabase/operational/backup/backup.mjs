@@ -3,11 +3,12 @@
 //   node supabase/operational/backup/backup.mjs [--env <file>]
 // Needs: M1_BACKUP_DATABASE_URL (session-pooler URL of a role that can read everything), M1_AGE_RECIPIENT (public key, age1...), M1_BACKUP_DIR.
 // Optional: M1_BACKUP_COPY_DIR (a second, separate place: another disk, a synced private folder), M1_BACKUP_KEEP (default 14), M1_PG_BIN, M1_AGE_BIN.
-// Writes <name>.dump.age (encrypted; the plain dump never stays on disk) and <name>.manifest.json (table row counts and hashes, no business data).
+// Writes <name>.dump.age (encrypted; the plain dump never stays on disk) and <name>.manifest.json (table row counts and hashes, grants, row-level-security and role
+// facts; no business data). The dump keeps the grants (no --no-privileges); roles themselves are recreated by the restore from the manifest.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, appendFileSync, statSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { SCHEMAS, ageTool, loadEnvFile, manifest, need, pgEnv, run, same, tool } from "./lib.mjs";
+import { SCHEMAS, ageTool, assertCanReadEverything, loadEnvFile, manifest, need, pgEnv, run, same, security, tool } from "./lib.mjs";
 
 const envArg = process.argv.indexOf("--env");
 if (envArg > 0) loadEnvFile(process.argv[envArg + 1]);
@@ -28,6 +29,7 @@ function prune(folder) {
 
 try {
   const env = pgEnv(need("M1_BACKUP_DATABASE_URL"));
+  assertCanReadEverything(env);
   const recipient = need("M1_AGE_RECIPIENT");
   if (!/^age1[a-z0-9]+$/.test(recipient)) throw new Error("M1_AGE_RECIPIENT must be an age public key (age1...)");
   const name = `m1-ops-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}`;
@@ -36,9 +38,9 @@ try {
   let before, after;
   // the manifest is taken before and after the dump; if the data moved in between, try again (up to 3 times)
   for (let attempt = 1; attempt <= 3; attempt++) {
-    before = manifest(env);
-    run(tool("pg_dump"), ["--format=custom", "--compress=6", "--no-owner", "--no-privileges", ...SCHEMAS.flatMap((s) => ["--schema", s]), "--file", plain], { env });
-    after = manifest(env);
+    before = { ...manifest(env), security: security(env) };
+    run(tool("pg_dump"), ["--format=custom", "--compress=6", "--no-owner", ...SCHEMAS.flatMap((s) => ["--schema", s]), "--file", plain], { env });
+    after = { ...manifest(env), security: security(env) };
     if (same(before, after)) break;
     rmSync(plain, { force: true });
     if (attempt === 3) throw new Error("the data kept changing while the backup ran; try again");

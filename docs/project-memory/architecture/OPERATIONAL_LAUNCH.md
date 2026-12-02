@@ -24,3 +24,14 @@ The Free project cannot be reached from the build environment and no database pa
 ## Your CSV (not imported yet)
 
 Upload it in the admin (Orders, Historical import). It is only ever **checked** until you confirm. Columns: `Customer`, `Phone Number`, `Date`, `Revenue`, `Cost`, `Profit`, `Month`, `Receipt`; refund rows state the refund in `Revenue` (negative) or the refund columns documented in `HISTORICAL_IMPORT.md`, and the product cost recovered in a **dedicated** column (`Recoverable Cost`, `Recovered Cost`, `Cost Recovered` and similar). A blank recovery cell is *not stated*; `0` means nothing recovered; the ordinary `Cost` column is never read as a recovery. Each refund needs your decision on the review screen. Import each refund once with its recovery decided; a later file can no longer create a second refund, but it will not change an existing recovery either (use *Record recovery*). Before confirming, compare customers, orders, refunds, revenue, cost and profit on the review screen with your own totals, and take a backup (`M1 Backup Now`) first.
+
+## Install pinned to an approved commit
+
+`setup.ps1 -Commit <40 hex>` installs the website at exactly that commit (detached checkout, verified with `git rev-parse`; no branch is followed and nothing is pulled; a dirty checkout is refused). Every external command (winget, git, `npm ci`, the build, the first backup and restore check) stops the script on a bad exit code.
+
+## Backup login and recovery (roles and grants, not only rows)
+
+* The backup login `m1_backup` has `BYPASSRLS` (`pg_read_all_data` alone does not bypass row-level security: without it a dump or manifest would silently miss rows), `pg_read_all_data`, and `default_transaction_read_only = on`. It is a login for the backup only; the application never uses it. `backup.mjs` refuses to run if the login lacks either attribute.
+* The dump keeps grants (no `--no-privileges`). The manifest records, besides row counts and hashes, a hash of every grant on tables, sequences, functions and schemas (owner grants excluded), the row-level-security switches and policies, and every role those name (login and bypass attributes, no passwords).
+* `verify-restore.mjs` recreates those roles (never able to log in) in the throwaway server, restores with grants, and compares tables, functions, grants, row-level security and policies. A backup is only trusted once it says `RESTORE VERIFIED`.
+* Rebuilding a lost operational project: create a project; apply the repository migrations at the approved commit (they create `m1_staff_gateway` and the grants); set the gateway and backup passwords with the SQL the setup prints; restore the verified dump with `pg_restore --no-owner --clean --if-exists` as the `postgres` role (grants come with it); run `verify-restore.mjs` on the same file first to be sure it is whole.
