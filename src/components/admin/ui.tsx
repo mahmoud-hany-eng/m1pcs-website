@@ -182,7 +182,7 @@ export function DataTable<T>({
                 </th>
               ))}
               {rowActions ? (
-                <th scope="col" className={`${ACTIONS_CELL} w-12 border-b border-border px-3 py-2.5`}>
+                <th scope="col" className={`${ACTIONS_CELL} w-12 border-b border-border px-1 py-2.5`}>
                   <span className="sr-only">Actions</span>
                 </th>
               ) : null}
@@ -218,7 +218,7 @@ export function DataTable<T>({
                         )}
                       </td>
                     ))}
-                    {rowActions ? <td className={`${ACTIONS_CELL} border-b border-border/60 px-3 py-3 text-right align-middle group-hover:bg-white/[0.03]`}>{rowActions(row, "table")}</td> : null}
+                    {rowActions ? <td className={`${ACTIONS_CELL} border-b border-border/60 px-1 py-3 text-right align-middle group-hover:bg-white/[0.03]`}>{rowActions(row, "table")}</td> : null}
                   </tr>
                 </Fragment>
               );

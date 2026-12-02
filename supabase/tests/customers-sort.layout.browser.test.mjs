@@ -85,8 +85,6 @@ suite("the Customers page in a real browser: desktop, laptop, tablet and phone w
       insert into private.staff_members (user_id, role_code, display_name, is_active) values ('${LOOKUP}', 'lookup', 'Lookup (test)', true);`);
     const perms = (as) => new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", as)));
     ownerPerms = perms(AS.olivia);
-    // this suite measures the default owner layout; the administrative deletion controls (records.delete, PLAT-0012) are tested in the pages suites
-    ownerPerms.delete("records.delete");
     lookupPerms = perms(AS_LOOKUP);
 
     // historical customers (one with an Arabic name and a long name), then website customers of every kind
@@ -232,7 +230,8 @@ suite("the Customers page in a real browser: desktop, laptop, tablet and phone w
               const cols = await p.locator("table th[scope=col]").evaluateAll((els) => els.map((el) => ({ text: el.innerText.trim(), width: el.getBoundingClientRect().width })));
               assert.deepEqual(
                 cols.map((c) => c.text.toUpperCase()),
-                (name === "spend" ? ["CUSTOMER", "CODE", "PHONE", "SOURCE", "ORDERS", "TOTAL SPENT", "WEBSITE ACCOUNT", "SINCE"] : ["CUSTOMER", "CODE", "PHONE", "SOURCE", "ORDERS", "WEBSITE ACCOUNT", "SINCE"]),
+                // the owner holds records.delete (PLAT-0012): a Select column in front and the delete icon's column at the end
+                (name === "spend" ? ["SELECT", "CUSTOMER", "CODE", "PHONE", "SOURCE", "ORDERS", "TOTAL SPENT", "WEBSITE ACCOUNT", "SINCE", "ACTIONS"] : ["SELECT", "CUSTOMER", "CODE", "PHONE", "SOURCE", "ORDERS", "WEBSITE ACCOUNT", "SINCE", "ACTIONS"]),
               );
               // the table's own scroller (not the dashboard's row of section tabs, which scrolls by design)
               const cut = await p.locator("table").evaluate((t) => t.parentElement.scrollWidth - t.parentElement.clientWidth);

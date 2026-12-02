@@ -199,7 +199,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
           assert.ok(b.sort.width >= 64 && b.filter.width >= 64);
           const rows = await p.evaluate(() => {
             const y = (sel) => [...document.querySelectorAll(sel)].filter((el) => el.getClientRects().length > 0).map((el) => el.getBoundingClientRect().top);
-            return { table: y("#orders-list table tbody tr"), cards: y("#orders-list > ul > li") };
+            return { table: y("#orders-list table tbody tr"), cards: y("#orders-list [data-testid=orders-selectable] > ul > li") };
           });
           const rowsY = viewport.width >= 1280 ? rows.table : rows.cards;
           assert.equal(rowsY.length, 5, `the latest five orders (${viewport.width >= 1280 ? "table" : "cards"})`);
@@ -217,21 +217,21 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
         try {
           const shown = await p.evaluate(() => ({
             table: [...document.querySelectorAll("#orders-list table")].some((el) => el.getClientRects().length > 0),
-            cards: [...document.querySelectorAll("#orders-list > ul > li")].some((el) => el.getClientRects().length > 0),
+            cards: [...document.querySelectorAll("#orders-list [data-testid=orders-selectable] > ul > li")].some((el) => el.getClientRects().length > 0),
           }));
           if (viewport.width >= 1280) {
             assert.deepEqual(shown, { table: true, cards: false }, "a table beside the sidebar from 1280px");
             const cols = await p.locator("#orders-list table th").evaluateAll((els) => els.map((el) => ({ text: el.innerText.trim(), width: el.getBoundingClientRect().width })));
-            assert.deepEqual(cols.map((c) => c.text.toUpperCase()), ["ORDER", "CUSTOMER", "ORDER PRICE", "COST", "PROFIT", "PLACED", "RECEIPTS", "ACTIONS"]); // seven data columns, and the owner's action column (the Refund link, PLAT-0011)
-            // the seven data columns each have room; the owner's action column is as wide as what it holds (the Refund link, when an order can be refunded)
-            for (const c of cols.filter((c) => c.text.toUpperCase() !== "ACTIONS")) assert.ok(c.width >= 60, `${c.text} is wide enough (${Math.round(c.width)}px)`);
+            assert.deepEqual(cols.map((c) => c.text.toUpperCase()), ["SELECT", "ORDER", "CUSTOMER", "ORDER PRICE", "COST", "PROFIT", "PLACED", "RECEIPTS", "ACTIONS"]); // seven data columns, the owner's Select column (records.delete, PLAT-0012) and the owner's action column (the Refund link, PLAT-0011)
+            // the seven data columns each have room (the Select column exists but is not drawn until Select mode is on); the owner's action column is as wide as what it holds (the Refund link, when an order can be refunded)
+            for (const c of cols.filter((c) => !["ACTIONS", "SELECT"].includes(c.text.toUpperCase()))) assert.ok(c.width >= 60, `${c.text} is wide enough (${Math.round(c.width)}px)`);
             const cut = await p.evaluate(() => [...document.querySelectorAll("#orders-list .overflow-x-auto")].filter((el) => el.getClientRects().length > 0).map((el) => el.scrollWidth - el.clientWidth));
             for (const overflow of cut) assert.ok(overflow <= 1, `the table is ${overflow}px wider than the room it has`);
             const wrapped = await p.locator("#orders-list table tbody tr").first().evaluate((row) => [...row.children].map((c) => c.getBoundingClientRect().height));
             assert.ok(Math.max(...wrapped) <= 90, `a row stays compact (${Math.round(Math.max(...wrapped))}px)`);
           } else {
             assert.deepEqual(shown, { table: false, cards: true }, "one card per order below 1280px");
-            const card = await p.locator("#orders-list > ul > li").first().innerText();
+            const card = await p.locator("#orders-list [data-testid=orders-selectable] > ul > li").first().innerText();
             for (const word of ["Customer", "Order price", "Cost", "Profit", "Placed", "Receipts"]) assert.match(card.toUpperCase(), new RegExp(word.toUpperCase()), `the card shows ${word}`);
           }
           const link = await p.locator("#orders-list a[href^='/admin/orders/']").filter({ visible: true }).first();
@@ -246,7 +246,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
       it("the Sort menu opens ON TOP of the table without moving it, is opaque and inside the screen, lists the six sorts with the current one marked, and each choice is tall enough to tap", async () => {
         const { page: p, close } = await open("sorted", viewport);
         try {
-          const firstRow = viewport.width >= 1280 ? "#orders-list table tbody tr" : "#orders-list > ul > li";
+          const firstRow = viewport.width >= 1280 ? "#orders-list table tbody tr" : "#orders-list [data-testid=orders-selectable] > ul > li";
           const before = await box(p, firstRow);
           assert.ok(!(await isOpen(p, T("orders-sort-menu"))), "closed until clicked");
           assert.equal((await p.locator(T("orders-sort-button")).getAttribute("aria-label")), "Sort: Profit: high to low");
