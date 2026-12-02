@@ -181,7 +181,8 @@ as $$
          'This refund has no reference. It matches an earlier import by customer, date and amount and is skipped. If it is a separate refund of the same amount on the same day, give it a reference in the file and upload again.', true, null
   from private.historical_import_rows r
   where r.batch_id = p_batch and r.kind = 'refund' and r.decision = 'skip' and r.skip_reason like 'already imported%'
-    and coalesce(nullif(btrim(r.refund_reference), ''), '-') = '-'  union all
+    and coalesce(nullif(btrim(r.refund_reference), ''), '-') = '-'
+  union all
   -- where a refund belongs: the owner chooses. Two or more possible sales and no decision blocks; a refund that cannot be recorded where it is linked blocks.
   select 'refund_link:' || r.id::text, 'refund_link',
          case when pl.problem is not null or (pl.target = 'none' and coalesce(rc.n, 0) >= 2 and rs.resolution is null) then 'error'
