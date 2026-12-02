@@ -578,7 +578,7 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
         for (const sql of [`select admin.list_payments(10, 0)`, `select admin.list_orders(null, null, 5, 0)`, `select admin.record_payment('${id}', 'deposit', 100, 'cash')`, `select admin.transition_order('${id}', 'on_hold')`, `select admin.create_customer('X', null, null, 'walk_in', 'en', null)`, `select admin.list_audit(5)`])
           refused(attempt(who, sql), /permission denied/, sql);
       }
-      assert.equal(read(`select count(*) from admin.my_permissions()`, AS.olivia), "29", "the owner holds 29: 26 since PLAT-0006 added finance.verify, import.manage since the historical-orders import, and refunds.read and refunds.manage since the refunds (owner only)");
+      assert.equal(read(`select count(*) from admin.my_permissions()`, AS.olivia), "30", "the owner holds 30: 26 since PLAT-0006 added finance.verify, import.manage since the historical-orders import, and refunds.read and refunds.manage since the refunds, and records.delete since the administrative deletion (owner only)");
       assert.equal(read(`select count(*) from admin.my_permissions()`, AS.sam), "10");
     });
 

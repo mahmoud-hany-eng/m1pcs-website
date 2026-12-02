@@ -32,6 +32,8 @@ export async function startCleanupDatabase() {
     seedIdempotencyFixtures(db, { probes: false });
     const installed = db.cluster.psql(`begin;\n${ATTEST}${sql("install.sql")}\ncommit;\n${sql("enable.sql")}`);
     assert.ok(installed.ok, installed.err);
+    // These suites test the DEV-only cleanup's OWN gates: the owner of this database does not hold the administrative deletion permission (records.delete, PLAT-0012, tested in records.delete.db.test.mjs).
+    assert.ok(db.cluster.psql("delete from private.role_permissions where permission_code = 'records.delete';").ok);
 
     const parse = await import("../../../src/lib/staff/historical/parse.ts");
     const payload = await import("../../../src/lib/staff/historical/payload.ts");

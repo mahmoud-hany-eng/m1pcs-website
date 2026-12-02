@@ -100,6 +100,8 @@ suite("the Customers page: one compact Sort by menu, drawn with the database's o
 
   before(async () => {
     db = startDatabase({ schedule: "confirmed" });
+    // these suites describe the default owner view; the administrative deletion controls (records.delete, PLAT-0012) have their own tests
+    assert.ok(db.cluster.psql("delete from private.role_permissions where permission_code = 'records.delete';").ok);
     seedIdempotencyFixtures(db);
     h = makeHelpers(db);
     db.commit(`insert into auth.users (id, email) values ('${LOOKUP}', 'lookup@example.test');

@@ -536,7 +536,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
   // =================================================================================================================
   describe("staff authorization is decided on the server from the staff tables", () => {
     it("lists the permissions of a role", () => {
-      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "29");
+      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "30");
       assert.equal(db.ok("select string_agg(p, ',' order by p) from admin.my_permissions() p;", AS.sam),
         "customers.manage,customers.read,notes.read,notes.write,orders.create,orders.read,orders.transition,quotations.manage,quotations.read,tracking.publish");
       assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.alice), "0");
@@ -585,12 +585,12 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
     it("the second-factor rule: a staff session without aal2 has no permission while the policy requires it", () => {
       assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.oliviaAal1), "0");
       db.denied(newOrder({ items: oneItem(100), who: AS.oliviaAal1 }), "", /permission denied: orders\.create/);
-      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "29");
+      assert.equal(db.ok("select count(*) from admin.my_permissions();", AS.olivia), "30");
     });
 
     it("the second-factor rule fails closed when its policy row is missing, and can be relaxed only by the owner's policy", () => {
       assert.equal(db.ok("delete from private.business_policies where key = 'admin.mfa'; reset role;" + AS.oliviaAal1 + "select count(*) from admin.my_permissions();", AS.superuser), "0");
-      assert.equal(db.ok(`update private.business_policies set value = '{"required": false}', version = version + 1 where key = 'admin.mfa';${AS.oliviaAal1}select count(*) from admin.my_permissions();`, AS.superuser), "29");
+      assert.equal(db.ok(`update private.business_policies set value = '{"required": false}', version = version + 1 where key = 'admin.mfa';${AS.oliviaAal1}select count(*) from admin.my_permissions();`, AS.superuser), "30");
     });
 
     it("a staff member row alone is what grants access: removing it removes every permission", () => {

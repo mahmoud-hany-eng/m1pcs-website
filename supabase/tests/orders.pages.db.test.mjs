@@ -93,6 +93,8 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
 
   before(async () => {
     db = startDatabase({ schedule: "confirmed" });
+    // these suites describe the default owner view; the administrative deletion controls (records.delete, PLAT-0012) have their own tests
+    assert.ok(db.cluster.psql("delete from private.role_permissions where permission_code = 'records.delete';").ok);
     seedIdempotencyFixtures(db);
     ownerPerms = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.olivia)));
     staffPerms = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.sam)));
