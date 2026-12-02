@@ -13,7 +13,7 @@ import { Notice } from "@/components/account/ui";
 import { parseReportParams } from "@/lib/staff/finance";
 import { formatDay } from "@/lib/staff/format";
 import { hasActiveFilters, ORDER_STATUS_OPTIONS, ordersHiddenFields, ordersHref, parseOrdersListQuery, periodWords, summaryText } from "@/lib/staff/orders-list";
-import { deletionControlsAvailable } from "@/lib/staff/deletion-controls";
+import { deletionControlsAvailable, deletionControlsNotice } from "@/lib/staff/deletion-controls";
 import { ordersScopeKey } from "@/lib/staff/selection";
 import { settle } from "@/lib/staff/settle";
 import { requireStaff } from "@/lib/staff/session";
@@ -65,6 +65,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   ]);
   // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
   const deletable = await deletionControlsAvailable({ api, can });
+  const deletionNotice = deletable ? null : await deletionControlsNotice({ api, can });
   // How each order of this page stands against refunds, and whether a refund can be issued (owner only; the database decides). A failure never hides the list.
   const refundsAllowed = can("refunds.read");
   const refundSummaries: Record<string, RefundSummary> =
@@ -212,6 +213,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 </Link>
               ) : null}
             </div>
+            {deletionNotice ? <p className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-text-secondary" data-testid="deletion-controls-notice" role="status">{deletionNotice}</p> : null}
             {deletable ? <ScopeGuard kind="orders" scope={ordersScopeKey(query)} /> : null}
             {deletable ? (
               <SelectionBar

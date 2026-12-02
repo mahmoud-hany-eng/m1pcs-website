@@ -17,3 +17,17 @@ export async function deletionControlsAvailable({ api, can }: Pick<StaffContext,
   const status = await settle(() => api.syntheticStatus());
   return status.ok && status.value.installed === true && status.value.enabled === true && status.value.selection === true;
 }
+
+/**
+ * Why the controls are NOT drawn, for the one person who would expect them: shown only when the website gate is open and the person holds the permission, and only after
+ * deletionControlsAvailable said no. Fixed text: it never carries a value. (An ordinary staff member, or a website where the tool is not meant to exist, gets null.)
+ */
+export async function deletionControlsNotice({ api, can }: Pick<StaffContext, "api" | "can">): Promise<string | null> {
+  if (!syntheticCleanupGate(process.env).available) return null;
+  if (!can(SYNTHETIC_CLEANUP_PERMISSION)) return null;
+  const status = await settle(() => api.syntheticStatus());
+  if (!status.ok) return "Delete and Select are hidden: the test-data cleanup status could not be read from the database just now. Reload; if it persists, open Test data.";
+  if (status.value.installed !== true || status.value.selection !== true) return "Delete and Select are hidden: the DEV-only test-data cleanup is not fully installed on this database (the selection functions are missing).";
+  if (status.value.enabled !== true) return "Delete and Select are hidden: the DEV-only test-data cleanup is installed but switched OFF on this database (its marker is disabled), so nothing can be deleted. Only the database owner can switch it on, deliberately, as described in supabase/dev-only/README.md; see Test data.";
+  return null;
+}

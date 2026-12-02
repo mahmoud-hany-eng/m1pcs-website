@@ -6,7 +6,7 @@ import { DeletionHost, RowDelete, RowSelect, ScopeGuard, SelectModeButton, Selec
 import { DataTable, LinkButton, Money, Section, type Column } from "@/components/admin/ui";
 import { GROUP_LABELS, PAGE_SIZE, isSpendSort, parseCustomersListQuery, summaryText } from "@/lib/staff/customers-list";
 import { formatDay, sourceLabel } from "@/lib/staff/format";
-import { deletionControlsAvailable } from "@/lib/staff/deletion-controls";
+import { deletionControlsAvailable, deletionControlsNotice } from "@/lib/staff/deletion-controls";
 import { customersScopeKey } from "@/lib/staff/selection";
 import { requireStaff } from "@/lib/staff/session";
 import type { CustomerListEntry } from "@/lib/staff/types";
@@ -21,6 +21,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const showSpend = isSpendSort(page.sort) && page.can_see_spend;
   // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
   const deletable = await deletionControlsAvailable({ api, can });
+  const deletionNotice = deletable ? null : await deletionControlsNotice({ api, can });
   const pageIds = page.rows.map((r) => r.id);
   // The default sort shows two quiet headings inside the one table; every other sort is one combined list with none.
   const grouped = page.sort === "historical_first";
@@ -75,6 +76,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         <div className="mb-4">
           <CustomersToolbar query={query} canSeeSpend={page.can_see_spend} />
         </div>
+        {deletionNotice ? <p className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-text-secondary" data-testid="deletion-controls-notice" role="status">{deletionNotice}</p> : null}
         {deletable ? <ScopeGuard kind="customers" scope={customersScopeKey(query)} /> : null}
         {deletable ? <SelectionBar kind="customers" pageIds={pageIds} total={page.total} filters={{ q: query.q }} /> : null}
         {deletable ? <SelectableRegion kind="customers">{table}</SelectableRegion> : table}
