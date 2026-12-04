@@ -234,8 +234,8 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       const balances = row("select jsonb_agg(to_jsonb(b))::text from public.loyalty_balances b");
       const loyalty = vm.buildLoyalty(balances, ledger);
       const html = text(renderToStaticMarkup(dashboard.LoyaltyHistory({ loyalty })));
-      assert.match(html, /Points used on an order .*Redeemed on order O-\d{4}-\d{5}: QAR 43\.50 credit -435/);
-      assert.match(html, /Points returned .*Points returned: order O-\d{4}-\d{5} was cancelled \+435/);
+      assert.match(html, /Points used on an order .*Redeemed on order \d{2}1\d{3,}: QAR 43\.50 credit -435/);
+      assert.match(html, /Points returned .*Points returned: order \d{2}1\d{3,} was cancelled \+435/);
       assert.equal(loyalty.balance, Number(read(`select coalesce(sum(points), 0) from public.loyalty_ledger where customer_id = '${ID.custA}'`)));
     });
   });

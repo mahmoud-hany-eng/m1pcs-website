@@ -375,7 +375,7 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const id = placeOk(OLIVIA, c, ONE(435055), { points: 435 });
       assert.equal(ledgerOf(id), "redemption:-435");
       assert.equal(balanceOf(c), 65);
-      assert.match(scalar(`select description from public.loyalty_ledger where order_id = '${id}'`), /^Redeemed on order O-\d{4}-\d{5}: QAR 43\.50 credit$/);
+      assert.match(scalar(`select description from public.loyalty_ledger where order_id = '${id}'`), /^Redeemed on order \d{2}1\d{3,}: QAR 43\.50 credit$/);
     });
 
     it("partial and full redemption: some of the points, then every remaining point", () => {

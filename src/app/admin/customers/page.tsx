@@ -28,7 +28,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
 
   const columns: Column<CustomerListEntry>[] = [
     { key: "name", header: "Customer", cell: (r) => r.full_name, primary: true },
-    { key: "code", header: "Code", cell: (r) => <span className="font-mono text-xs">{r.customer_code}</span> },
+    { key: "code", header: "Code", cell: (r) => <span className="font-mono text-xs">{r.customer_code.slice(0, 3)}<wbr />{r.customer_code.slice(3)}</span> }, // a soft break after C + the year, so a narrow table can wrap the code as it could the older C-YYMM-NNNNN
     { key: "phone", header: "Phone", cell: (r) => r.phone ?? "—" },
     { key: "source", header: "Source", cell: (r) => sourceLabel(r.source) },
     { key: "orders", header: "Orders", cell: (r) => r.order_count, align: "right" },

@@ -278,7 +278,7 @@ suite("idempotency window, expected paid amount, duplicate evidence and security
       assert.ok(r.ok, r.err);
       assert.equal(r.rows.length, 1);
       assert.equal(r.rows[0].order_id, first.id);
-      assert.match(r.rows[0].order_ref, /^O-/);
+      assert.match(r.rows[0].order_ref, /^\d{2}1\d{3,}$/);
       assert.equal(r.rows[0].total_minor, 128400);
       assert.equal(r.rows[0].status, "pending_confirmation");
     });

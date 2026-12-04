@@ -76,6 +76,8 @@ export interface AnalyzedRow {
    * amount ("nothing recovered"), never the same as blank. It is not used until the owner has looked at it on the review screen.
    */
   recoveryMinor: number | null;
+  /** A sale row only: the official order number the file states (261007), or null. Validated here; the database checks that no other order holds it. */
+  officialRef: string | null;
   points: number;
   occurrence: number | null;
   fingerprint: string | null;
@@ -152,6 +154,8 @@ const COLUMN_ALIASES: Record<string, readonly string[]> = {
   orderref: ["orderref", "orderreference", "orderno", "ordernumber", "originalorder", "originalorderref", "originalreference", "reference", "ref"],
   refundnote: ["refundreason", "reason", "notes", "note", "remarks", "description", "details"],
   receipt: ["receipt", "receipts", "attachments", "attachment", "invoice", "files"],
+  // an OPTIONAL official order number the owner already holds (PLAT-0012), for a sale row: 261007 (year, a 1, at least three digits)
+  officialref: ["officialorderref", "officialorderno", "officialordernumber", "officialreference", "officialref", "officialnumber"],
 };
 const REQUIRED: readonly string[] = ["customer", "date", "revenue", "cost"];
 const SPREADSHEET_ERROR = /^#(ERROR!|REF!|N\/A|VALUE!|DIV\/0!|NAME\?|NUM!|NULL!|SPILL!|CALC!)/i;
@@ -245,6 +249,12 @@ export function analyzeHistoricalCsv(text: string, options: AnalyzeOptions): Ana
     row.fingerprint = fingerprintOf(purchaseCanonical({ nameKey: row.nameKey, phoneKey: row.phoneKey, happenedOn: row.happenedOn, revenueMinor: row.revenueMinor, costMinor: row.costMinor }, occurrence));
     if (occurrence > 1) row.issues.push(issue("identical_purchase", "warning", "Another row has exactly the same customer, date, revenue and cost. Both are kept as separate purchases; skip one if it is a repeated line."));
   }
+  const seenOfficial = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== "purchase" || row.officialRef === null) continue;
+    if (seenOfficial.has(row.officialRef)) row.issues.push(issue("official_ref_duplicate", "error", `The official order number ${row.officialRef} appears on another row of this file. Each order has its own number.`, "official_ref"));
+    seenOfficial.add(row.officialRef);
+  }
   const seenRefunds = new Map<string, number>();
   for (const row of rows) {
     if (row.kind !== "refund" || row.happenedOn === null || row.refundMinor === null) continue;
@@ -285,6 +295,7 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
     refundReference: null,
     refundNote: null,
     recoveryMinor: null,
+    officialRef: null,
     points: 0,
     occurrence: null,
     fingerprint: null,
@@ -383,6 +394,11 @@ function analyzeRow(record: CsvRecord, cell: (r: CsvRecord, f: string) => string
   if (indicator !== null) return analyzeRefundRow(row, indicator, { record, cell, revenue, cost, profit, refundCell, revenueRaw, costRaw, profitRaw, refundRaw, blank, rules, recoveryRaw });
 
   // ---- a purchase ------------------------------------------------------------------------------------------------
+  const officialRaw = cell(record, "officialref").trim() || (/^\d{2}1\d{3,}$/.test(cell(record, "orderref").trim()) ? cell(record, "orderref").trim() : "");
+  if (officialRaw !== "") {
+    if (/^\d{2}1\d{3,}$/.test(officialRaw)) row.officialRef = officialRaw;
+    else row.issues.push(issue("official_ref_invalid", "error", "The official order number is the year, a 1 and at least three digits, for example 261007. Correct it or leave it empty.", "official_ref"));
+  }
   if (!blank(recoveryRaw)) row.issues.push(issue("recovery_ignored", "info", "A recoverable product cost belongs to a refund. This row is a sale, so that value was not used.", "recovery"));
   if (row.revenueMinor === null && revenue === null) row.issues.push(issue("revenue_missing", "error", "The revenue is missing.", "revenue"));
   if (row.revenueMinor !== null && row.revenueMinor <= 0) row.issues.push(issue("revenue_not_positive", "error", "The revenue must be more than zero.", "revenue"));

@@ -369,7 +369,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       assert.equal(batch.ok, true);
       assert.equal(batch.json.orders_total, 25);
       const customer = call(h.OLIVIA, "synthetic_customer_preview", [P.wanda]);
-      assert.equal(customer.json.target.code.startsWith("C-"), true);
+      assert.equal(customer.json.target.code.startsWith("C"), true);
       for (const [name, params] of [["synthetic_status", []], ["synthetic_batch_preview", [BATCH()]], ["synthetic_customer_preview", [P.wanda]], ["synthetic_customer_delete", [P.wanda, "0".repeat(32), "x", false]]]) {
         const sam = call(h.SAM, name, params);
         assert.equal(sam.ok, false, name);
@@ -574,7 +574,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       assert.equal(r.removed["public.customer_accounts"], 1, "only the link to this profile went");
       assert.equal(r.result.summary.accounts_deleted, 0);
       const stays = J(tx(`${AS.olivia}select admin.synthetic_customer_preview('${P.dualB}')::text;`));
-      assert.equal(stays.target.code.startsWith("C-"), true);
+      assert.equal(stays.target.code.startsWith("C"), true);
     });
 
     it("a STAFF account linked to a test profile is never deleted: the link goes, the account and the staff record stay", () => {
@@ -600,7 +600,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       const pv = preview("customer", P.realC);
       assert.equal(pv.needs_ack, true);
       assert.equal(pv.customers[0].looks_synthetic, false);
-      assert.match(pv.confirm_phrase, /^DELETE NON-SYNTHETIC CUSTOMER C-/);
+      assert.match(pv.confirm_phrase, /^DELETE NON-SYNTHETIC CUSTOMER C\d/);
       refuses(`${AS.olivia}select admin.synthetic_customer_delete('${P.realC}', '${pv.fingerprint}', ${lit(pv.confirm_phrase)}, false);`, /does not look like synthetic data/);
       refuses(`${AS.olivia}select admin.synthetic_customer_delete('${P.realC}', '${pv.fingerprint}', ${lit(`DELETE TEST CUSTOMER ${pv.target.code}`)}, true);`, /confirmation does not match/);
       const r = run({ kind: "customer", id: P.realC, ack: true });

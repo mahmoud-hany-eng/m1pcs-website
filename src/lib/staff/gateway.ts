@@ -202,6 +202,9 @@ const CALLS = {
   // Targeted administrative deletion of customers and orders (records.delete, owner only); independent of the DEV-only cleanup above.
   records_delete_preview: "select admin.records_delete_preview($1::uuid[], $2::uuid[]) as r",
   records_delete: "select admin.records_delete($1::uuid[], $2::uuid[], $3::text, $4::text) as r",
+  // Official references (PLAT-0012): the owner gives an order its existing official number; the proposed numbering is read only.
+  assign_order_reference: "select admin.assign_order_reference($1::uuid, $2::text) as r",
+  proposed_reference_mapping: "select admin.proposed_reference_mapping() as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -219,7 +222,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
-  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete",
+  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([

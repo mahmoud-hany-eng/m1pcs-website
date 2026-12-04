@@ -67,7 +67,7 @@ const REFUND_RELEASE_STATEMENTS = [
 /** The two statements the refund cost-recovery release (20261202120000 / 20261202120100) adds: recording a recovered product cost, and the owner's decision about one on the import review. */
 const RECOVERY_RELEASE_STATEMENTS = ["hist_set_refund_recovery", "record_refund_recovery"];
 /** PLAT-0012: the administrative deletion of customers and orders (records.delete). */
-const RECORDS_DELETE_STATEMENTS = ["records_delete", "records_delete_preview"];
+const RECORDS_DELETE_STATEMENTS = ["assign_order_reference", "proposed_reference_mapping", "records_delete", "records_delete_preview"];
 const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...REFUND_RELEASE_STATEMENTS, ...RECOVERY_RELEASE_STATEMENTS, ...RECORDS_DELETE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS, ...SYNTHETIC_CLEANUP_STATEMENTS];
 
 /** Keys the pricing release adds to the read answers (additive; the deployed pages ignore keys they do not know). */
@@ -222,7 +222,7 @@ suite("the website deployed before the pricing release, run statement by stateme
     assert.deepEqual(added.filter((n) => HISTORICAL_IMPORT_RELEASE_STATEMENTS.includes(n)), HISTORICAL_IMPORT_RELEASE_STATEMENTS, "and the historical-orders import release adds exactly its nineteen");
     assert.deepEqual(added.filter((n) => REFUND_RELEASE_STATEMENTS.includes(n)), REFUND_RELEASE_STATEMENTS, "and the refund-management release adds exactly its fifteen");
     assert.deepEqual(added.filter((n) => RECOVERY_RELEASE_STATEMENTS.includes(n)), RECOVERY_RELEASE_STATEMENTS, "and the cost-recovery release adds exactly its two");
-    assert.deepEqual(added.filter((n) => RECORDS_DELETE_STATEMENTS.includes(n)), RECORDS_DELETE_STATEMENTS, "and the administrative deletion adds exactly its two");
+    assert.deepEqual(added.filter((n) => RECORDS_DELETE_STATEMENTS.includes(n)), RECORDS_DELETE_STATEMENTS, "and the administrative deletion and the official references add exactly their four");
   });
 
   it("the control really is the deployed shape (no pricing objects) and the others really have them", () => {

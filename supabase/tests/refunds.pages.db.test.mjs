@@ -387,7 +387,7 @@ suite("the refund screens, rendered with the database's own answers (real functi
 
     it("is unchanged for ordinary staff", async () => {
       const t = text(await render(pages.customer, params({ id: ID.custA }), asStaff));
-      assert.doesNotMatch(t, /Net spending|Refunds and net|RF-\d{4}-\d{5}/);
+      assert.doesNotMatch(t, /Net spending|Refunds and net|RF-\d{4}-\d{5}|R-\d{2}1\d{3,}/);
     });
   });
 

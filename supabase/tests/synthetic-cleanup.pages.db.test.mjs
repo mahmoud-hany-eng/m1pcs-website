@@ -240,12 +240,12 @@ suite("the Test data pages: drawn with the database's own answers, closed unless
       const html = await customerPage(ids.plain);
       const t = text(html);
       assert.match(t, /Delete a test customer/);
-      assert.match(t, /C-\d{4}-\d{5} · Plain Page Customer/);
+      assert.match(t, /C\d{2}\d{5,} · Plain Page Customer/);
       assert.doesNotMatch(html, /plain\.page@example\.test|\+97455558801/, "the full address and phone number are never on the page");
       assert.match(t, /Customer profiles deleted\s*1/);
       const form = /<form[^>]*data-testid="cleanup-form"[\s\S]*?<\/form>/.exec(html)[0];
       assert.deepEqual([...form.matchAll(/<input[^>]*type="hidden"[^>]*name="([^"]+)"/g)].map((m) => m[1]).sort(), ["customer_id", "fingerprint"]);
-      assert.match(text(form), /Type DELETE TEST CUSTOMER C-\d{4}-\d{5} to confirm/);
+      assert.match(text(form), /Type DELETE TEST CUSTOMER C\d{2}\d{5,} to confirm/);
       assert.doesNotMatch(form, /name="acknowledge"/);
     });
 
@@ -254,7 +254,7 @@ suite("the Test data pages: drawn with the database's own answers, closed unless
       const form = /<form[^>]*data-testid="cleanup-form"[\s\S]*?<\/form>/.exec(html)[0];
       assert.match(text(form), /This does not look like synthetic test data/);
       assert.match(form, /type="checkbox"[^>]*name="acknowledge"[^>]*value="yes"/);
-      assert.match(text(form), /Type DELETE NON-SYNTHETIC CUSTOMER C-\d{4}-\d{5} to confirm/);
+      assert.match(text(form), /Type DELETE NON-SYNTHETIC CUSTOMER C\d{2}\d{5,} to confirm/);
       assert.match(text(html), /Looks synthetic/);
     });
 

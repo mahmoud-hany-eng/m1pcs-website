@@ -235,7 +235,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
             for (const word of ["Customer", "Order price", "Cost", "Profit", "Placed", "Receipts"]) assert.match(card.toUpperCase(), new RegExp(word.toUpperCase()), `the card shows ${word}`);
           }
           const link = await p.locator("#orders-list a[href^='/admin/orders/']").filter({ visible: true }).first();
-          assert.match(await link.innerText(), /^O-\d{4}-\d{5}$/);
+          assert.match(await link.innerText(), /^\d{2}1\d{3,}$/);
           const b = await link.boundingBox();
           assert.ok(b.height >= 14 && b.width >= 60, `the order number is a readable link (${Math.round(b.width)}x${Math.round(b.height)}px)`);
         } finally {

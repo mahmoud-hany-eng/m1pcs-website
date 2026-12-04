@@ -169,7 +169,7 @@ suite("refunds (PLAT-0011): real PostgreSQL, real migrations, real RLS", () => {
       assert.equal(e0.remaining_minor, 339000);
       const r = record(id, { amount: 22000 });
       assert.equal(r.status, "pending");
-      assert.match(r.refund_ref, /^RF-\d{4}-\d{5}$/);
+      assert.match(r.refund_ref, /^R-\d{2}1\d{3,}$/);
       let e = elig(id);
       assert.equal(e.pending_minor, 22000);
       assert.equal(e.confirmed_minor, 0);
@@ -434,7 +434,7 @@ suite("refunds (PLAT-0011): real PostgreSQL, real migrations, real RLS", () => {
       const t2 = award - Math.floor((award * (339000 - 239000)) / 339000);
       assert.equal(points(cust), award - t2, "the total taken back is the proportional total, never the sum of two full calculations");
       assert.ok(r1.refund_id && r2.refund_id);
-      assert.match(scalar(`select reason from private.loyalty_entry_reasons e join public.loyalty_ledger l on l.id = e.entry_id where l.order_id = '${id}' and l.entry_type = 'adjustment' order by l.created_at limit 1`), /Refund RF-/);
+      assert.match(scalar(`select reason from private.loyalty_entry_reasons e join public.loyalty_ledger l on l.id = e.entry_id where l.order_id = '${id}' and l.entry_type = 'adjustment' order by l.created_at limit 1`), /Refund R-/);
     });
 
     it("leaving the points unchanged is a recorded choice; correcting an applied refund gives its points back", () => {

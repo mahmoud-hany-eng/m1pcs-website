@@ -259,13 +259,13 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
     });
 
     it("Orders: a changed filter (the 'Clear search and filters' link) clears the selection AND says so; a sort change keeps it", async () => {
-      const { page, context } = await open("/admin/orders?q=O-26&size=5");
+      const { page, context } = await open("/admin/orders?q=261&size=5");
       await enterSelection(page, "orders");
       await vis(page, "orders-select-row").nth(0).check();
       await vis(page, "orders-select-row").nth(1).check();
       assert.match(await counter(page), /^2 orders selected/);
       // a sort is the same records in another order: kept
-      await page.evaluate(() => window.__navigate("/admin/orders?q=O-26&size=5&sort=oldest"));
+      await page.evaluate(() => window.__navigate("/admin/orders?q=261&size=5&sort=oldest"));
       await page.waitForFunction(() => location.search.includes("sort=oldest"));
       assert.match(await counter(page), /^2 orders selected/, "the sort changed, the selection did not");
       // a filter changes WHICH records match: cleared, and the bar says so
@@ -298,7 +298,7 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       const { page, context, errors } = await open("/admin/orders?size=25");
       await openDialogFor(page, "orders", made.a);
       const impact = vis(page, "selection-impact");
-      assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete order O-/);
+      assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete order \d/);
       assert.equal((await impact.locator(T("impact-orders")).innerText()).replace(/\s+/g, " "), "Orders 1");
       assert.match(await impact.locator(T("impact-payments")).innerText(), /QAR 450\.00/, "the deposit that would be deleted with the order");
       assert.match(await impact.locator(T("impact-customers-kept")).innerText(), /Customer profiles that stay[\s\S]*\b1\b/i, "the profile stays");

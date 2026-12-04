@@ -122,7 +122,7 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
     it("1. create: staff price the order; the deposit is shown as PROVISIONAL, and the creation is recorded and audited", () => {
       S.id = make(S1_ITEMS, { customer: ID.custA, who: AS.sam });
       S.ref = read(`select order_ref from public.orders where id = '${S.id}'`);
-      assert.match(S.ref, /^O-\d{4}-\d{5}$/);
+      assert.match(S.ref, /^\d{2}1\d{3,}$/);
       // 215000 + 130055 + 80000 + 10000 = 435055. 25 % tier: 435055 x 2500 = 1 087 637 500 -> /10000 = 108 763.75 -> 108 764 (a half rounds up).
       assert.equal(215000n + 130055n + 80000n + 10000n, 435055n);
       assert.equal(expectedDeposit(435055n), 108764n);
@@ -578,7 +578,7 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
         for (const sql of [`select admin.list_payments(10, 0)`, `select admin.list_orders(null, null, 5, 0)`, `select admin.record_payment('${id}', 'deposit', 100, 'cash')`, `select admin.transition_order('${id}', 'on_hold')`, `select admin.create_customer('X', null, null, 'walk_in', 'en', null)`, `select admin.list_audit(5)`])
           refused(attempt(who, sql), /permission denied/, sql);
       }
-      assert.equal(read(`select count(*) from admin.my_permissions()`, AS.olivia), "30", "the owner holds 30: 26 since PLAT-0006 added finance.verify, import.manage since the historical-orders import, and refunds.read and refunds.manage since the refunds, and records.delete since the administrative deletion (owner only)");
+      assert.equal(read(`select count(*) from admin.my_permissions()`, AS.olivia), "31", "the owner holds 31: 26 since PLAT-0006 added finance.verify, import.manage since the historical-orders import, and refunds.read and refunds.manage since the refunds, and records.delete since the administrative deletion, and references.manage since the official references (owner only)");
       assert.equal(read(`select count(*) from admin.my_permissions()`, AS.sam), "10");
     });
 

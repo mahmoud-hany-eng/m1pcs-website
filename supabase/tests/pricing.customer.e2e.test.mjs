@@ -136,7 +136,7 @@ describe("pricing and rewards: the customer's statement (production build, real 
   it("the points page shows the 435 points used on this order, the balance the database derived, and how points work", async () => {
     await eachSize("/account/loyalty", async (text) => {
       assert.match(text, /Points used on an order/);
-      assert.match(text, /Redeemed on order O-\d{4}-\d{5}: QAR 43\.50 credit/);
+      assert.match(text, /Redeemed on order \d{2}1\d{3,}: QAR 43\.50 credit/);
       assert.match(text, /-435/);
       assert.match(text, /your points\s*65/i); // the label is upper-cased by the stylesheet, so innerText shows it in capitals
       assert.match(text, /Each point is worth QAR 0\.10 off a new order/);
@@ -166,7 +166,7 @@ describe("pricing and rewards: the customer's statement (production build, real 
     await eachSize("/account/loyalty", async (text) => {
       assert.match(text, /Points returned/);
       assert.match(text, /\+60/);
-      assert.match(text, /Points returned: order O-\d{4}-\d{5} was cancelled/);
+      assert.match(text, /Points returned: order \d{2}1\d{3,} was cancelled/);
     });
   });
 });

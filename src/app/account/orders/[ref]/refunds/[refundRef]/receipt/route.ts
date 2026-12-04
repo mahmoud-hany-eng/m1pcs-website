@@ -18,7 +18,7 @@ const PRIVATE_HEADERS = {
   "Cross-Origin-Resource-Policy": "same-origin",
 } as const;
 const text = (body: string, status: number) => new Response(body, { status, headers: { ...PRIVATE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
-const REFUND_REF = /^RF-[0-9]{4}-[0-9]{5}$/;
+const REFUND_REF = /^(?:RF-[0-9]{4}-[0-9]{5}|R-[A-Z0-9][A-Z0-9-]*|RU-[0-9]{2}[0-9]{3,})$/;
 
 export async function GET(request: Request, context: { params: Promise<{ ref: string; refundRef: string }> }): Promise<Response> {
   if (!customerAccountsGate(process.env).enabled) return text("Not found", 404);

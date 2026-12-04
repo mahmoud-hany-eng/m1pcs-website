@@ -119,7 +119,7 @@ suite("the Customers and Orders pages with Select and Delete: drawn only where t
       assert.equal(count(html, "orders-select-button"), 1);
       assert.ok(html.indexOf("orders-select-button") < html.indexOf("New order"), "Select sits next to New order, before it");
       for (const header of ["Order", "Customer", "Order price", "Cost", "Profit", "Placed", "Receipts"]) assert.match(html, new RegExp(`>${header}<`), header);
-      assert.match(html, /aria-label="Delete order O-/);
+      assert.match(html, /aria-label="Delete order \d/);
     });
 
     it("records.delete (administrative deletion): the owner gets the SAME controls on both pages with the website's cleanup flag off and the cleanup marker disabled, without the cleanup status being asked; staff do not", async () => {
@@ -273,7 +273,7 @@ suite("the Customers and Orders pages with Select and Delete: drawn only where t
       const expected = lines(fx.db.ok(`select id from public.orders where status = 'pending_confirmation' order by id;`)).sort();
       assert.equal(byStatus.ok, true);
       assert.deepEqual([...byStatus.ids].sort(), expected);
-      const bySearch = await asEnv(OPEN, async () => { install(); return actions.resolveMatchingAction("orders", { q: "O-26" }); });
+      const bySearch = await asEnv(OPEN, async () => { install(); return actions.resolveMatchingAction("orders", { q: "261" }); });
       assert.equal(bySearch.ok, true);
       const none = await asEnv(OPEN, async () => { install(); return actions.resolveMatchingAction("orders", { q: "no such order anywhere" }); });
       assert.equal(none.ok, false);

@@ -16,6 +16,7 @@ import {
 import { CompletionBanner, CostStateBadge, OrderCostsSection } from "@/components/admin/finance";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
 import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
+import { AssignReferenceForm } from "@/components/admin/reference-form";
 import { Notice } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { fulfillmentLabel } from "@/lib/workflow/labels";
@@ -127,6 +128,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           </a>
         </p>
       ) : null}
+      {can("references.manage") && !/^\d{2}1\d{3,}$/.test(order.order_ref) ? <AssignReferenceForm orderId={order.id} currentRef={order.order_ref} /> : null}
       {completion.ok ? <CompletionBanner completion={completion.value} orderId={order.id} /> : <Notice tone="error">{completion.error} The completion date could not be loaded.</Notice>}
 
       <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">

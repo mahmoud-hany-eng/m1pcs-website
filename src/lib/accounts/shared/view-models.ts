@@ -389,5 +389,5 @@ export function buildOverview(
 /** Order refs are shown to people and used in addresses, so only the expected shape is accepted. */
 export function isOrderRef(value: unknown): value is string {
   // O-YYMM-NNNNN for an order made on this system, H-YYMM-NNNNN for a historical WhatsApp order.
-  return typeof value === "string" && /^[OH]-[0-9]{4}-[0-9]{5}$/.test(value);
+  return typeof value === "string" && /^(?:[OH]-[0-9]{4}-[0-9]{5}|H-[0-9]{2}[0-9]{3,}|[0-9]{2}1[0-9]{3,})$/.test(value);
 }

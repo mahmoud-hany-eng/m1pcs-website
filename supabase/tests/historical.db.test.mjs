@@ -544,7 +544,7 @@ suite("historical orders import: real PostgreSQL 16, real migrations, real RLS, 
         'balance', balance_due_minor, 'deposit', deposit_required_minor, 'discount', discount_minor, 'credit', loyalty_credit_minor, 'v', workflow_version) order by order_ref)::text from public.orders where id in ${mine}`));
       assert.equal(rows.length, 25);
       for (const r of rows) {
-        assert.match(r.ref, /^H-[0-9]{4}-[0-9]{5}$/);
+        assert.match(r.ref, /^H-[0-9]{2}[0-9]{3,}$/);
         assert.deepEqual([r.status, r.origin, r.via, r.balance, r.deposit, r.discount, r.credit], ["delivered", "historical_import", "whatsapp", 0, 0, 0, 0]);
         assert.equal(r.total, r.net);
         assert.equal(r.paid, r.total, "paid in full, by the owner's statement");

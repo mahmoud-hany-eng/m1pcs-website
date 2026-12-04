@@ -157,7 +157,7 @@ export async function allocateRefundWork(
   const refundId = field(formData, "refund_id");
   if (!isUuid(refundId)) return { status: "error", message: "That refund could not be found." };
   const ref = field(formData, "order_ref").toUpperCase();
-  if (!/^[A-Z]-[0-9]{4}-[0-9]{5}$/.test(ref)) return { status: "error", fieldErrors: { order_ref: "Enter the order reference exactly, like H-2509-00012." } };
+  if (!/^(?:[A-Z]-[0-9]{4}-[0-9]{5}|H-[0-9]{2}[0-9]{3,}|[0-9]{2}1[0-9]{3,})$/.test(ref)) return { status: "error", fieldErrors: { order_ref: "Enter the order reference exactly, like 261007 or H-25001." } };
   const reason = parseReason(formData);
   if (!reason.ok) return { status: "error", fieldErrors: { reason: "Say how you know this refund belongs to that order (3 to 500 characters)." } };
   const candidates = await api.listOrders({ search: ref, limit: 5 });

@@ -122,6 +122,9 @@ export function staffApi(staff: VerifiedStaff) {
     syntheticSelectionPreview: (customerIds: readonly string[], orderIds: readonly string[]) => call<CleanupPreview>("synthetic_selection_preview", [customerIds, orderIds]),
     syntheticSelectionDelete: (customerIds: readonly string[], orderIds: readonly string[], fingerprint: string, confirmation: string, acknowledgeNonSynthetic: boolean) =>
       call<CleanupResult>("synthetic_selection_delete", [customerIds, orderIds, fingerprint, confirmation, acknowledgeNonSynthetic]),
+    // Official references (PLAT-0012), owner only.
+    assignOrderReference: (orderId: string, officialRef: string) => call<{ order_id: string; order_ref: string; previous_ref: string }>("assign_order_reference", [orderId, officialRef]),
+    proposedReferenceMapping: () => call<unknown>("proposed_reference_mapping", []),
     // Targeted administrative deletion (records.delete): the same preview and result shapes as the selection above.
     recordsPreview: (customerIds: readonly string[], orderIds: readonly string[]) => call<CleanupPreview>("records_delete_preview", [customerIds, orderIds]),
     recordsDelete: (customerIds: readonly string[], orderIds: readonly string[], fingerprint: string, confirmation: string) =>

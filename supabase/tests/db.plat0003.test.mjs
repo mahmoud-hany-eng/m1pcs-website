@@ -281,7 +281,7 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
     it("staff create a customer record for a WhatsApp customer; a customer or a visitor cannot", () => {
       const out = db.ok(`${AS.sam}select admin.create_customer('Wendy Example', '+97455550123', 'wendy@example.test') as id \\gset
         select source || ':' || full_name || ':' || customer_code from public.customers where id = :'id';`).split("\n").pop();
-      assert.match(out, /^whatsapp:Wendy Example:C-\d{4}-\d{5}$/);
+      assert.match(out, /^whatsapp:Wendy Example:C\d{2}\d{5,}$/);
       db.denied(`${AS.alice}select admin.create_customer('Nobody');`, "", /permission denied: customers.manage/);
       db.denied(`${AS.anon}select admin.create_customer('Nobody');`, "", /permission denied/);
       db.denied(`${AS.sam}select admin.create_customer('X', null, null, 'website');`, "", /source whatsapp, instagram, walk_in or other/);

@@ -464,11 +464,11 @@ suite("the Customers page: sorted, searched and paged by the database", () => {
 
   // ===================================================================================================================
   describe("F. search first, then sort, then page", () => {
-    // An order number starts with the Qatar year and month the order was PLACED in (O-YYMM-...), so the search text is taken from a real order rather than written down:
+    // An order number starts with the Qatar year, a 1 and the sequence (261010; PLAT-0012), so the search text is taken from a real order rather than written down:
     // a fixed month would only be right during that month. (Read when the test runs: the database does not exist yet while the suite is being defined.)
     const orderPrefix = () => {
-      const prefix = read(`select left(order_ref, 6) from public.orders where order_ref like 'O-%' order by created_at desc, order_ref desc limit 1`).trim();
-      assert.match(prefix, /^O-\d{4}$/, "the fixtures include a website order");
+      const prefix = read(`select left(order_ref, 4) from public.orders where order_ref ~ '^[0-9]{2}1' order by created_at desc, order_ref desc limit 1`).trim();
+      assert.match(prefix, /^\d{2}1\d$/, "the fixtures include a website order");
       return prefix;
     };
     const matchIds = (search) => (search === "" ? ids(all("oldest")) : ids(all("oldest", search)));

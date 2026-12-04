@@ -5,7 +5,10 @@ import { AS, ID, json } from "../fixtures.mjs";
 
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const TS = /\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}(:\d{2})?|Z)?/g;
-export const norm = (s) => String(s).replace(UUID, "<uuid>").replace(TS, "<ts>");
+// the references themselves changed format on purpose (PLAT-0012: C2600001, 261010, R-261010, H-26001): the values of the two reference keys, and an order reference inside a
+// loyalty description, are masked so that the comparison is about everything else
+const REFS = (v) => v.replace(/"(customer_code|order_ref|refund_ref|legacy_ref|legacy_code)":\s*"[^"]*"/g, '"$1":"<ref>"').replace(/\b(?:O-\d{4}-\d{5}|H-\d{4}-\d{5}|C-\d{4}-\d{5}|C\d{7,}|H-\d{5,}|\d{2}1\d{3,4})\b/g, "<ref>");
+export const norm = (s) => REFS(String(s).replace(UUID, "<uuid>").replace(TS, "<ts>"));
 export const lines = (out) => out.split("\n").filter((l) => l !== "");
 export const one = (price) => [{ kind: "component", description: "Differential test item", quantity: 1, unit_price_minor: price }];
 

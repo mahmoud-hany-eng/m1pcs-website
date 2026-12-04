@@ -26,6 +26,8 @@ export type AccountLinkMethod = "self_signup" | "claim_code" | "admin";
 export interface CustomerRow {
   id: Uuid;
   customer_code: string;
+  /** The customer code before an official one was assigned (still found by search), or null. */
+  legacy_code: string | null;
   full_name: string;
   phone: string | null;
   email: string | null;
@@ -115,6 +117,8 @@ export type DeliveryMethod = "delivery" | "collection";
 export interface OrderRow {
   id: Uuid;
   order_ref: string;
+  /** The order reference before its official number was assigned (still found by search), or null. */
+  legacy_ref: string | null;
   customer_id: Uuid;
   quotation_id: Uuid | null;
   status: string;

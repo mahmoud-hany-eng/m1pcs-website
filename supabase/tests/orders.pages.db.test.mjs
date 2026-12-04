@@ -167,7 +167,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
       assert.deepEqual(orderLinks(html), expected);
       assert.equal(inner(html, "orders-summary"), `Latest 5 of ${total} orders`);
       assert.equal(expected[0], ids.discounted, "the newest order of all comes first");
-      for (const id of expected) assert.match(html, new RegExp(`<a [^>]*href="/admin/orders/${id}"[^>]*>(\\s|<[^>]+>)*O-[0-9A-Z-]+`), "the order number is the link");
+      for (const id of expected) assert.match(html, new RegExp(`<a [^>]*href="/admin/orders/${id}"[^>]*>(\\s|<[^>]+>)*[0-9A-Z-]+`), "the order number is the link");
       // Both layouts (table and phone cards) carry the same five.
       assert.equal(count(ordersPart(html), /<tr class="group">/g), 5);
       assert.equal(count(ordersPart(html), /<li class="rounded-glass-sm border border-border bg-white\/\[0\.025\] p-4">/g), 5);
@@ -377,8 +377,8 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
       assert.deepEqual(buttons(ids.n2), ["2"]);
       assert.deepEqual(buttons(ids.n4), ["1"]);
       assert.deepEqual(buttons(ids.n1), ["Add"]);
-      assert.match(rowOf(html, ids.n2), /aria-label="Receipts for O-[0-9A-Z-]+: 2 attached"/);
-      assert.match(rowOf(html, ids.n1), /aria-label="Attach a receipt to O-[0-9A-Z-]+"/);
+      assert.match(rowOf(html, ids.n2), /aria-label="Receipts for [0-9A-Z-]+: 2 attached"/);
+      assert.match(rowOf(html, ids.n1), /aria-label="Attach a receipt to [0-9A-Z-]+"/);
       // One panel and one drop area per order and view (table and phone card); no file field and no drop area exists anywhere else.
       const panels = count(html, /data-testid="receipts-panel"/g);
       assert.equal(panels, 10, "five orders, two views");
@@ -415,7 +415,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
     it("the Arabic file name reads correctly; an order with no receipts says so in its panel", async () => {
       const html = await render();
       assert.ok(html.includes("إيصال الدفع.pdf"));
-      assert.match(text(html.slice(html.indexOf(`<div id="receipts-table-${ids.n1}"`))), /^Receipts O-[0-9A-Z-]+ No receipts attached yet\. Drop a PDF here/);
+      assert.match(text(html.slice(html.indexOf(`<div id="receipts-table-${ids.n1}"`))), /^Receipts [0-9A-Z-]+ No receipts attached yet\. Drop a PDF here/);
     });
 
     it("every order's upload form starts with its own receipt id, so two uploads are never the same request", async () => {

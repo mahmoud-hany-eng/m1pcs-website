@@ -402,7 +402,7 @@ suite("the historical import screens, rendered with the database's own answers (
     });
 
     it("an order reference of the historical shape opens its page, and a malformed one does not", async () => {
-      assert.match(ids.firstRef, /^H-[0-9]{4}-[0-9]{5}$/);
+      assert.match(ids.firstRef, /^H-[0-9]{2}[0-9]{3,}$/);
       assert.equal(vm.isOrderRef(ids.firstRef), true);
       assert.equal(vm.isOrderRef("H-2611-1"), false);
       assert.equal(vm.isOrderRef("X-2611-00001"), false);
