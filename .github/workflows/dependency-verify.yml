@@ -7,7 +7,11 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_WHATSAPP_NUMBER: '97400000000'
+      NEXT_PUBLIC_CONTACT_EMAIL: 'test@example.invalid'
+      NEXT_PUBLIC_CONTACT_PHONE: '00000000'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -20,4 +24,13 @@ jobs:
       - run: npm ls postcss minimatch
       - run: npm run lint
       - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/quote-budget.test.mjs
+      - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/security-headers.test.mjs
       - run: npm run build
+      - name: Install isolated browser test runner
+        run: npm install --prefix "$RUNNER_TEMP/m1-browser" --no-save --no-package-lock playwright@1.58.2
+      - name: Verify local production website
+        run: |
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3100 > "$RUNNER_TEMP/m1-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; cat "$RUNNER_TEMP/m1-server.log"' EXIT
+          M1_PLAYWRIGHT_PATH="$RUNNER_TEMP/m1-browser/node_modules/playwright" node tests/security-browser-smoke.mjs
