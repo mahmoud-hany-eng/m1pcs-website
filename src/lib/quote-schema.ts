@@ -565,7 +565,7 @@ export function resolveQuoteCategoryFromParam(value: string | null): QuoteCatego
   if ((QUOTE_CATEGORIES as readonly string[]).includes(value)) {
     return value as QuoteCategory;
   }
-  return legacyCategoryMap[value] ?? null;
+  return Object.hasOwn(legacyCategoryMap, value) ? legacyCategoryMap[value] : null;
 }
 
 /** Fields to render/validate/send for a category, given its current answers (respects `showIf`). */
@@ -573,6 +573,6 @@ export function getVisibleCategoryFields(
   category: QuoteCategory | "",
   answers: QuoteAnswers
 ): QuoteFieldConfig[] {
-  if (!category) return [];
+  if (!category || !Object.hasOwn(categoryFieldSchemas, category)) return [];
   return categoryFieldSchemas[category].filter((field) => !field.showIf || field.showIf(answers));
 }
