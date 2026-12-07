@@ -178,13 +178,16 @@ describe("form validation", { skip }, () => {
     assert.ok(validation.parseSignUp(form({ email: "someone@example.test", password: "someone@example.test" })).errors.password);
     assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "x".repeat(73) })).errors.password);
     assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "é".repeat(37) })).errors.password, "72 bytes, not 72 characters");
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "x".repeat(72) })).ok, true);
+    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefgh".repeat(9) })).ok, true);
   });
 
-  test("the password minimum is exactly ten characters: nine is refused, ten is accepted", () => {
-    assert.equal(validation.PASSWORD_MIN_LENGTH, 10);
-    assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefghi" })).errors.password, "nine characters");
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefghij" })).ok, true, "ten characters");
+  test("the password minimum is exactly twelve characters (and the commonest passwords are refused): eleven is refused, twelve is accepted", () => {
+    assert.equal(validation.PASSWORD_MIN_LENGTH, 12);
+    assert.equal(validation.isWeakPassword("Password1234"), true);
+    assert.equal(validation.isWeakPassword("aaaaaaaaaaaa"), true);
+    assert.equal(validation.isWeakPassword("A-long-synthetic-passphrase-1"), false);
+    assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefghijk" })).errors.password, "eleven characters");
+    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefghijkm" })).ok, true, "twelve characters");
   });
 
   test("an email longer than 254 characters or with no domain is refused", () => {

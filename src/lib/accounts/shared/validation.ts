@@ -13,9 +13,22 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // The database check on customers.phone.
 const PHONE_RE = /^\+?[0-9 ()-]{6,24}$/;
 
-export const PASSWORD_MIN_LENGTH = 10;
+export const PASSWORD_MIN_LENGTH = 12;
 // The password hashing used by the auth service ignores everything past 72 bytes, so a longer password is refused.
 export const PASSWORD_MAX_BYTES = 72;
+
+// A local screen for the most common passwords (SEC-0001). The password never leaves the server for this check. It is not a substitute for the auth
+// service's own compromised-password protection (a paid-plan setting); it only refuses the passwords that every guessing attack tries first.
+const COMMON_PASSWORDS = new Set([
+  "password1234", "password12345", "123456789012", "1234567890123", "qwertyuiop12", "qwerty123456", "iloveyou1234", "administrator", "letmein123456",
+  "welcome12345", "monepcs12345", "m1gamingpcs1", "m1gamingpcs12", "gamingpcs1234", "passw0rd1234", "p@ssw0rd1234", "abcdefghijkl", "abc123456789",
+]);
+export function isWeakPassword(password: string): boolean {
+  const lower = password.toLowerCase();
+  if (COMMON_PASSWORDS.has(lower)) return true;
+  if (new Set(lower).size < 5) return true;
+  return false;
+}
 
 function text(formData: FormData, name: string): string {
   const value = formData.get(name);
@@ -36,6 +49,7 @@ export function parseSignUp(formData: FormData): Parsed<{ email: string; passwor
   if (password.length < PASSWORD_MIN_LENGTH) errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
   else if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) errors.password = "That password is too long.";
   else if (email && password.toLowerCase() === email) errors.password = "Choose a password that is not your email address.";
+  else if (isWeakPassword(password)) errors.password = "That password is too easy to guess. Choose a longer, less common one.";
   if (Object.keys(errors).length > 0 || !email) return { ok: false, errors };
   return { ok: true, value: { email, password } };
 }
@@ -64,6 +78,7 @@ export function parseNewPassword(formData: FormData): Parsed<{ password: string 
   const confirm = text(formData, "confirm");
   if (password.length < PASSWORD_MIN_LENGTH) errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
   else if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) errors.password = "That password is too long.";
+  else if (isWeakPassword(password)) errors.password = "That password is too easy to guess. Choose a longer, less common one.";
   if (!errors.password && password !== confirm) errors.confirm = "The two passwords are not the same.";
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true, value: { password } };
