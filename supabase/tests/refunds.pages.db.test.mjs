@@ -100,6 +100,9 @@ suite("the refund screens, rendered with the database's own answers (real functi
     orderCosts: async (id) => qj(`select admin.order_costs(${lit(id)})::text`, who),
     orderCompletion: async (id) => qj(`select admin.order_completion(${lit(id)})::text`, who),
     orderOrigin: async (id) => qj(`select admin.order_origin(${lit(id)})::text`, who),
+    orderPackages: async (id) => qj(`select admin.order_packages(${lit(id)})::text`, who),
+    orderCostVendors: async (id) => qj(`select admin.order_cost_vendors(${lit(id)})::text`, who),
+    orderPayLater: async (id) => qj(`select admin.order_paylater(${lit(id)})::text`, who),
     histListBatches: async () => qj("select admin.hist_list_batches()::text", who),
     histGetBatch: async (id) => qj(`select admin.hist_get_batch(${lit(id)})::text`, who),
     policies: async () => qj("select coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb)::text from (select key, value from private.business_policies) p", who),
@@ -221,17 +224,19 @@ suite("the refund screens, rendered with the database's own answers (real functi
 
   // =================================================================================================================
   describe("the refund form", () => {
-    it("shows the order amount, what was paid, the previous refunds and what is left, and says in words that recording moves no money", async () => {
+    it("shows the order value, what is already refunded and what is left, asks only for the type, the amount and the recoverable cost, and says that recording moves no money", async () => {
       const html = await render(pages.refundForm, params({ id: ids.o1 }));
       const t = text(html);
       assert.ok(tag(html, "refund-form"), "the form");
-      assert.match(t, /QAR 3,390\.00/, "the order amount and what was paid");
+      assert.match(t, /QAR 3,390\.00/, "the order value");
       assert.match(t, /QAR 220\.00/, "the previous refunds");
       assert.match(t, /QAR 3,170\.00/, "what is still refundable");
-      assert.ok(inner(html, "refund-not-a-transfer") ?? t.includes("does not send any money"), "the not-a-transfer sentence");
-      assert.match(t, /does not send any money/);
-      for (const method of ["Cash", "Fawran", "Bank transfer", "Card", "Other"]) assert.match(t, new RegExp(method), method);
-      for (const word of ["Full refund", "Partial refund", "Reason", "Internal notes|notes", "Refund date", "reference"]) assert.match(t, new RegExp(word, "i"), word);
+      assert.match(inner(html, "refund-not-a-transfer"), /does not send any money/, "the not-a-transfer sentence");
+      for (const word of ["Full Refund", "Partial Refund", "Recoverable product cost", "Financial impact", "already been returned"]) assert.match(t, new RegExp(word, "i"), word);
+      // what the owner no longer sees: a method, a date, a reason, notes and a reference (the system fills the first three, the rest are not asked)
+      for (const word of ["Bank transfer", "Refund method", "Refund date", "Internal notes", "Transaction reference"]) assert.doesNotMatch(t, new RegExp(word, "i"), word);
+      assert.match(html, /name="method" value="other"/);
+      assert.match(html, /name="require_recovery" value="yes"/, "the recoverable cost must be stated, 0 included");
       assert.match(html, /name="idempotency_key"/, "a key for this form");
       assert.match(html, /name="expected_active_minor" value="22000"/, "the refunds this view was drawn from, so a stale form is refused");
     });
@@ -595,6 +600,7 @@ suite("the refund screens, rendered with the database's own answers (real functi
           order: o,
           items: rows(`select * from public.order_items where order_id = '${o.id}'`),
           events: rows(`select * from public.order_tracking_events where order_id = '${o.id}'`),
+          packages: [],
           payments: rows(`select * from public.payments where order_id = '${o.id}'`),
           refunds: rows(`select * from public.order_refunds where order_id = '${o.id}' order by refund_date, created_at`),
         };

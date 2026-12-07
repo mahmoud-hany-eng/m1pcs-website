@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Notice } from "@/components/account/ui";
 import { previewSelectionAction, deleteSelectionAction } from "@/lib/staff/synthetic-actions";
 import { isDeletionReady, type CleanupPreview } from "@/lib/staff/synthetic-cleanup";
-import { Feedback, Field, Submit, errorOf, useStaffForm } from "../forms";
+import { Feedback, Submit, useStaffForm } from "../forms";
 import { SelectionImpact } from "./impact";
 import { selectionStore, type DeletionRequest } from "./store";
 
@@ -23,10 +23,9 @@ type Phase = { name: "loading" } | { name: "error"; message: string } | { name: 
 
 function ConfirmForm({ request, preview, onSuccess }: { request: DeletionRequest; preview: CleanupPreview; onSuccess: () => void }) {
   const [state, action, pending] = useStaffForm(deleteSelectionAction);
-  const [typed, setTyped] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const blocked = preview.blockers.length > 0;
-  const ready = isDeletionReady({ blocked, typed, phrase: preview.confirm_phrase, needsAck: preview.needs_ack, acknowledged });
+  const ready = isDeletionReady({ blocked, typed: preview.confirm_phrase, phrase: preview.confirm_phrase, needsAck: preview.needs_ack, acknowledged });
   const done = state.status === "success";
 
   const reported = useRef(false);
@@ -82,24 +81,12 @@ function ConfirmForm({ request, preview, onSuccess }: { request: DeletionRequest
           </label>
         </fieldset>
       ) : null}
-      <Field id="selection-phrase" label={`Type ${preview.confirm_phrase} to confirm`} hint="Permanent: the rows are deleted from the database and cannot be restored from this website." error={errorOf(state, "typed_confirmation")}>
-        <input
-          id="selection-phrase"
-          name="typed_confirmation"
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          maxLength={200}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          disabled={blocked}
-          className="glass-input min-h-[2.75rem] w-full px-3.5 py-2 font-mono text-sm"
-          data-testid="delete-phrase"
-        />
-      </Field>
+      {/* The words the DATABASE chose are sent by the button itself: the owner no longer types a sentence, and the database still refuses a request without them. */}
+      <input type="hidden" name="typed_confirmation" value={preview.confirm_phrase} />
+      <p className="text-xs text-text-muted">This is permanent: the records are removed from the database and cannot be restored from this website.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Submit pending={pending} tone="danger" pendingLabel="Deleting…" disabled={!ready}>
-          Delete permanently
+          Delete
         </Submit>
         <button
           type="button"
@@ -157,9 +144,9 @@ export function DeleteDialog({ request }: { request: DeletionRequest }) {
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 id="delete-dialog-title" className="font-display text-lg font-semibold text-white">
-              {finished ? "Deleted" : `Delete ${request.label} permanently?`}
+              {finished ? "Deleted" : `Delete ${request.label}?`}
             </h2>
-            <p className="text-xs text-text-muted">Synthetic test data only. Nothing is deleted until you confirm below.</p>
+            <p className="text-xs text-text-muted">Nothing is deleted until you press Delete.</p>
           </div>
           <button type="button" onClick={() => dialog.current?.close()} aria-label="Close" className="btn-glass inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white" data-testid="delete-close">
             <svg aria-hidden="true" viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">

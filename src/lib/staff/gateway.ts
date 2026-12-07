@@ -205,6 +205,15 @@ const CALLS = {
   // Official references (PLAT-0012): the owner gives an order its existing official number; the proposed numbering is read only.
   assign_order_reference: "select admin.assign_order_reference($1::uuid, $2::text) as r",
   proposed_reference_mapping: "select admin.proposed_reference_mapping() as r",
+  // The simplified order, packages, vendor cost and PayLater (PLAT-0013). Each checks its own permission in the database.
+  create_simple_order: "with c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  add_order_package: "select admin.add_order_package($1::uuid) as r",
+  update_order_package: "select admin.update_order_package($1::uuid, $2::text, $3::text, $4::text, $5::text) as r",
+  order_packages: "select admin.order_packages($1::uuid) as r",
+  add_order_cost_simple: "with c as materialized (select admin.add_order_cost_simple($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  order_cost_vendors: "select admin.order_cost_vendors($1::uuid) as r",
+  record_paylater: "select admin.record_paylater($1::uuid, $2::text, $3::bigint) as r",
+  order_paylater: "select admin.order_paylater($1::uuid) as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -223,11 +232,13 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_mark_attachment_unavailable", "hist_set_order_items",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
+  "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_order", "create_order_priced", "create_order_costed", "record_payment", "add_order_cost", "edit_order_cost", "void_order_cost", "set_order_costs_complete",
   "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "record_refund_recovery",
+  "create_simple_order", "add_order_cost_simple",
 ]);
 export const isWriteCall = (name: StaffCallName): boolean => WRITE_CALLS.has(name);
 

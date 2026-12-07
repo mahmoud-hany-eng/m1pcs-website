@@ -634,3 +634,33 @@ export interface CustomerOrdersPage {
   offset: number;
   orders: CustomerOrderDetail[];
 }
+
+// ---- the simplified workflow (PLAT-0013) ---------------------------------------------------------------------------------------------------
+export interface PackageEvent {
+  id: string;
+  status: string;
+  message: string | null;
+  created_at: string;
+  by: string | null;
+}
+export interface OrderPackage {
+  id: string;
+  position: number;
+  tracking_number: string | null;
+  carrier: string | null;
+  status: string;
+  updated_at: string;
+  /** Newest first. */
+  events: PackageEvent[];
+}
+export interface OrderPackagesView {
+  /** Whole PC / component / bundle, or null for an order that was not created with the simplified form. */
+  order_type: string | null;
+  packages: OrderPackage[];
+}
+export interface PayLaterRow {
+  id: string;
+  method: string;
+  amount_minor: number;
+  created_at: string;
+}

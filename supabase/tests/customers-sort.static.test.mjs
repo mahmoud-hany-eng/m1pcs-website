@@ -209,7 +209,7 @@ describe("the migration that adds the sorted list", () => {
     assert.ok(at > 0, "the migration is present and not the first");
     assert.deepEqual(
       names.slice(at + 1),
-      ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql", "20261202120000_refund_recovery_schema.sql", "20261202120100_refund_recovery_functions.sql", "20261203120000_refund_identity_without_recovery.sql", "20261203130000_admin_record_deletion.sql", "20261203140000_official_references.sql"],
+      ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql", "20261202120000_refund_recovery_schema.sql", "20261202120100_refund_recovery_functions.sql", "20261203120000_refund_identity_without_recovery.sql", "20261203130000_admin_record_deletion.sql", "20261203140000_official_references.sql", "20261208120000_admin_simplification.sql"],
       "only the refund migrations, the refund cost-recovery migrations, the refund-identity correction, the administrative deletion and the official references are newer",
     );
     assert.match(read("supabase/tests/release.db.test.mjs"), /20261129120000_customers_sorted_list\.sql/);

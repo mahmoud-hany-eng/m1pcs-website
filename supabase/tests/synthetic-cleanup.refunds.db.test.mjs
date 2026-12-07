@@ -224,7 +224,7 @@ select jsonb_build_object('preview', :'pv'::jsonb, 'result', :'res'::jsonb, 'dif
       const reg = lines(tx(`select tbl from private.synthetic_registry() order by step;`)).join(",");
       for (const t of ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "private.refund_cost_recoveries", "public.order_refunds"]) assert.ok(reg.includes(t), t);
       assert.equal(count(`select count(*) from private.synthetic_coverage_gaps()`), 0);
-      assert.equal(count(`select count(*) from private.synthetic_registry()`), 43);
+      assert.equal(count(`select count(*) from private.synthetic_registry()`), 47);
       // children before parents: the refund tables come out before the loyalty ledger, the import rows and the orders they refer to
       const order = Object.fromEntries(lines(tx(`select tbl || '=' || step from private.synthetic_registry();`)).map((l) => l.split("=")));
       assert.ok(Number(order["private.refund_loyalty"]) < Number(order["public.loyalty_ledger"]));

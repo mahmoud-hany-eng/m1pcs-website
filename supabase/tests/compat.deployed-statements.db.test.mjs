@@ -68,7 +68,9 @@ const REFUND_RELEASE_STATEMENTS = [
 const RECOVERY_RELEASE_STATEMENTS = ["hist_set_refund_recovery", "record_refund_recovery"];
 /** PLAT-0012: the administrative deletion of customers and orders (records.delete). */
 const RECORDS_DELETE_STATEMENTS = ["assign_order_reference", "proposed_reference_mapping", "records_delete", "records_delete_preview"];
-const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...REFUND_RELEASE_STATEMENTS, ...RECOVERY_RELEASE_STATEMENTS, ...RECORDS_DELETE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS, ...SYNTHETIC_CLEANUP_STATEMENTS];
+/** PLAT-0013: the simplified order, packages, vendor costs and PayLater. */
+const SIMPLIFY_RELEASE_STATEMENTS = ["add_order_cost_simple", "add_order_package", "create_simple_order", "order_cost_vendors", "order_packages", "order_paylater", "record_paylater", "update_order_package"];
+const LATER_STATEMENTS = [...LATER_RELEASE_STATEMENTS, ...SIMPLIFY_RELEASE_STATEMENTS, ...REFUND_RELEASE_STATEMENTS, ...RECOVERY_RELEASE_STATEMENTS, ...RECORDS_DELETE_STATEMENTS, ...ORDERS_LIST_RELEASE_STATEMENTS, ...ORDERS_OVERVIEW_RELEASE_STATEMENTS, ...STAFF_HEADER_RELEASE_STATEMENTS, ...HISTORICAL_IMPORT_RELEASE_STATEMENTS, ...CUSTOMERS_LIST_RELEASE_STATEMENTS, ...SYNTHETIC_CLEANUP_STATEMENTS];
 
 /** Keys the pricing release adds to the read answers (additive; the deployed pages ignore keys they do not know). */
 const ADDED_KEYS = new Set([

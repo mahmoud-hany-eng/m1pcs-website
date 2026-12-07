@@ -17,6 +17,8 @@ import type {
   OrderItemRow,
   OrderRow,
   OrderStatusRow,
+  OrderPackageEventRow,
+  OrderPackageRow,
   OrderTrackingEventRow,
   OrderWorkflowStageRow,
   OrderRefundRow,
@@ -50,6 +52,8 @@ export type Database = {
       orders: ReadOnlyTable<OrderRow>;
       order_items: ReadOnlyTable<OrderItemRow>;
       order_tracking_events: ReadOnlyTable<OrderTrackingEventRow>;
+      order_packages: ReadOnlyTable<OrderPackageRow>;
+      order_package_events: ReadOnlyTable<OrderPackageEventRow>;
       payments: ReadOnlyTable<PaymentRow>;
       order_refunds: ReadOnlyTable<OrderRefundRow>;
       loyalty_ledger: ReadOnlyTable<LoyaltyLedgerRow>;

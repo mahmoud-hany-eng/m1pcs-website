@@ -73,6 +73,9 @@ suite("the finance screens, rendered with the database's own answers (real funct
     orderCosts: async (oid) => q(`select admin.order_costs(${lit(oid)})::text`, who),
     orderCompletion: async (oid) => q(`select admin.order_completion(${lit(oid)})::text`, who),
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, who),
+    orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
+    orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
+    orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
   async function render(page, args = {}, { who = AS.olivia, permissions = ownerPerms } = {}) {
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions, api: apiFor(who) };
@@ -319,31 +322,35 @@ suite("the finance screens, rendered with the database's own answers (real funct
   });
 
   describe("Order page: the cost editor for the owner", () => {
-    it("shows the costs indicator, the summary, every entry, the add / edit / remove forms and the complete / reopen control", async () => {
+    it("shows the four cards, the costs table (Vendor, Description, Amount), the compact add form, the removal and the complete / reopen control", async () => {
       const html = await orderHtml(ids.mar);
-      assert.ok(has(html, "cost-indicator") && /Costs incomplete/.test(inner(html, "cost-indicator")), "an estimated entry keeps the order incomplete");
-      assert.ok(inner(html, "cost-net-revenue").includes("3,000.00"));
-      assert.ok(inner(html, "cost-recorded").includes("900.00") && /estimated/.test(inner(html, "cost-recorded")));
-      assert.ok(/provisional/i.test(inner(html, "cost-profit")));
-      assert.ok(has(html, "add-cost-form") && has(html, "costs-complete-form"));
-      assert.ok(text(html).includes("Estimated freight"));
-      assert.ok(/Edit/.test(text(html)) && /Remove/.test(text(html)));
+      assert.ok(has(html, "order-money"), "the four compact cards");
+      assert.ok(inner(html, "card-value").includes("3,000.00"));
+      assert.ok(inner(html, "card-costs").includes("900.00"), "the recorded direct costs");
+      assert.match(inner(html, "card-profit"), /Profit estimate/, "an estimate while an estimated cost remains");
+      assert.match(inner(html, "card-profit"), /more costs may still come/);
+      assert.ok(has(html, "simple-cost-form") && has(html, "costs-complete-form"));
+      const section = inner(html, "costs-section");
+      assert.ok(section.includes("Estimated freight"));
+      assert.match(section, /Vendor Description Amount \(QAR\)/);
+      assert.match(section, /Not recorded \(earlier entry: /, "an earlier entry has no vendor and says so, with its original category");
+      assert.ok(/Remove/.test(section));
+      assert.doesNotMatch(section, /Category|Supplier \/ reference|Private note|Date/, "no category, reference, note or date column");
     });
 
-    it("an order with no cost recorded says so: no profit, a clear indicator, never zero", async () => {
+    it("an order with no cost recorded says so: no profit, never zero", async () => {
       const html = await orderHtml(ids.apr);
-      assert.ok(/No costs recorded/.test(inner(html, "cost-indicator")));
-      assert.ok(/None recorded/.test(inner(html, "cost-recorded")));
-      assert.ok(/Not available/.test(inner(html, "cost-profit")));
-      assert.equal(inner(html, "cost-margin").startsWith("Margin —"), true);
+      assert.match(inner(html, "card-costs"), /None entered yet/);
+      assert.match(inner(html, "card-profit"), /Add the costs to see a profit/);
+      assert.doesNotMatch(inner(html, "card-profit"), /QAR 0\.00/);
     });
 
-    it("a complete order shows verified profit and margin; the history shows the old and the new value, who, and why, after an edit", async () => {
+    it("a complete order shows a final profit and margin; the history shows the old and the new value, who, and why, after an edit", async () => {
       const id = ids.febToMar;
       const entry = q(`select admin.order_costs('${id}')::text`, AS.olivia).entries[0];
       commit(`select admin.edit_order_cost('${entry.id}', ${entry.version}, 'components', 'Graphics card (final invoice)', 125000, 'actual', null, null, null, 'the supplier invoice changed the price');`);
       const html = await orderHtml(id);
-      assert.ok(/Costs incomplete/.test(inner(html, "cost-indicator")), "an edit after completion reopens the costs: the owner declares them complete again");
+      assert.match(inner(html, "card-profit"), /Profit estimate/, "an edit after completion reopens the costs: the owner declares them complete again");
       const history = inner(html, "cost-history");
       assert.ok(history.includes("Amount: QAR 1,200.00 → QAR 1,250.00"), history);
       assert.ok(history.includes("Description: Graphics card → Graphics card (final invoice)"), history);
@@ -351,18 +358,18 @@ suite("the finance screens, rendered with the database's own answers (real funct
       assert.ok(/Costs reopened/.test(history), "the automatic reopening is in the history too");
       markComplete(id);
       const again = await orderHtml(id);
-      assert.ok(/Costs complete/.test(inner(again, "cost-indicator")));
-      assert.ok(/Verified|Costs complete/.test(inner(again, "cost-profit")));
+      assert.match(inner(again, "card-profit"), /Final · margin \d/);
+      assert.doesNotMatch(inner(again, "card-profit"), /Profit estimate/);
     });
 
-    it("a removed entry leaves the totals, stays listed as removed, and keeps its history", async () => {
+    it("a removed entry leaves the totals and keeps its history", async () => {
       const id = mkOrder({ total: 90000 });
       addCost(id, 5000, { description: "Wrong order entry" });
       const entry = q(`select admin.order_costs('${id}')::text`, AS.olivia).entries[0];
       commit(`select admin.void_order_cost('${entry.id}', ${entry.version}, 'entered on the wrong order');`);
       const html = await orderHtml(id);
-      assert.ok(/1 removed entry/.test(text(html)));
-      assert.ok(/None recorded/.test(inner(html, "cost-recorded")), "the voided entry is not counted");
+      assert.match(inner(html, "card-costs"), /None entered yet/, "the voided entry is not counted");
+      assert.ok(!inner(html, "costs-section").includes("Wrong order entry QAR") && !/<td[^>]*>Wrong order entry/.test(html), "it is no longer in the costs table");
       assert.ok(/Removed from the totals: Wrong order entry/.test(inner(html, "cost-history")));
     });
 
@@ -474,16 +481,12 @@ suite("the finance screens, rendered with the database's own answers (real funct
     });
   });
 
-  describe("New order page: the optional costs section", () => {
-    it("the owner sees the optional, private Direct order costs section with every category and both kinds; it is closed by default", async () => {
+  describe("New order page: no costs are asked for", () => {
+    it("the simplified form has no cost section at all: costs are added afterwards, on the order", async () => {
       const html = await render(pages.newOrder, { searchParams: Promise.resolve({ customer: ID.custA }) });
-      assert.ok(has(html, "costs-section"));
-      const t = text(html);
-      assert.ok(/Direct order costs/.test(t) && /optional, private to the owner/.test(t));
-      for (const label of ["Components / supplier purchases", "International shipping", "Customs and import duties", "Assembly expenses", "Local delivery", "Payment processing charges", "Other direct order expenses", "Estimated", "Actual"]) {
-        assert.ok(t.includes(label), label);
-      }
-      assert.ok(!/<details[^>]*data-testid="costs-section"[^>]* open/.test(html), "closed until used");
+      assert.ok(has(html, "simple-order-form"));
+      assert.ok(!has(html, "costs-section"), "no costs on the new-order form");
+      assert.doesNotMatch(text(html), /Direct order costs|International shipping|Customs and import duties/);
     });
   });
 });

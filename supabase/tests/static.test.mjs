@@ -340,7 +340,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       const text = read(p);
       if (!/^\s*["']use client["']/.test(text)) continue;
       seen += 1;
-      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|simplify|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
       assert.doesNotMatch(text, /from\s+["']pg["']/, p);
     }
     assert.ok(seen >= 8);
@@ -873,8 +873,14 @@ describe("order costs, completion dates and financial reporting keep their struc
     // The report is asked for only after finance.read is checked. The owner (refunds.read) gets the same report with the refund figures; everyone else gets it exactly as before.
     assert.match(orders, /financeAllowed\s*\?\s*settle<FinancialReport>\(\(\) => \(can\("refunds\.read"\) \? api\.financialReportNet\([^)]*\) : api\.financialReport\(/);
     assert.match(orders, /const financeAllowed = can\("finance\.read"\)/);
-    const create = read("src/app/admin/orders/new/page.tsx");
-    assert.match(create, /canManageCosts=\{can\("finance\.manage"\)\}/);
+    // the simplified new-order form carries no cost at all (PLAT-0013); costs are added afterwards, on the order, by a person who may manage them
+    const simple = strip(read("src/lib/staff/simplify-actions.ts"));
+    for (const [action, permission] of [["addCostSimpleAction", "finance.manage"], ["removeCostSimpleAction", "finance.manage"], ["addPaymentSimpleAction", "payments.record"], ["reversePaymentSimpleAction", "payments.reverse"], ["createSimpleOrderAction", "orders.create"], ["updatePackageAction", "tracking.publish"], ["addPackageAction", "tracking.publish"]]) {
+      const start = simple.indexOf(`export async function ${action}`);
+      assert.ok(start >= 0, action);
+      const body = simple.slice(start, simple.indexOf("\nexport ", start + 10) > 0 ? simple.indexOf("\nexport ", start + 10) : undefined);
+      assert.ok(body.includes(`"${permission}"`), `${action} requires ${permission}`);
+    }
     const actions = strip(read("src/lib/staff/actions.ts"));
     for (const [action, permission] of [["addOrderCostAction", "finance.manage"], ["editOrderCostAction", "finance.manage"], ["voidOrderCostAction", "finance.manage"], ["setCostsCompleteAction", "finance.manage"], ["verifyCompletionAction", "finance.verify"]]) {
       const start = actions.indexOf(`export async function ${action}`);

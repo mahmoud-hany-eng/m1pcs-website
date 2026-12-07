@@ -624,7 +624,7 @@ suite("idempotency (PLAT-0004): a repeated or retried request never creates a se
         assert.match(source, /import \{ randomUUID \} from "node:crypto"/, file);
         assert.match(source, /idempotencyKey=\{randomUUID\(\)\}/, file);
       }
-      assert.match(readFileSync(join(ROOT, "src/app/admin/orders/[id]/page.tsx"), "utf8"), /expectedPaidMinor=\{order\.amount_paid_minor\}/);
+      assert.match(readFileSync(join(ROOT, "src/components/admin/order-sections.tsx"), "utf8"), /expectedPaidMinor=\{order\.amount_paid_minor\}/);
     });
 
     it("the action bodies refuse a form without a valid key (and, for payments, a valid expected amount) before any database call, and pass both on (behaviour: gateway-outcomes.db.test.mjs)", () => {

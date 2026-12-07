@@ -227,6 +227,8 @@ export function parseRefundCreate(form: FormData): ParsedRefund<RefundCreateInpu
   const loyalty = text(form, "loyalty") === "apply" ? "apply" : "leave";
   const recovery = parseRecoveryAmount(text(form, "recovery"));
   if (!recovery.ok) errors.recovery = recovery.error;
+  // The simplified form asks for the recoverable product cost explicitly (0 is an answer); it is never assumed from the order's costs.
+  else if (text(form, "require_recovery") === "yes" && recovery.minor === null) errors.recovery = "Enter the recoverable product cost in QAR (0 if none).";
   const expected = text(form, "expected_active_minor");
   if (!/^[0-9]{1,12}$/.test(expected)) errors.form = "This form is out of date. Reload the page and try again. Nothing was changed.";
   if (text(form, "acknowledged") !== "yes") {

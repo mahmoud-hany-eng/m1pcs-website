@@ -57,6 +57,9 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     orderCosts: async (oid) => q(`select admin.order_costs(${lit(oid)})::text`, who),
     orderCompletion: async (oid) => q(`select admin.order_completion(${lit(oid)})::text`, who),
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, who),
+    orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
+    orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
+    orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
   async function render(module, args, { who = AS.olivia, permissions = ownerPerms } = {}) {
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions, api: apiFor(who) };
@@ -95,7 +98,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       assert.equal(inner(html, "price-net"), "QAR 4,207.05");
       assert.equal(inner(html, "price-balance"), "QAR 4,207.05");
       const t = text(html);
-      assert.match(t, /Order total \(before discount\)/);
+      assert.match(t, /Order value/);
       assert.match(t, /Final amount payable/);
       assert.match(t, /Loyalty credit \(435 points\)/);
       assert.match(t, /Points used as a credit on this order\. Not a payment\./);
@@ -112,7 +115,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     it("an order without a discount or points shows no breakdown and the earlier four figures", async () => {
       const html = await render(orderPage, { params: Promise.resolve({ id: plainId }) });
       assert.equal(tag(html, "price-breakdown"), null);
-      assert.match(text(html), /Order total/);
+      assert.match(text(html), /Order value/);
       assert.doesNotMatch(text(html), /Final amount payable|before discount/);
     });
 
@@ -123,67 +126,24 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     });
   });
 
-  describe("the new-order page: the Pricing & Rewards section as the database describes the customer and the person", () => {
-    it("the owner, a customer WITH points: balance and its value shown, the switch available, the discount controls present, the figures wait for items", async () => {
+  describe("the new-order page (PLAT-0013: the compact form)", () => {
+    it("asks for the type, one description, the packages and the total price, and for nothing else: no items, discount, points, costs, delivery or confirmation boxes", async () => {
       const html = await newOrderHtml(ID.custA);
-      assert.ok(tag(html, "pricing-rewards"));
-      assert.match(inner(html, "points-available"), /Available: 500 points \(worth QAR 50\.00; 1 point = QAR 0\.10\)/);
-      assert.doesNotMatch(tag(html, "redeem-toggle"), /\sdisabled=""/, "the switch is usable");
-      assert.equal(inner(html, "redeem-locked"), null);
-      assert.match(html, /<option value=""[^>]*>No discount<\/option><option value="fixed"[^>]*>Fixed amount \(QAR\)<\/option><option value="percent"[^>]*>Percentage \(%\)<\/option>/);
-      assert.equal(inner(html, "pricing-empty"), "Add priced items to see the summary.");
-      assert.match(text(html), /Pricing & Rewards/);
-      assert.match(text(html), /The deposit is always worked out from the original order total\. A discount or redeemed points never lower it\./);
-      assert.match(tag(html, "pricing-summary") ?? "", /data-testid="pricing-summary"/);
+      const t = text(html);
+      for (const field of ["order_type", "description", "packages", "total"]) assert.match(html, new RegExp(`name="${field}"`), field);
+      for (const label of ["Whole PC Order", "Individual Component Order", "Bundle Deal"]) assert.match(t, new RegExp(label), label);
+      assert.match(t, /Create order/);
+      assert.doesNotMatch(t, /Pricing & Rewards|Discount|Delivery|Direct order costs|I have checked every price/i);
+      assert.match(html, /name="packages"[^>]*value="1"|value="1"[^>]*name="packages"/, "one package by default");
+      assert.match(html, /name="idempotency_key"/);
     });
 
-    it("the owner, a customer with ZERO points: the redemption switch is greyed out and disabled, and says why", async () => {
-      const html = await newOrderHtml(ZERO);
-      assert.match(tag(html, "redeem-toggle"), /\sdisabled=""/);
-      assert.match(tag(html, "redeem-toggle"), /aria-checked="false"/);
-      assert.equal(inner(html, "redeem-locked"), "This customer has no loyalty points to redeem.");
-      assert.match(inner(html, "points-available"), /Available: 0 points/);
-      assert.equal(tag(html, "use-max"), null, "there is nothing to use");
-    });
-
-    it("the same page for a DIFFERENT customer shows that customer's own balance (the form is keyed by the customer)", async () => {
-      const a = inner(await newOrderHtml(ID.custA), "points-available");
-      const z = inner(await newOrderHtml(ZERO), "points-available");
-      assert.notEqual(a, z);
-      assert.match(a, /500 points/);
-      assert.match(z, /0 points/);
-    });
-
-    it("a staff member: discounts and redemption are owner-only, locked with the reason, and the customer's points are not shown", async () => {
-      const html = await newOrderHtml(ID.custA, { who: AS.sam, permissions: staffPerms });
-      assert.equal(inner(html, "discount-locked"), "Discounts can be applied by the owner only.");
-      assert.equal(inner(html, "redeem-locked"), "Loyalty redemption can be applied by the owner only.");
-      assert.equal(inner(html, "points-available"), null, "a staff member without the permission is not shown the balance");
-      assert.match(tag(html, "redeem-toggle"), /\sdisabled=""/);
-      assert.doesNotMatch(html, /name="discount_mode"/);
-    });
-
-    it("while the owner's loyalty earning rule is not the net-payable one, both features are switched off with the reason (and come back with the rule)", async () => {
-      db.commit(`${AS.olivia}select admin.set_policy('loyalty.earning_base', '{"base": "order_total", "rounding": "floor"}'::jsonb, 'unconfirmed_default', 'test: earning on the gross total');`);
-      try {
-        const html = await newOrderHtml(ID.custA);
-        assert.match(inner(html, "discount-locked"), /switched off until the owner sets the loyalty earning rule/);
-        assert.match(inner(html, "redeem-locked"), /switched off until the owner sets the loyalty earning rule/);
-      } finally {
-        db.commit(`${AS.olivia}select admin.set_policy('loyalty.earning_base', '{"base": "net_payable", "rounding": "floor"}'::jsonb, 'confirmed_by_owner', 'test: restore');`);
-      }
-      assert.equal(inner(await newOrderHtml(ID.custA), "discount-locked"), null);
-    });
-
-    it("the order items offer no 'Discount' type, delivery and address stay optional, and the form keeps its prices-checked confirmation", async () => {
-      const html = await newOrderHtml(ID.custA);
-      const itemKindSelect = /<select[^>]*name="item_kind_0"[^>]*>([\s\S]*?)<\/select>/.exec(html)[1];
-      const kinds = [...itemKindSelect.matchAll(/<option value="([a-z_]+)"/g)].map((m) => m[1]);
-      assert.deepEqual(kinds.sort(), ["build_service", "component", "delivery", "other"]);
-      assert.match(html, /<option value=""[^>]*>Not decided yet<\/option>/);
-      assert.match(text(html), /I have checked every price against the current supplier price/);
-      assert.match(html, /name="expected_net_minor" value=""/);
-      assert.match(html, /name="expected_deposit_minor" value=""/);
+    it("is keyed by the customer: a different customer is a fresh form", async () => {
+      const a = await newOrderHtml(ID.custA);
+      const b = await newOrderHtml(ID.custB);
+      assert.match(a, /Alice Test/);
+      assert.match(b, /Bob Test/);
+      assert.doesNotMatch(b, /Alice Test/);
     });
   });
 

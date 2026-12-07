@@ -15,6 +15,8 @@ import type {
   OrderRow,
   OrderStatusRow,
   OrderWorkflowStageRow,
+  OrderPackageEventRow,
+  OrderPackageRow,
   OrderTrackingEventRow,
   PaymentRow,
 } from "@/lib/platform/database.types";
@@ -117,6 +119,8 @@ export interface OrderDetail {
   items: OrderItemRow[];
   events: OrderTrackingEventRow[];
   payments: PaymentRow[];
+  /** The packages of this order with their updates, newest update first (empty for an order that has none). */
+  packages: { pack: OrderPackageRow; events: OrderPackageEventRow[] }[];
   /** The refunds of this order the customer may see (recorded or returned), oldest first. Empty on a database that has no refund table yet. */
   refunds: OrderRefundRow[];
 }
@@ -133,13 +137,23 @@ export async function loadOrderDetail(supabase: AppSupabaseClient, ref: string):
     supabase.from("payments").select("*").eq("order_id", order.id).order("received_at", { ascending: true }),
     supabase.from("order_refunds").select("*").eq("order_id", order.id).order("refund_date", { ascending: true }).order("created_at", { ascending: true }),
   ]);
+  // Packages are read with the customer's own session: the database returns only those of an order that is theirs. A database that has no package table yet reads as none.
+  const packs = await supabase.from("order_packages").select("*").eq("order_id", order.id).order("position", { ascending: true });
+  const missing = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205";
+  if (packs.error && !missing(packs.error)) fail("order packages", packs.error);
+  const packRows = packs.error ? [] : (packs.data ?? []);
+  const packEvents = packRows.length
+    ? await supabase.from("order_package_events").select("id, package_id, status, message, created_at").in("package_id", packRows.map((p) => p.id)).order("created_at", { ascending: false })
+    : { data: [] as OrderPackageEventRow[], error: null };
+  if (packEvents.error) fail("package updates", packEvents.error);
+  const packages = packRows.map((pack) => ({ pack, events: (packEvents.data ?? []).filter((e) => e.package_id === pack.id) }));
   if (items.error) fail("order items", items.error);
   if (events.error) fail("order tracking", events.error);
   if (payments.error) fail("order payments", payments.error);
   // Only "the refund table does not exist yet" (a database that has not been given the refund migration) reads as no refunds. Any other failure is a failure: a customer
   // is never shown an order as if it had no refund when the refunds could not be read.
   if (refunds.error && !(refunds.error.code === "42P01" || refunds.error.code === "PGRST205")) fail("order refunds", refunds.error);
-  return { order, items: items.data ?? [], events: events.data ?? [], payments: payments.data ?? [], refunds: refunds.error ? [] : (refunds.data ?? []) };
+  return { order, items: items.data ?? [], events: events.data ?? [], payments: payments.data ?? [], packages, refunds: refunds.error ? [] : (refunds.data ?? []) };
 }
 
 export async function loadPayments(supabase: AppSupabaseClient): Promise<PaymentRow[]> {

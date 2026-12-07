@@ -335,10 +335,9 @@ describe("the customer's own view of an order's money", { skip }, () => {
 
 describe("static checks of the screens", { skip }, () => {
   const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
-  test("the new-order page keys the form by the customer, so a different customer is a fresh form with their own points", () => {
+  test("the new-order page keys the form by the customer, so a different customer is a fresh form", () => {
     const page = read("src/app/admin/orders/new/page.tsx");
-    assert.match(page, /<OrderForm key=\{customer\.id\}/);
-    assert.match(page, /orderPricingContext\(customerId\)/);
+    assert.match(page, /<SimpleOrderForm key=\{customer\.id\}/);
   });
   test("the screens carry no deposit percentage and no tier limit of their own: the schedule is read from the database", () => {
     for (const rel of ["src/components/admin/forms.tsx", "src/lib/staff/pricing-form.ts", "src/lib/platform/pricing.ts", "src/app/admin/orders/new/page.tsx", "src/lib/accounts/shared/view-models.ts"]) {

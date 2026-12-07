@@ -2,7 +2,7 @@
 import "server-only";
 import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } from "./gateway";
 import type {
-  AuditRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
+  AuditRow, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile,
 } from "./types";
@@ -214,10 +214,26 @@ export function staffApi(staff: VerifiedStaff) {
       orderId: string, purpose: string, amountMinor: number, method: string, reference: string | null, notes: string | null,
       idempotencyKey: string, expectedPaidMinor: number,
     ): Promise<KeyedResult> => {
-      if (method !== "cash" && method !== "fawran") throw new StaffOperationError("Payments are recorded as cash or Fawran.");
+      if (method !== "cash" && method !== "fawran" && method !== "card") throw new StaffOperationError("Payments are recorded as cash, card or Fawran.");
       const { value, replayed } = await staffCallMeta<string>(staff, "record_payment", [orderId, purpose, amountMinor, method, reference, notes, idempotencyKey, expectedPaidMinor]);
       return { id: value, replayed };
     },
+    // ---- the simplified workflow (PLAT-0013) ----
+    createSimpleOrder: async (customerId: string, orderType: string, description: string, packages: number, totalMinor: number, idempotencyKey: string, expectedDepositMinor: number): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "create_simple_order", [customerId, orderType, description, packages, totalMinor, idempotencyKey, expectedDepositMinor]);
+      return { id: value, replayed };
+    },
+    addOrderPackage: (orderId: string) => call<{ package_id: string; position: number }>("add_order_package", [orderId]),
+    updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null) =>
+      call<{ package_id: string; changed: boolean }>("update_order_package", [packageId, trackingNumber, carrier, status, message]),
+    orderPackages: (orderId: string) => call<OrderPackagesView>("order_packages", [orderId]),
+    addOrderCostSimple: async (orderId: string, entryId: string, vendor: string, description: string, amountMinor: number): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "add_order_cost_simple", [orderId, entryId, vendor, description, amountMinor]);
+      return { id: value, replayed };
+    },
+    orderCostVendors: (orderId: string) => call<Record<string, string>>("order_cost_vendors", [orderId]),
+    recordPayLater: (orderId: string, method: string, amountMinor: number) => call<string>("record_paylater", [orderId, method, amountMinor]),
+    orderPayLater: (orderId: string) => call<PayLaterRow[]>("order_paylater", [orderId]),
     reversePayment: (paymentId: string, reason: string) => call<string>("reverse_payment", [paymentId, reason]),
     listPayments: (limit = 100, offset = 0) => call<PaymentListRow[]>("list_payments", [limit, offset]),
 

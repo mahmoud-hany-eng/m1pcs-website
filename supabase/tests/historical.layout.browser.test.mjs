@@ -122,6 +122,7 @@ suite("the historical import screens in a real browser: desktop and phone widths
         order: o,
         items: rows(`select * from public.order_items where order_id = '${o.id}'`),
         events: rows(`select * from public.order_tracking_events where order_id = '${o.id}'`),
+        packages: [],
         payments: rows(`select * from public.payments where order_id = '${o.id}'`),
       };
     }

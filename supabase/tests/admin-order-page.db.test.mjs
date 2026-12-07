@@ -74,6 +74,9 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     orderCompletion: async (oid) => q(`select admin.order_completion(${lit(oid)})::text`),
     // What an order is (a platform order, or a historical WhatsApp order): the page asks it of every order.
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`),
+    orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`),
+    orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`),
+    orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`),
   };
   async function renderPage(module, args = {}, permissions = ownerPermissions) {
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions, api };
@@ -187,7 +190,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
       const words = text(html);
       assert.match(html, /data-stage="live_tracking" data-state="current"/);
       assert.match(words, /Not chosen yet/);
-      assert.match(words, /Order type/);
+      assert.match(words, /Fulfilment type/);
       assert.equal(count(html, 'data-testid="tracking-update"'), 4);
       assert.equal(count(html, 'data-latest="true"'), 1);
       assert.match(words, /Tracking updates · 4 updates/);
@@ -202,7 +205,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
       const permissions = new Set([...ownerPermissions].filter((p) => p !== "orders.transition" && p !== "orders.adopt"));
       const html = await render(permissions);
       const words = text(html);
-      assert.match(words, /Order type/);
+      assert.match(words, /Fulfilment type/);
       assert.match(words, /Not chosen yet/);
       assert.equal(count(html, 'data-testid="transition-form"'), 0, "no status control without the permission");
       assert.equal(count(html, 'data-testid="fulfillment-form"'), 0, "no type form without the permission");

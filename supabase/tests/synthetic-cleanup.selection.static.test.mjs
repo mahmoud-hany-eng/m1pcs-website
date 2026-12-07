@@ -51,12 +51,15 @@ describe("the new database functions are DEV-only like the rest", () => {
   it("the registry is the original 36 tables plus the seven REFUND tables (PLAT-0011, with the recoverable product cost) and nothing else; the import tables learned only a partial removal (by orders and by customers)", () => {
     const registry = /create or replace function private\.synthetic_registry\(\)[\s\S]*?\n\$\$;/.exec(install)[0];
     const tables = [...registry.matchAll(/\(\d+, '((?:public|private)\.[a-z_]+)'/g)].map((m) => m[1]);
-    assert.equal(tables.length, 43);
-    assert.equal(new Set(tables).size, 43);
+    assert.equal(tables.length, 47);
+    assert.equal(new Set(tables).size, 47);
     // the seven additions are exactly the refund tables; every other table is one of the original 36
     const REFUND_TABLES = ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "private.refund_cost_recoveries", "public.order_refunds"];
     for (const t of REFUND_TABLES) assert.ok(tables.includes(t), t);
-    assert.equal(tables.filter((t) => !REFUND_TABLES.includes(t)).length, 36);
+    // PLAT-0013 added three more (packages, package updates, their authors, PayLater approvals); they are registered so a deletion counts and removes them
+    const SIMPLIFY_TABLES = ["public.order_packages", "public.order_package_events", "private.order_package_event_authors", "private.order_paylater"];
+    for (const t of SIMPLIFY_TABLES) assert.ok(tables.includes(t), t);
+    assert.equal(tables.filter((t) => !REFUND_TABLES.includes(t) && !SIMPLIFY_TABLES.includes(t)).length, 36);
     for (const name of ["historical_orders", "historical_import_attachments", "historical_import_rows", "historical_import_groups", "historical_customers"]) {
       const row = new RegExp(`'private\\.${name}'[^\\n]*(?:\\n[^\\n]*)?`).exec(registry)[0];
       assert.match(row, /batch_id = \$4 or /, `${name}: the whole-import rule is unchanged and still first`);
@@ -178,11 +181,13 @@ describe("the pages and the client components", () => {
     for (const field of ["f.payments_minor", "f.recognised_revenue_minor", "f.direct_cost_minor", "f.profit_minor", "f.loyalty_points_net", "f.loyalty_entries"]) assert.ok(impact.includes(field), field);
   });
 
-  it("the delete is never sent from a row click or a checkbox: only the dialog's own form submits, with the typed words", () => {
+  it("the delete is never sent from a row click or a checkbox: only the dialog's own form submits (the database's confirmation words go with the button, not typed)", () => {
     const controls = strip(read("src/components/admin/selection/controls.tsx"));
     assert.doesNotMatch(controls, /deleteSelectionAction|previewSelectionAction/, "the boxes, icons and bar only open the dialog");
     const dialog = strip(read("src/components/admin/selection/delete-dialog.tsx"));
-    assert.match(dialog, /isDeletionReady\(\{ blocked, typed, phrase: preview\.confirm_phrase, needsAck: preview\.needs_ack, acknowledged \}\)/);
+    assert.match(dialog, /isDeletionReady\(\{ blocked, typed: preview\.confirm_phrase, phrase: preview\.confirm_phrase, needsAck: preview\.needs_ack, acknowledged \}\)/);
     assert.match(dialog, /<Submit pending=\{pending\} tone="danger" pendingLabel="Deleting…" disabled=\{!ready\}>/);
+    assert.match(dialog, /<input type="hidden" name="typed_confirmation" value=\{preview\.confirm_phrase\} \/>/, "no sentence is typed: the database's words are sent by the button");
+    assert.doesNotMatch(dialog, /Type .* to confirm/, "the owner does not type a sentence");
   });
 });

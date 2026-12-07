@@ -59,6 +59,8 @@ const NEW_STATEMENTS = [
   "hist_set_refund_recovery", "record_refund_recovery",
   // the administrative deletion of customers and orders (PLAT-0012, migration 20261203130000): owner only; earlier websites never call them
   "records_delete", "records_delete_preview", "assign_order_reference", "proposed_reference_mapping",
+  // the simplified order, packages, vendor costs and PayLater (PLAT-0013, migration 20261208120000): additive; earlier websites never call them
+  "add_order_cost_simple", "add_order_package", "create_simple_order", "order_cost_vendors", "order_packages", "order_paylater", "record_paylater", "update_order_package",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);

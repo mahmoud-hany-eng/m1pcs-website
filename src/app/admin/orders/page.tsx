@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { Badge, DataTable, LinkButton, Money, type Column } from "@/components/admin/ui";
+import { SimpleFinancialReport } from "@/components/admin/simple-report";
 import { FinancialPerformance } from "@/components/admin/finance";
 import { DeletionHost, RowDelete, RowSelect, ScopeGuard, SelectModeButton, SelectPageBox, SelectableRegion, SelectionBar } from "@/components/admin/selection/controls";
 import { OrdersPager } from "@/components/admin/orders-pager";
@@ -241,7 +242,13 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             </svg>
           </summary>
           <div className="mt-4">
-            <FinancialPerformance report={report} hidden={ordersHiddenFields(query)} />
+            <SimpleFinancialReport report={report} hidden={ordersHiddenFields(query)} />
+            <details className="mt-4" data-testid="financial-detail-more">
+              <summary className="cursor-pointer text-xs font-semibold text-text-secondary">Detailed figures (refunds, recoveries, cash received)</summary>
+              <div className="mt-3">
+                <FinancialPerformance report={report} hidden={ordersHiddenFields(query)} />
+              </div>
+            </details>
           </div>
         </details>
       ) : null}

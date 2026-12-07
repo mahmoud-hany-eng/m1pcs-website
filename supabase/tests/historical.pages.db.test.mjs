@@ -67,6 +67,9 @@ suite("the historical import screens, rendered with the database's own answers (
     },
     histOrderInfo: async (id) => q(`select coalesce(admin.hist_order_info(${lit(id)})::text, 'null')`, who),
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`, who),
+    orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`, who),
+    orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`, who),
+    orderPayLater: async (id) => q(`select admin.order_paylater(${lit(id)})::text`, who),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     orderCompletion: async (id) => q(`select admin.order_completion(${lit(id)})::text`, who),
     orderCosts: async (id) => q(`select admin.order_costs(${lit(id)})::text`, who),
@@ -364,6 +367,7 @@ suite("the historical import screens, rendered with the database's own answers (
           order: o,
           items: rows(`select * from public.order_items where order_id = '${o.id}'`),
           events: rows(`select * from public.order_tracking_events where order_id = '${o.id}'`),
+          packages: [],
           payments: rows(`select * from public.payments where order_id = '${o.id}'`),
         };
       }

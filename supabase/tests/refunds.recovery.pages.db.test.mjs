@@ -98,6 +98,9 @@ suite("the recoverable product cost on the screens, rendered with the database's
     orderCosts: async (id) => qj(`select admin.order_costs(${lit(id)})::text`, who),
     orderCompletion: async (id) => qj(`select admin.order_completion(${lit(id)})::text`, who),
     orderOrigin: async (id) => qj(`select admin.order_origin(${lit(id)})::text`, who),
+    orderPackages: async (id) => qj(`select admin.order_packages(${lit(id)})::text`, who),
+    orderCostVendors: async (id) => qj(`select admin.order_cost_vendors(${lit(id)})::text`, who),
+    orderPayLater: async (id) => qj(`select admin.order_paylater(${lit(id)})::text`, who),
     histListBatches: async () => qj("select admin.hist_list_batches()::text", who),
     histGetBatch: async (id) => qj(`select admin.hist_get_batch(${lit(id)})::text`, who),
     policies: async () => qj("select coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb)::text from (select key, value from private.business_policies) p", who),
@@ -354,6 +357,7 @@ suite("the recoverable product cost on the screens, rendered with the database's
           order: o,
           items: rows(`select * from public.order_items where order_id = '${o.id}'`),
           events: rows(`select * from public.order_tracking_events where order_id = '${o.id}'`),
+          packages: [],
           payments: rows(`select * from public.payments where order_id = '${o.id}'`),
           refunds: rows(`select * from public.order_refunds where order_id = '${o.id}' order by refund_date, created_at`),
         };

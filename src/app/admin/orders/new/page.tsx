@@ -3,9 +3,8 @@ import Link from "next/link";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { DataTable, SearchBar, Section } from "@/components/admin/ui";
-import { OrderForm } from "@/components/admin/forms";
+import { SimpleOrderForm } from "@/components/admin/simple-forms";
 import { StaffOperationError, StaffUnavailableError } from "@/lib/staff/gateway";
-import { toContextView } from "@/lib/staff/pricing-form";
 import { Notice } from "@/components/account/ui";
 import { isUuid } from "@/lib/staff/validation";
 import { requireStaff } from "@/lib/staff/session";
@@ -21,16 +20,13 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
 
   if (isUuid(customerId)) {
     let customer;
-    let pricing;
     try {
       customer = await api.getCustomer(customerId);
-      // The Pricing & Rewards section needs this customer's points, the point value, the deposit schedule and what this staff member may do.
-      pricing = await api.orderPricingContext(customerId);
     } catch (error) {
       if (error instanceof StaffOperationError) return <AdminMissing active="orders" email={staff.email} can={can} />;
       if (error instanceof StaffUnavailableError) {
         return (
-          <AdminShell {...shell} title="New order" description="The pricing information for this customer could not be loaded.">
+          <AdminShell {...shell} title="New order" description="The customer could not be loaded.">
             <Notice tone="error">{error.message} Nothing was changed. Reload the page to try again.</Notice>
           </AdminShell>
         );
@@ -38,10 +34,10 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
       throw error;
     }
     return (
-      <AdminShell {...shell} title="New order" description="Add the items with the prices you have verified. The total is worked out from them; then check the pricing summary.">
-        <Section title="Order items" aside={<Link href="/admin/orders/new" className="text-sm font-semibold text-accent hover:underline">Change customer</Link>}>
-          {/* keyed by the customer: a different customer is a different form, with that customer's points and no leftover choices */}
-          <OrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} canManageCosts={can("finance.manage")} />
+      <AdminShell {...shell} title="New order" description="Five details. Costs and payments are added afterwards, on the order.">
+        <Section title="Order details" aside={<Link href="/admin/orders/new" className="text-sm font-semibold text-accent hover:underline">Change customer</Link>}>
+          {/* keyed by the customer: a different customer is a different form */}
+          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} />
         </Section>
       </AdminShell>
     );

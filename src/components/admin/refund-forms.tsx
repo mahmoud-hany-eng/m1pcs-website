@@ -5,7 +5,7 @@
  * ceiling, the net revenue, the points) is worked out by the DATABASE for the current choices (previewRefundAction) and only displayed: the browser never
  * decides what may be refunded. Recording a refund moves no money, and each screen says so before the person can press the button.
  */
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { formatQar } from "@/lib/platform/money";
 import { previewRefundAction } from "@/lib/staff/refund-actions";
 import {
@@ -18,14 +18,14 @@ import {
   recordRefundRecoveryAction,
 } from "@/lib/staff/refund-actions";
 import {
-  NOT_A_TRANSFER, RECOVERY_PENDING_NOTE, REFUND_METHODS, parseRecoveryAmount, projectOrderFinancials, recoveryImpactLines, refundImpactLines, refundMethodLabel,
+  NOT_A_TRANSFER, RECOVERY_PENDING_NOTE, REFUND_METHODS, parseRecoveryAmount, refundMethodLabel,
 } from "@/lib/staff/refunds";
 import type { OrderRefundStatus, RecoveryHeadroom, RefundItemLine, RefundPreview } from "@/lib/staff/refund-types";
 import { parseQarToMinor } from "@/lib/platform/money";
-import { Check, Feedback, Field, Input, Select, Submit, errorOf, inputClass, useStaffForm } from "./forms";
+import { Check, Feedback, Field, Input, Select, Submit, errorOf, useStaffForm } from "./forms";
+import { refundImpact } from "@/lib/staff/simplify";
 import { useIdempotencyKey } from "./use-idempotency-key";
 import { RecoveryField } from "./recovery-field";
-import { orderRefundLabel } from "@/lib/staff/refunds";
 
 const money = (minor: number | null | undefined): string => (minor === null || minor === undefined ? "—" : formatQar(minor));
 const todayQatar = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Qatar" }).format(new Date());
@@ -44,6 +44,8 @@ function Tile({ label, value, hint, testId, tone = "default" }: { label: string;
 // ---------------------------------------------------------------------------------------------------------------
 // Issue a refund
 // ---------------------------------------------------------------------------------------------------------------
+const NO_ITEMS: { item_id: string; quantity: number }[] = [];
+
 export interface RefundFormProps {
   orderId: string;
   orderRef: string;
@@ -69,8 +71,7 @@ export function RefundForm(p: RefundFormProps) {
   const key = useIdempotencyKey(`refund:${p.orderId}`, p.idempotencyKey, String(p.activeMinor), state);
   const [scope, setScope] = useState<"full" | "partial">("partial");
   const [amountText, setAmountText] = useState("");
-  const [qty, setQty] = useState<Record<string, string>>({});
-  const [status, setStatus] = useState<"pending" | "issued">("pending");
+  const [returned, setReturned] = useState(false);
   const [loyalty, setLoyalty] = useState<"apply" | "leave">("leave");
   const [recoveryText, setRecoveryText] = useState("");
   const [preview, setPreview] = useState<RefundPreview | null>(null);
@@ -78,13 +79,8 @@ export function RefundForm(p: RefundFormProps) {
   const [, startPreview] = useTransition();
   const seq = useRef(0);
 
-  const selected = useMemo(
-    () =>
-      p.items
-        .map((i) => ({ item_id: i.item_id, quantity: Number(qty[i.item_id] ?? "0") }))
-        .filter((i) => Number.isInteger(i.quantity) && i.quantity > 0),
-    [p.items, qty],
-  );
+  // The simplified form refunds by amount (a full refund is the whole remaining amount); item lines are no longer chosen here.
+  const selected = NO_ITEMS;
   const typedMinor = amountText.trim() === "" ? null : parseQarToMinor(amountText);
   const amountInvalid = amountText.trim() !== "" && (typedMinor === null || typedMinor <= 0);
 
@@ -118,156 +114,66 @@ export function RefundForm(p: RefundFormProps) {
   const problem = previewError ?? (resolved && !resolved.ok ? (resolved.error ?? null) : null);
   const loyaltyPlan = preview?.loyalty ?? null;
   const showLoyalty = Boolean(loyaltyPlan?.applicable && (loyaltyPlan.proposed_points ?? 0) > 0);
-  const dateDefault = todayQatar();
   const recoveryContext = preview?.recovery ?? p.initialRecovery ?? null;
   const recoveryParsed = parseRecoveryAmount(recoveryText);
   const recoveryMinor = recoveryParsed.ok ? recoveryParsed.minor : null;
-  const projected = ready && recoveryContext ? projectOrderFinancials(recoveryContext.financials, amount, recoveryMinor, preview?.eligibility.revenue_effect === true) : null;
 
+  // What the books will show: revenue falls by the refund, profit by the refund less the product cost that comes back.
+  const impact = ready ? refundImpact(amount, recoveryMinor ?? 0) : null;
   return (
-    <form action={action} className="flex flex-col gap-6" noValidate data-testid="refund-form">
+    <form action={action} className="flex flex-col gap-5" noValidate data-testid="refund-form">
       <input type="hidden" name="order_id" value={p.orderId} />
       <input type="hidden" name="idempotency_key" value={key} />
       <input type="hidden" name="expected_active_minor" value={String(p.activeMinor)} />
       <input type="hidden" name="scope" value={scope} />
       <input type="hidden" name="loyalty" value={showLoyalty ? loyalty : "leave"} />
+      {/* what the owner no longer has to type: the system writes these (the method is "other", the date today in Qatar, the reason a fixed line) */}
+      <input type="hidden" name="method" value="other" />
+      <input type="hidden" name="reason" value="Refund recorded by the owner" />
+      <input type="hidden" name="status" value={returned ? "issued" : "pending"} />
+      <input type="hidden" name="acknowledged" value="yes" />
+      <input type="hidden" name="require_recovery" value="yes" />
       <Feedback state={state} />
       {state.status === "error" && state.fieldErrors?.form ? <p role="alert" className="text-sm text-error">{state.fieldErrors.form}</p> : null}
 
       <section aria-label="The order" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-lg font-semibold text-white">
-            {p.orderRef} <span className="text-sm font-normal text-text-secondary">· {p.customerName}</span>
-          </h2>
-          {p.refundStatus !== "none" ? <span className="text-xs font-semibold uppercase tracking-[0.12em] text-warning" data-testid="refund-order-status">{orderRefundLabel(p.refundStatus)}</span> : null}
-        </div>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Tile label="Original order amount" value={money(p.netPayableMinor)} testId="refund-tile-order" />
-          <Tile label={p.basis === "historical_revenue" ? "Revenue recorded" : "Total paid"} value={money(p.basis === "historical_revenue" ? p.netPayableMinor : p.paidMinor)} hint={p.basis === "historical_revenue" ? "Historical order: no payment records" : undefined} testId="refund-tile-paid" />
-          <Tile label="Previous refunds" value={money(p.activeMinor)} hint={p.pendingMinor > 0 ? `${money(p.pendingMinor)} still pending` : undefined} testId="refund-tile-previous" />
+        <h2 className="font-display text-lg font-semibold text-white">
+          {p.orderRef} <span className="text-sm font-normal text-text-secondary">· {p.customerName}</span>
+        </h2>
+        <div className="grid grid-cols-3 gap-3">
+          <Tile label="Order value" value={money(p.netPayableMinor)} testId="refund-tile-order" />
+          <Tile label="Already refunded" value={money(p.activeMinor)} hint={p.pendingMinor > 0 ? `${money(p.pendingMinor)} pending` : undefined} testId="refund-tile-previous" />
           <Tile label="Remaining refundable" value={money(p.remainingMinor)} testId="refund-tile-remaining" tone="good" />
         </div>
-        <p className="rounded-glass-sm border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning" data-testid="refund-not-a-transfer">{NOT_A_TRANSFER}</p>
       </section>
 
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium text-white/90">What are you refunding?</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <legend className="mb-1 text-sm font-medium text-white/90">Refund type</legend>
+        <div className="flex flex-wrap gap-3">
           {(
             [
-              ["partial", "Partial refund", "Part of the order: choose items or enter an amount."],
-              ["full", "Full refund", `Everything that can still be refunded (${money(p.remainingMinor)}).`],
+              ["full", "Full Refund"],
+              ["partial", "Partial Refund"],
             ] as const
-          ).map(([value, title, text]) => (
-            <label key={value} className={`flex cursor-pointer flex-col gap-1 rounded-glass-sm border p-4 text-sm transition-colors ${scope === value ? "border-primary bg-primary/10" : "border-border bg-white/[0.025] hover:bg-white/[0.05]"}`}>
-              <span className="flex items-center gap-2 font-semibold text-white">
-                <input type="radio" name="scope_choice" value={value} checked={scope === value} onChange={() => setScope(value)} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid={`refund-scope-${value}`} />
-                {title}
-              </span>
-              <span className="pl-6 text-xs text-text-secondary">{text}</span>
+          ).map(([value, title]) => (
+            <label key={value} className={`flex cursor-pointer items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${scope === value ? "border-primary bg-primary/10 text-white" : "border-border bg-white/[0.025] text-text-secondary hover:bg-white/[0.05]"}`}>
+              <input type="radio" name="scope_choice" value={value} checked={scope === value} onChange={() => setScope(value)} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid={`refund-scope-${value}`} />
+              {title}
             </label>
           ))}
         </div>
       </fieldset>
 
       {scope === "partial" ? (
-        <>
-          {p.items.length > 0 ? (
-            <fieldset className="flex flex-col gap-2" data-testid="refund-items">
-              <legend className="mb-1 text-sm font-medium text-white/90">Items (optional)</legend>
-              <p className="text-xs text-text-muted">Choosing items works out the amount and records which lines it was for. It never restocks anything and never changes a cost.</p>
-              <ul className="flex flex-col gap-2">
-                {p.items.map((i) => {
-                  const left = Math.max(i.quantity - i.refunded_quantity, 0);
-                  return (
-                    <li key={i.item_id} className="flex flex-wrap items-center gap-3 rounded-glass-sm border border-border bg-white/[0.025] px-3 py-2.5 text-sm">
-                      <span className="min-w-0 flex-1 text-text-secondary">
-                        <span className="text-white">{i.description}</span>
-                        <span className="block text-xs text-text-muted">
-                          {i.quantity} × {money(i.unit_price_minor)}
-                          {i.refunded_quantity > 0 ? ` · ${i.refunded_quantity} already refunded or pending` : ""}
-                        </span>
-                      </span>
-                      <label className="flex items-center gap-2 text-xs text-text-muted" htmlFor={`qty-${i.item_id}`}>
-                        Quantity to refund
-                        <input
-                          id={`qty-${i.item_id}`}
-                          name={`qty_${i.item_id}`}
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          max={left}
-                          step={1}
-                          disabled={left === 0}
-                          value={qty[i.item_id] ?? ""}
-                          placeholder="0"
-                          onChange={(e) => setQty((q) => ({ ...q, [i.item_id]: e.target.value }))}
-                          className={`${inputClass} !w-20 text-center`}
-                          data-testid="refund-item-qty"
-                        />
-                        <span>of {left}</span>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
-              {state.status === "error" && state.fieldErrors?.items ? <p role="alert" className="text-xs text-error">{state.fieldErrors.items}</p> : null}
-            </fieldset>
-          ) : (
-            <p className="text-xs text-text-muted" data-testid="refund-no-items">This order has no item lines to choose from (an imported historical order), so the refund is by amount.</p>
-          )}
-          <Field id="rf-amount" label="Refund amount (QAR)" hint={selected.length > 0 && amountText.trim() === "" ? "Left empty: the chosen items set the amount." : "Leave empty only when you choose items."} error={errorOf(state, "amount")}>
-            <Input state={state} id="rf-amount" name="amount" inputMode="decimal" maxLength={16} value={amountText} onChange={(e) => setAmountText(e.target.value)} placeholder={resolved?.ok && selected.length > 0 && amountText.trim() === "" ? String((resolved.amount_minor ?? 0) / 100) : "e.g. 220"} data-testid="refund-amount" />
-          </Field>
-        </>
-      ) : null}
+        <Field id="rf-amount" label="Refund amount (QAR)" error={errorOf(state, "amount")}>
+          <Input state={state} id="rf-amount" name="amount" inputMode="decimal" maxLength={16} value={amountText} onChange={(e) => setAmountText(e.target.value)} placeholder="0.00" autoComplete="off" />
+        </Field>
+      ) : (
+        <p className="text-sm text-text-secondary" data-testid="refund-full-amount">
+          Refund amount: <strong className="text-white">{money(p.remainingMinor)}</strong> (everything that can still be refunded)
+        </p>
+      )}
 
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium text-white/90">Has the money already been returned?</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(
-            [
-              ["pending", "No: record it as pending", "Nothing has been returned yet. You will confirm it later, on the refund page."],
-              ["issued", "Yes: the money was already returned", "It is recorded as confirmed and counts in the reports straight away."],
-            ] as const
-          ).map(([value, title, text]) => (
-            <label key={value} className={`flex cursor-pointer flex-col gap-1 rounded-glass-sm border p-4 text-sm transition-colors ${status === value ? "border-primary bg-primary/10" : "border-border bg-white/[0.025] hover:bg-white/[0.05]"}`}>
-              <span className="flex items-center gap-2 font-semibold text-white">
-                <input type="radio" name="status" value={value} checked={status === value} onChange={() => setStatus(value)} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid={`refund-status-${value}`} />
-                {title}
-              </span>
-              <span className="pl-6 text-xs text-text-secondary">{text}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field id="rf-method" label="Refund method" required error={errorOf(state, "method")}>
-          <Select state={state} id="rf-method" name="method" defaultValue="">
-            <option value="" disabled>
-              Choose…
-            </option>
-            {REFUND_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {refundMethodLabel(m)}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field id="rf-date" label="Refund date" hint="Defaults to today (Qatar). Reports use this date." error={errorOf(state, "refund_date")}>
-          <Input state={state} id="rf-date" name="refund_date" type="date" defaultValue={dateDefault} max={dateDefault} />
-        </Field>
-        <Field id="rf-ref" label="Transaction reference (optional)" hint="For example the Fawran or bank transaction number. Shown on the refund document." error={errorOf(state, "reference")}>
-          <Input state={state} id="rf-ref" name="reference" maxLength={120} autoComplete="off" />
-        </Field>
-        <Field id="rf-reason" label="Reason" required hint="Kept private. Not shown to the customer." error={errorOf(state, "reason")}>
-          <Input state={state} id="rf-reason" name="reason" maxLength={500} autoComplete="off" />
-        </Field>
-      </div>
-      <Field id="rf-notes" label="Internal notes (optional)" hint="Staff only. Never shown to the customer." error={errorOf(state, "notes")}>
-        <Input state={state} id="rf-notes" name="notes" maxLength={1000} autoComplete="off" />
-      </Field>
       <RecoveryField
         state={state}
         id="rf-recovery"
@@ -275,105 +181,61 @@ export function RefundForm(p: RefundFormProps) {
         onChange={setRecoveryText}
         headroom={recoveryContext?.headroom}
         allowed={recoveryContext?.allowed}
-        referenceMinor={scope === "partial" && selected.length > 0 ? (preview?.recovery?.item_cost_reference_minor ?? null) : null}
-        extraHint={status === "pending" ? RECOVERY_PENDING_NOTE : undefined}
+        referenceMinor={null}
+        extraHint={undefined}
       />
 
-      <section aria-label="What this will change" className="grid gap-4 lg:grid-cols-2" data-testid="refund-preview">
-        <div className="flex flex-col gap-2 rounded-glass-sm border border-border bg-white/[0.025] p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Financial impact</h3>
-          {problem ? (
-            <p role="alert" className="text-sm text-error" data-testid="refund-problem">
-              {problem}
-            </p>
-          ) : ready && preview?.financial ? (
-            <>
-              <p className="text-sm text-white" data-testid="refund-impact-amount">
-                This refund: <strong>{money(amount)}</strong> {preview.eligibility.revenue_effect ? "(reduces revenue)" : "(deposit returned; revenue unchanged)"}
-              </p>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-text-secondary">
-                <dt>Refunded in total afterwards</dt>
-                <dd className="text-right tabular-nums text-white" data-testid="refund-after-total">{money(preview.financial.refunded_after_minor)}</dd>
-                <dt>Still refundable afterwards</dt>
-                <dd className="text-right tabular-nums text-white" data-testid="refund-after-remaining">{money(preview.financial.remaining_after_minor)}</dd>
-                {preview.financial.net_revenue_after_minor !== null ? (
-                  <>
-                    <dt>Net revenue of this order</dt>
-                    <dd className="text-right tabular-nums text-white" data-testid="refund-after-net">
-                      {money(preview.financial.net_revenue_before_minor)} → {money(preview.financial.net_revenue_after_minor)}
-                    </dd>
-                  </>
-                ) : null}
-              </dl>
-              <ul className="list-disc pl-5 text-xs text-text-muted">
-                {refundImpactLines({ amountMinor: amount, revenueEffect: preview.eligibility.revenue_effect === true, format: formatQar }).map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-                {recoveryImpactLines({ refundMinor: amount, recoveryMinor, revenueEffect: preview.eligibility.revenue_effect === true, confirmed: status === "issued", format: formatQar }).map((l) => (
-                  <li key={l} data-testid="refund-recovery-impact">{l}</li>
-                ))}
-              </ul>
-              {projected ? (
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border pt-2 text-sm text-text-secondary" data-testid="refund-projected">
-                  <dt>Net revenue afterwards</dt>
-                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-net">{money(projected.netRevenueMinor)}</dd>
-                  <dt>Direct costs afterwards</dt>
-                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-costs">{money(projected.adjustedCostsMinor)}</dd>
-                  <dt>Profit of this order afterwards</dt>
-                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-profit">{money(projected.adjustedProfitMinor)}</dd>
-                  <dt>Profit reduction from this refund</dt>
-                  <dd className="text-right tabular-nums text-white" data-testid="refund-projected-reduction">{money(projected.profitReductionMinor)}</dd>
-                </dl>
-              ) : null}
-            </>
-          ) : (
-            <p className="text-sm text-text-muted">Choose what to refund and the effect appears here.</p>
-          )}
-        </div>
-        <div className="flex flex-col gap-2 rounded-glass-sm border border-border bg-white/[0.025] p-4" data-testid="refund-loyalty">
-          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Loyalty points</h3>
-          {!ready ? (
-            <p className="text-sm text-text-muted">Shown once the refund is worked out.</p>
-          ) : showLoyalty && loyaltyPlan ? (
-            <>
-              <p className="text-sm text-text-secondary">{loyaltyPlan.explanation}</p>
-              <p className="text-sm text-white">
-                Proposed: take back <strong data-testid="refund-loyalty-points">{loyaltyPlan.proposed_points}</strong> point{loyaltyPlan.proposed_points === 1 ? "" : "s"}
-                {loyaltyPlan.balance !== undefined ? <span className="text-text-muted"> (balance {loyaltyPlan.balance} → {loyaltyPlan.balance_after})</span> : null}
-              </p>
-              {loyaltyPlan.allowed ? (
-                <div className="flex flex-col gap-1.5 text-sm text-text-secondary">
-                  <label className="flex items-center gap-2">
-                    <input type="radio" name="loyalty_choice" checked={loyalty === "leave"} onChange={() => setLoyalty("leave")} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid="refund-loyalty-leave" />
-                    Leave the customer&apos;s points unchanged
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input type="radio" name="loyalty_choice" checked={loyalty === "apply"} onChange={() => setLoyalty("apply")} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid="refund-loyalty-apply" />
-                    Take the points back (an audited adjustment, made when the refund is confirmed)
-                  </label>
-                </div>
-              ) : (
-                <p className="text-xs text-warning" data-testid="refund-loyalty-blocked">The points cannot be taken back automatically. The refund is still recorded; the owner decides about the points afterwards.</p>
-              )}
-            </>
-          ) : (
-            <p className="text-sm text-text-secondary" data-testid="refund-loyalty-none">{loyaltyPlan?.explanation ?? "No points are affected by this refund."}</p>
-          )}
-        </div>
+      <section aria-label="Financial impact" className="rounded-glass-sm border border-border bg-white/[0.025] p-4" data-testid="refund-preview">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Financial impact</h3>
+        {problem ? (
+          <p role="alert" className="text-sm text-error" data-testid="refund-problem">
+            {problem}
+          </p>
+        ) : impact ? (
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-text-secondary" data-testid="refund-projected">
+            <dt>Revenue reduction</dt>
+            <dd className="text-right tabular-nums text-white" data-testid="refund-impact-revenue">{preview?.eligibility.revenue_effect === true ? `-${money(impact.revenueReductionMinor)}` : money(0)}</dd>
+            <dt>Profit impact</dt>
+            <dd className="text-right tabular-nums text-white" data-testid="refund-impact-profit">
+              {preview?.eligibility.revenue_effect === true ? (impact.profitImpactMinor < 0 ? `-${money(-impact.profitImpactMinor)}` : money(impact.profitImpactMinor)) : money(0)}
+            </dd>
+          </dl>
+        ) : (
+          <p className="text-sm text-text-muted">Enter the refund to see the effect here.</p>
+        )}
+        {ready && preview?.eligibility.revenue_effect !== true ? <p className="mt-2 text-xs text-text-muted">A returned deposit on an order that was not completed does not change revenue.</p> : null}
       </section>
 
+      {ready && showLoyalty && loyaltyPlan ? (
+        <section className="flex flex-col gap-2 rounded-glass-sm border border-border bg-white/[0.025] p-4" data-testid="refund-loyalty">
+          <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Loyalty points</h3>
+          <p className="text-sm text-text-secondary">{loyaltyPlan.explanation}</p>
+          {loyaltyPlan.allowed ? (
+            <div className="flex flex-col gap-1.5 text-sm text-text-secondary">
+              <label className="flex items-center gap-2">
+                <input type="radio" name="loyalty_choice" checked={loyalty === "leave"} onChange={() => setLoyalty("leave")} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid="refund-loyalty-leave" />
+                Leave the customer&apos;s points unchanged
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" name="loyalty_choice" checked={loyalty === "apply"} onChange={() => setLoyalty("apply")} className="h-4 w-4 accent-[rgb(var(--color-primary))]" data-testid="refund-loyalty-apply" />
+                Take {loyaltyPlan.proposed_points} point{loyaltyPlan.proposed_points === 1 ? "" : "s"} back
+              </label>
+            </div>
+          ) : (
+            <p className="text-xs text-warning" data-testid="refund-loyalty-blocked">The points cannot be taken back automatically. The refund is still recorded.</p>
+          )}
+        </section>
+      ) : null}
+
       <section aria-label="Confirm" className="flex flex-col gap-3 rounded-glass-sm border border-border-strong bg-white/[0.04] p-4">
-        <p className="text-sm text-white" data-testid="refund-confirm-summary">
-          {ready
-            ? `You are recording a ${status === "issued" ? "CONFIRMED (money already returned)" : "PENDING (money not yet returned)"} ${scope} refund of ${money(amount)} on ${p.orderRef}.`
-            : "Choose what to refund to see the summary."}
-        </p>
-        <Check state={state} name="acknowledged" id="rf-ack">
-          {status === "issued" ? "I confirm that this money has really been returned to the customer." : "I understand that recording this refund does not send any money to the customer."}
-        </Check>
+        <label className="flex items-start gap-2.5 text-sm text-white">
+          <input type="checkbox" checked={returned} onChange={(e) => setReturned(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--color-primary))]" data-testid="refund-returned" />
+          <span>The money has already been returned to the customer.</span>
+        </label>
+        <p className="text-xs text-text-muted" data-testid="refund-not-a-transfer">{returned ? "It will be recorded as confirmed and count in the reports." : NOT_A_TRANSFER}</p>
         <div>
           <Submit pending={pending} pendingLabel="Recording…" disabled={!ready}>
-            {status === "issued" ? "Record confirmed refund" : "Record pending refund"}
+            {returned ? "Record confirmed refund" : "Record pending refund"}
           </Submit>
         </div>
       </section>

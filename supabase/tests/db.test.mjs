@@ -93,7 +93,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
     it("the whole customer-visible surface is exactly this set of tables and views", () => {
       assert.equal(
         db.ok("select string_agg(table_name, ',' order by table_name) from information_schema.tables where table_schema = 'public';"),
-        "customer_accounts,customers,loyalty_balances,loyalty_ledger,order_items,order_refund_items,order_refunds,order_statuses,order_tracking_events,order_workflow_stages,orders,payments,quotation_lines,quotations,quote_categories",
+        "customer_accounts,customers,loyalty_balances,loyalty_ledger,order_items,order_package_events,order_packages,order_refund_items,order_refunds,order_statuses,order_tracking_events,order_workflow_stages,orders,payments,quotation_lines,quotations,quote_categories",
       );
     });
 
@@ -103,8 +103,10 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
         customer_accounts: "customer_id,linked_at,linked_via,user_id",
         quotations: "additional_notes,category,created_at,customer_id,guest_email,guest_name,guest_phone,id,product_preference,quantity,quote_ref,quoted_total_minor,requested_budget_minor,requested_specs,source,specific_model,status,updated_at,valid_until",
         quotation_lines: "description,id,line_total_minor,position,quantity,quotation_id,unit_price_minor",
-        orders: "amount_paid_minor,balance_due_minor,completed_at,created_at,currency,customer_id,delivery_address,delivery_method,deposit_fixed_at,deposit_gate_status,deposit_policy_version,deposit_rate_bps,deposit_required_minor,deposit_rule,discount_minor,fulfillment_type,id,legacy_ref,loyalty_credit_minor,loyalty_points_redeemed,net_payable_minor,order_date,order_ref,origin,placed_via,quotation_id,status,total_minor,updated_at,workflow_version",
+        orders: "amount_paid_minor,balance_due_minor,completed_at,created_at,currency,customer_id,delivery_address,delivery_method,deposit_fixed_at,deposit_gate_status,deposit_policy_version,deposit_rate_bps,deposit_required_minor,deposit_rule,discount_minor,fulfillment_type,id,legacy_ref,loyalty_credit_minor,loyalty_points_redeemed,net_payable_minor,order_date,order_ref,order_type,origin,placed_via,quotation_id,status,total_minor,updated_at,workflow_version",
         order_items: "description,id,kind,line_total_minor,order_id,position,quantity,unit_price_minor",
+        order_package_events: "created_at,id,message,package_id,status",
+        order_packages: "carrier,created_at,id,order_id,position,status,tracking_number,updated_at",
         order_tracking_events: "corrects_event_id,event_kind,id,location,message,occurred_at,order_id,published_at,status_code,title",
         payments: "amount_minor,created_at,currency,entry_type,id,method,order_id,purpose,receipt_number,received_at,reverses_payment_id",
         loyalty_ledger: "created_at,customer_id,description,entry_type,id,order_id,points,reverses_entry_id",
@@ -151,7 +153,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
       it("every public table and view has an interface with exactly the database's columns", () => {
         const map = source.match(/export interface PublicTables \{([\s\S]*?)\n\}/)[1];
         const tables = [...map.matchAll(/^ {2}([a-z_]+): ([A-Za-z]+);/gm)].map((m) => ({ table: m[1], iface: m[2] }));
-        assert.equal(tables.length, 14);
+        assert.equal(tables.length, 16);
         for (const { table, iface } of tables) {
           const typed = interfaceProps(iface).map((p) => p.name).sort().join(",");
           const real = db.ok(`select string_agg(column_name, ',' order by column_name) from information_schema.columns where table_schema = 'public' and table_name = '${table}';`);

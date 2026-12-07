@@ -117,6 +117,8 @@ export type DeliveryMethod = "delivery" | "collection";
 export interface OrderRow {
   id: Uuid;
   order_ref: string;
+  /** Whole PC / component / bundle (PLAT-0013); null on an order created before the simplified form. */
+  order_type: "whole_pc" | "component" | "bundle" | null;
   /** The order reference before its official number was assigned (still found by search), or null. */
   legacy_ref: string | null;
   customer_id: Uuid;
@@ -184,6 +186,26 @@ export interface OrderItemRow {
   quantity: number;
   unit_price_minor: MinorUnits;
   line_total_minor: MinorUnits;
+}
+
+/** table: public.order_packages (one tracking record per package of an order; a customer reads those of their own orders) */
+export interface OrderPackageRow {
+  id: Uuid;
+  order_id: Uuid;
+  position: number;
+  tracking_number: string | null;
+  carrier: string | null;
+  status: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+/** table: public.order_package_events (what staff said about a package; the author is never shown to a customer) */
+export interface OrderPackageEventRow {
+  id: Uuid;
+  package_id: Uuid;
+  status: string;
+  message: string | null;
+  created_at: Timestamp;
 }
 
 /** table: public.order_tracking_events (updates that staff chose to publish to the customer) */
@@ -338,6 +360,8 @@ export interface PublicTables {
   orders: OrderRow;
   order_items: OrderItemRow;
   order_tracking_events: OrderTrackingEventRow;
+  order_packages: OrderPackageRow;
+  order_package_events: OrderPackageEventRow;
   payments: PaymentRow;
   order_refunds: OrderRefundRow;
   loyalty_ledger: LoyaltyLedgerRow;

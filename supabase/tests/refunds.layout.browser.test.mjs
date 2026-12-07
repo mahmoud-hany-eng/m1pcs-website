@@ -171,6 +171,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
         order: o,
         items: rows(`select * from public.order_items where order_id = '${o.id}'`),
         events: rows(`select * from public.order_tracking_events where order_id = '${o.id}'`),
+        packages: [],
         payments: rows(`select * from public.payments where order_id = '${o.id}'`),
         refunds: rows(`select * from public.order_refunds where order_id = '${o.id}' order by refund_date, created_at`),
       };

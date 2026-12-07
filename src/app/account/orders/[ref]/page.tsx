@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AccountShell } from "@/components/account/AccountShell";
 import { ItemsTable, MoneySummary, PaymentList, RefundList, Timeline } from "@/components/account/dashboard";
 import { EmptyState, Panel, ProgressSteps, StatusPill } from "@/components/account/ui";
+import { PackagesPanel } from "@/components/account/PackagesPanel";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
@@ -68,6 +69,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
         </div>
       </Panel>
       )}
+
+      {summary.isHistorical ? null : <PackagesPanel packages={detail.packages} />}
 
       <Panel title="Payments and balance">
         <div className="flex flex-col gap-6">
