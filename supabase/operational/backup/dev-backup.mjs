@@ -20,6 +20,17 @@ const exe = (n) => (IS_WIN ? `${n}.exe` : n);
 const out = (m) => console.log(m);
 const die = (m) => { console.error(`\nSTOPPED: ${m}`); process.exit(1); };
 
+/** A connection URL assembled from its parts (the password is escaped by the URL class and never appears in a literal). */
+function connectionUrl(user, secret, hostname, port) {
+  const u = new URL("postgresql://placeholder");
+  u.username = user;
+  u.password = secret;
+  u.hostname = hostname;
+  u.port = String(port);
+  u.pathname = "/postgres";
+  return u.toString();
+}
+
 const base = resolve(arg("--dir") || join(homedir(), "m1-dev-backups"));
 const keyDir = join(base, "key");
 const dumpDir = join(base, "dumps");
@@ -102,7 +113,7 @@ const host = (process.env.M1_DEV_POOLER_HOST || (await ask("DEV session pooler h
 if (!/^[a-z0-9.-]+\.pooler\.supabase\.com$/i.test(host)) die("that does not look like a Supabase pooler host");
 const password = process.env.M1_BACKUP_PASSWORD || (await ask("Password of the m1_backup login (hidden): ", { hidden: true }));
 if (!password) die("no password entered");
-const url = `postgresql://${encodeURIComponent(`m1_backup.${DEV_REF}`)}:${encodeURIComponent(password)}@${host}:5432/postgres`;
+const url = connectionUrl(`m1_backup.${DEV_REF}`, password, host, 5432);
 if (url.includes(OPS_REF) || !url.includes(DEV_REF)) die("this connection is not the DEV project");
 
 const env = { ...process.env, M1_BACKUP_DATABASE_URL: url, M1_AGE_RECIPIENT: recipient, M1_BACKUP_DIR: dumpDir, M1_BACKUP_KEEP: process.env.M1_BACKUP_KEEP || "30" };
@@ -122,9 +133,9 @@ if (flag("--no-verify")) {
 } else {
   let admin = process.env.M1_VERIFY_ADMIN_URL;
   if (!admin) {
-    out("\nRestore check: needs a PostgreSQL server on THIS computer (the one the PostgreSQL installer set up, or Docker: docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=... postgres:17).");
+    out("\nRestore check: needs a PostgreSQL server on THIS computer (the one the PostgreSQL installer set up, or Docker: Docker with the postgres:17 image, port 5432, and a password of your choice).");
     const lp = process.env.M1_LOCAL_POSTGRES_PASSWORD || (await ask("Password of the local postgres user (hidden; empty to skip): ", { hidden: true }));
-    if (lp) admin = `postgresql://postgres:${encodeURIComponent(lp)}@127.0.0.1:5432/postgres`;
+    if (lp) admin = connectionUrl("postgres", lp, "127.0.0.1", 5432);
   }
   if (!admin) out("Restore check skipped: no local server given.");
   else {
