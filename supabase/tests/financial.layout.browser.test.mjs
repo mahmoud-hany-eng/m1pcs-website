@@ -188,6 +188,7 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
       it("the key figures and the incomplete-cost warning are on screen without scrolling inside the section", async () => {
         const { page, close } = await open("orders", viewport);
         try {
+          await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
           for (const id of ["fin-net-revenue", "fin-cost", "fin-profit", "fin-count", "fin-margin", "fin-incomplete-warning"]) {
             const box = await page.locator(`[data-testid="${id}"]`).boundingBox();
             assert.ok(box && box.width > 0 && box.x >= 0 && box.x + box.width <= viewport.width + 1, `${id} fits the ${viewport.width}px screen (${JSON.stringify(box)})`);
