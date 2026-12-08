@@ -21,3 +21,12 @@ Migration `20261208120000_admin_simplification.sql` (additive). Operator scripts
 1. `admin_simplification_backup.sql` (snapshot with checksums, in two closed schemas of the same database). Not a disaster-recovery backup.
 2. An independent encrypted backup (ops/backup, needs a database connection the assistant does not have). The Supabase free plan has no platform backup.
 3. `admin_simplification_rollback.sql`, rehearsed in `simplify.rollback.db.test.mjs`: it restores the exact earlier shape, refuses to destroy data the new workflow created unless told to, and changes no existing record.
+
+## Independent DEV backup (before the hosted migration)
+
+The Free plan has no managed backups, so the DEV migration is gated on an independent, encrypted backup taken from the owner's computer with the reviewed OPS tooling (`supabase/operational/backup/`). The cloud session cannot open a raw PostgreSQL connection and has no private persistent destination, so nothing is taken from there.
+
+1. Once, in the DEV project's SQL Editor: run `dev-backup-role.sql` after typing your own random password (24+ characters) in place of the placeholder. It creates a new read-only `m1_backup` login; no existing role or password changes.
+2. On your computer (Node 22+, PostgreSQL **17** client tools, `age`; for the restore proof also a local PostgreSQL 17 server or Docker): `node supabase/operational/backup/dev-backup.mjs`. It asks for the Session pooler host and the password (hidden), refuses anything that is not the DEV project, writes `<folder>/dumps/m1-ops-*.dump.age` plus a manifest (row counts and hashes, grants, row-level security, roles), then restores it into a throwaway LOCAL database and compares everything (`RESTORE VERIFIED`).
+3. The dump covers `public`, `private`, `admin`, `auth` and `supabase_migrations` (records, functions, grants, official numbering counters, migration history, sign-in records). DEV has no storage buckets or objects; receipts live in `private.order_receipts`.
+4. Keep the age private key in a password manager and a second copy off the computer. Never put the key, the dumps or the password in Git or chat.
