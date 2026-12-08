@@ -84,11 +84,11 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
     await vis(page, "delete-dialog").waitFor();
     await vis(page, "selection-impact").waitFor({ timeout: 20_000 });
   }
-  const phraseOf = async (page) => /Type (.+) to confirm/.exec(await page.locator("label[for=selection-phrase]").innerText())[1];
+  const DEL = "Delete";
+  const del = (page) => page.getByRole("button", { name: DEL, exact: true });
   async function confirmDeletion(page, ack = false) {
     if (ack) await page.locator("#selection-ack").check();
-    await page.fill(T("delete-phrase"), await phraseOf(page));
-    await page.getByRole("button", { name: "Delete permanently" }).click();
+    await del(page).click();
     await vis(page, "delete-result").waitFor({ timeout: 30_000 });
   }
 
@@ -293,7 +293,7 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
   });
 
   // ===================================================================================================================
-  describe("deleting one record: nothing happens until the words are typed", () => {
+  describe("deleting one record: nothing happens until Delete is pressed (no sentence is typed)", () => {
     it("the delete icon opens a dialog that first shows what would be deleted (money, points, who stays); Escape and Cancel delete nothing", async () => {
       const { page, context, errors } = await open("/admin/orders?size=25");
       await openDialogFor(page, "orders", made.a);
@@ -303,9 +303,8 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       assert.match(await impact.locator(T("impact-payments")).innerText(), /QAR 450\.00/, "the deposit that would be deleted with the order");
       assert.match(await impact.locator(T("impact-customers-kept")).innerText(), /Customer profiles that stay[\s\S]*\b1\b/i, "the profile stays");
       assert.match(await impact.locator(T("impact-balance")).innerText(), /Points balance 0 → 0/);
-      assert.equal(await page.getByRole("button", { name: "Delete permanently" }).isDisabled(), true, "nothing typed yet");
-      await page.fill(T("delete-phrase"), "delete");
-      assert.equal(await page.getByRole("button", { name: "Delete permanently" }).isDisabled(), true, "the wrong words");
+      assert.equal(await page.locator(T("delete-phrase")).count(), 0, "no sentence to type");
+      assert.equal(await del(page).isDisabled(), false, "the record is identified and the consequences are shown: Cancel or Delete");
       await shot(page, "07-order-delete-dialog-desktop", { fullPage: false });
       await page.keyboard.press("Escape");
       assert.equal(await vis(page, "delete-dialog").count(), 0, "Escape closes it");
@@ -346,12 +345,10 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       await vis(page, "impact-order-list").locator("summary").click();
       assert.match(await vis(page, "impact-order-list").innerText(), /with its customer/i);
       assert.equal(await page.locator("#selection-ack").count(), 1, "the acknowledgement is asked for");
-      assert.match(await phraseOf(page), /^DELETE NON-SYNTHETIC CUSTOMER /);
-      await page.fill(T("delete-phrase"), await phraseOf(page));
-      assert.equal(await page.getByRole("button", { name: "Delete permanently" }).isDisabled(), true, "the right words are not enough without the acknowledgement");
+      assert.equal(await del(page).isDisabled(), true, "not enough without the acknowledgement that the record may be genuine");
       await page.locator("#selection-ack").check();
-      assert.equal(await page.getByRole("button", { name: "Delete permanently" }).isDisabled(), false);
-      await page.getByRole("button", { name: "Delete permanently" }).click();
+      assert.equal(await del(page).isDisabled(), false);
+      await del(page).click();
       await vis(page, "delete-result").waitFor({ timeout: 30_000 });
       await vis(page, "delete-done").click();
       assert.equal(exists("public.customers", fx.ids.real), false);
@@ -389,8 +386,8 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       const others = count(`select count(*) from public.orders where id <> all(array['${made.a}','${made.d}']::uuid[])`);
       await vis(page, "delete-selected").click();
       await vis(page, "selection-impact").waitFor({ timeout: 20_000 });
-      assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete 2 orders permanently\?/);
-      assert.match(await phraseOf(page), /^DELETE 2 ORDERS$/);
+      assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete 2 orders\?/);
+      assert.equal(await page.locator(T("delete-phrase")).count(), 0, "no sentence to type for a bulk deletion either");
       assert.match(await vis(page, "impact-payments").innerText(), /QAR 450\.00/, "the payments of the selected orders, counted once");
       await shot(page, "10-bulk-delete-dialog-desktop");
       await confirmDeletion(page);
@@ -412,8 +409,7 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       assert.equal(await vis(o.page, "selection-blockers").count(), 1, "the blockers are shown first");
       assert.match(await vis(o.page, "selection-blockers").innerText(), /Nothing can be deleted yet/);
       assert.match(await vis(o.page, "selection-blockers").innerText(), /still refer to/);
-      assert.equal(await o.page.locator(T("delete-phrase")).isDisabled(), true, "the words cannot even be typed");
-      assert.equal(await o.page.getByRole("button", { name: "Delete permanently" }).isDisabled(), true);
+      assert.equal(await del(o.page).isDisabled(), true, "blocked: nothing can be deleted");
       await shot(o.page, "11-blocked-dialog-desktop");
       await vis(o.page, "delete-cancel").click();
       assert.equal(count("select count(*) from public.orders"), before, "nothing was deleted");
@@ -461,7 +457,7 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       assert.ok(dialog.x >= 0 && dialog.x + dialog.width <= PHONE.width + 1, "the dialog is inside the screen");
       assert.ok(await noSideways(page));
       // the words and the red button are pinned at the bottom of the dialog: on screen without scrolling, however long the impact above is
-      const button = await page.getByRole("button", { name: "Delete permanently" }).boundingBox();
+      const button = await del(page).boundingBox();
       assert.ok(button.y >= 0 && button.y + button.height <= PHONE.height, `the confirm button is on screen without scrolling (y ${button.y}, h ${button.height})`);
       await shot(page, "14-dialog-phone");
       await page.keyboard.press("Escape");

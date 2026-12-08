@@ -62,6 +62,9 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
     orderCosts: async (oid) => q(`select admin.order_costs(${lit(oid)})::text`, AS.olivia),
     orderCompletion: async (oid) => q(`select admin.order_completion(${lit(oid)})::text`, AS.olivia),
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, AS.olivia),
+    orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, AS.olivia),
+    orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, AS.olivia),
+    orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, AS.olivia),
   };
   async function draw(page, args) {
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api };
@@ -143,21 +146,17 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
         });
       }
 
-      it("the month table is a table on a desktop and cards on a phone, with the same twelve months", async () => {
+      it("the simple monthly report is one table of twelve months and a total, with three figures above it, at both widths (the table may scroll inside its own box on a phone)", async () => {
         const { page, close } = await open("orders", viewport);
         try {
-          const tables = await visible(page, "#financial-performance table");
-          const cards = await visible(page, "#financial-performance ul > li");
-          if (label === "desktop") {
-            assert.equal(tables, 1, "the table is shown");
-            assert.equal(cards, 0, "the cards are hidden");
-            assert.equal(await page.locator("#financial-performance table tbody tr").count(), 12);
-          } else {
-            assert.equal(tables, 0, "the table is hidden on a phone");
-            assert.ok(cards >= 12, `twelve month cards (saw ${cards})`);
-          }
-          const text = await page.locator("#financial-performance").innerText();
+          await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
+          assert.equal(await page.locator("#financial-report table tbody tr").count(), 12);
+          assert.equal(await page.locator("#financial-report table tfoot tr").count(), 1, "the annual total row");
+          assert.equal(await page.locator('#financial-report [data-testid="sfin-figures"] > *').count(), 3, "three primary figures");
+          const text = await page.locator("#financial-report").innerText();
           for (const month of ["January", "March", "December"]) assert.ok(text.includes(month));
+          const { scroll, inner } = await overflow(page);
+          assert.ok(scroll <= inner, "the page itself never scrolls sideways");
         } finally {
           await close();
         }
@@ -215,10 +214,12 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
         }
       });
 
-      it("the cost editor on the order page: the entry table, the add form and the history fit the screen", async () => {
+      it("the order page's costs panel: the four cards, the costs table, the compact add form and the history fit the screen", async () => {
         const { page, close } = await open("order", viewport);
         try {
-          for (const id of ["order-cost-summary", "add-cost-form", "costs-complete-form"]) {
+          // the two money panels start closed; open the costs one the way the button does
+          await page.evaluate(() => document.querySelectorAll("[hidden]").forEach((e) => (e.hidden = false)));
+          for (const id of ["order-money", "simple-cost-form", "costs-complete-form"]) {
             const box = await page.locator(`[data-testid="${id}"]`).boundingBox();
             assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width + 1, `${id} fits (${JSON.stringify(box)})`);
           }

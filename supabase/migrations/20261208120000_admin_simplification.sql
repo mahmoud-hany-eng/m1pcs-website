@@ -345,7 +345,7 @@ begin
   end if;
   def := replace(def, $r$    (53, 'public.order_tracking_events',$r$,
     $r$    (49, 'private.order_paylater',                'PayLater approvals', 'order_id = any($2)'),
-    (54, 'private.order_package_event_authors',    'Package update authors', 'event_id in (select id from public.order_package_events where package_id in (select id from public.order_packages where order_id = any($2)))'),
+    (54, 'private.order_package_event_authors',    'Package author records', 'event_id in (select id from public.order_package_events where package_id in (select id from public.order_packages where order_id = any($2)))'),
     (55, 'public.order_package_events',            'Package tracking updates', 'package_id in (select id from public.order_packages where order_id = any($2))'),
     (56, 'public.order_packages',                  'Packages', 'order_id = any($2)'),
     (53, 'public.order_tracking_events',$r$);

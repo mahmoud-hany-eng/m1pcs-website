@@ -209,7 +209,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
     made.kenA = h.confirmed(300_000, P.ken);
     assert.equal(h.pay(h.OLIVIA, made.kenA, 50_000, newKey("kenA")).ok, true, "a deposit was recorded");
     commitAs(`select admin.publish_tracking_event('${made.kenA}', 'Order confirmed', 'We have confirmed your order.', 'awaiting_deposit');`);
-    commitAs(`select admin.add_order_receipt('${made.kenA}', '${randomUUID()}', 'ken-receipt.pdf', decode('255044472d312e300a25454f470a', 'hex'));`);
+    commitAs(`select admin.add_order_receipt('${made.kenA}', '${randomUUID()}', 'ken-receipt.pdf', decode('255044462d312e300a25454f470a', 'hex'));`);
     made.kenB = h.make(ONE(120_000), P.ken);
     commitAs(`select admin.add_order_note('${made.kenB}', 'a staff note about the order');`);
     made.kenC = h.make(ONE(80_000), P.ken);

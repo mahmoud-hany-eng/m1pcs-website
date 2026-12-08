@@ -69,6 +69,9 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     orderCosts: async (id) => q(`select admin.order_costs(${lit(id)})::text`),
     orderCompletion: async (id) => q(`select admin.order_completion(${lit(id)})::text`),
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`),
+    orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`),
+    orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`),
+    orderPayLater: async (id) => q(`select admin.order_paylater(${lit(id)})::text`),
     histListBatches: async () => q("select admin.hist_list_batches()::text"),
     histGetBatch: async (id) => JSON.parse(lines(db.commit(`${AS.olivia}select admin.hist_get_batch(${lit(id)})::text;`)).pop()),
   });
@@ -240,6 +243,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
           await button.scrollIntoViewIfNeeded();
           const box = await button.boundingBox();
           assert.ok(box && box.height >= 40 && box.x >= -1 && box.x + box.width <= viewport.width + 1, `the button is a comfortable target and fits (${JSON.stringify(box)})`);
+          await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
           const text = await page.locator("body").innerText();
           assert.ok(text.includes(ids.rr1) && text.includes("QAR 220.00") && /Partially refunded/.test(text));
         } finally {
@@ -252,9 +256,9 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
         try {
           await fits(page, '[data-testid="refund-form"]', viewport.width);
           const text = await page.locator('[data-testid="refund-form"]').innerText();
-          for (const must of ["QAR 3,390.00", "QAR 320.00", "QAR 3,070.00", "Cash", "Fawran", "Bank transfer", "Card", "Other", "does not send any money"]) assert.ok(text.includes(must), `the form says "${must}" (page text: ${text.replace(/\s+/g, " ").slice(0, 900)})`);
+          for (const must of ["QAR 3,390.00", "QAR 320.00", "QAR 3,070.00", "Full Refund", "Partial Refund", "does not send any money"]) assert.ok(text.includes(must), `the form says "${must}" (page text: ${text.replace(/\s+/g, " ").slice(0, 900)})`);
           const fields = page.locator('[data-testid="refund-form"] input:not([type=hidden]):not([type=checkbox]):not([type=radio]), [data-testid="refund-form"] select, [data-testid="refund-form"] textarea');
-          assert.ok((await fields.count()) >= 5);
+          assert.ok((await fields.count()) >= 2);
           for (let i = 0; i < (await fields.count()); i += 1) {
             const field = fields.nth(i);
             if (!(await field.isVisible())) continue;
@@ -315,6 +319,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
         }
         const order = await open("orderRecovered", viewport);
         try {
+          await order.page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
           await fits(order.page, '[data-testid="order-recovery-summary"]', viewport.width);
           const text = await order.page.locator('[data-testid="order-recovery-summary"]').innerText();
           for (const must of ["QAR 3,170.00", "QAR 2,900.00", "QAR 170.00", "QAR 2,730.00", "QAR 440.00", "QAR 50.00"]) assert.ok(text.includes(must), `the order panel says "${must}"`);

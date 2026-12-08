@@ -424,9 +424,9 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
         try {
           const toggle = await box(p, T("financial-toggle"));
           assert.ok(toggle.height >= 40, `the toggle is ${Math.round(toggle.height)}px tall`);
-          assert.equal(await p.locator("#financial-performance").isVisible(), false, "collapsed: the figures are not drawn");
+          assert.equal(await p.locator("#financial-report").isVisible(), false, "collapsed: the figures are not drawn");
           await p.locator(T("financial-toggle")).click();
-          assert.equal(await p.locator("#financial-performance").isVisible(), true, "opened by a click");
+          assert.equal(await p.locator("#financial-report").isVisible(), true, "opened by a click");
           const x = await sideways(p);
           assert.ok(x.page <= 0 && x.shell <= 0, `the open report does not scroll sideways (${JSON.stringify(x)})`);
         } finally {
@@ -434,7 +434,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
         }
         const second = await open("report", viewport);
         try {
-          assert.equal(await second.page.locator("#financial-performance").isVisible(), true, "open once a period was chosen");
+          assert.equal(await second.page.locator("#financial-report").isVisible(), true, "open once a period was chosen");
         } finally {
           await second.close();
         }
