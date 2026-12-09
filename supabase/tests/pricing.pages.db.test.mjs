@@ -59,6 +59,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, who),
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
+    orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
   async function render(module, args, { who = AS.olivia, permissions = ownerPerms } = {}) {
@@ -126,14 +127,18 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     });
   });
 
-  describe("the new-order page (PLAT-0013: the compact form)", () => {
-    it("asks for the type, one description, the packages and the total price, and for nothing else: no items, discount, points, costs, delivery or confirmation boxes", async () => {
+  describe("the new-order page (PLAT-0013 compact form; PLAT-0014 restored the discount and the loyalty points)", () => {
+    it("asks for the type, one description, the packages and the gross price, then the Pricing & Rewards (discount, points, live summary); still no items list, costs, delivery or confirmation boxes", async () => {
       const html = await newOrderHtml(ID.custA);
       const t = text(html);
       for (const field of ["order_type", "description", "packages", "total"]) assert.match(html, new RegExp(`name="${field}"`), field);
       for (const label of ["Whole PC Order", "Individual Component Order", "Bundle Deal"]) assert.match(t, new RegExp(label), label);
       assert.match(t, /Create order/);
-      assert.doesNotMatch(t, /Pricing & Rewards|Discount|Delivery|Direct order costs|I have checked every price/i);
+      assert.match(t, /Pricing & Rewards/);
+      assert.match(t, /Discount/);
+      assert.match(t, /Redeem loyalty points/);
+      assert.match(t, /Gross selling price/);
+      assert.doesNotMatch(t, /Delivery|Direct order costs|I have checked every price|Add an item/i);
       assert.match(html, /name="packages"[^>]*value="1"|value="1"[^>]*name="packages"/, "one package by default");
       assert.match(html, /name="idempotency_key"/);
     });

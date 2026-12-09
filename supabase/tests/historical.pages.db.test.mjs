@@ -69,6 +69,7 @@ suite("the historical import screens, rendered with the database's own answers (
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`, who),
     orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`, who),
     orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`, who),
+    orderCashback: async (id) => q(`select admin.order_cashback(${lit(id)})::text`, who),
     orderPayLater: async (id) => q(`select admin.order_paylater(${lit(id)})::text`, who),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     orderCompletion: async (id) => q(`select admin.order_completion(${lit(id)})::text`, who),

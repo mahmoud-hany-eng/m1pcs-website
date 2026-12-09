@@ -2,7 +2,7 @@
 import "server-only";
 import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } from "./gateway";
 import type {
-  AuditRow, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
+  AuditRow, OrderCashbackView, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile,
 } from "./types";
@@ -223,14 +223,31 @@ export function staffApi(staff: VerifiedStaff) {
       const { value, replayed } = await staffCallMeta<string>(staff, "create_simple_order", [customerId, orderType, description, packages, totalMinor, idempotencyKey, expectedDepositMinor]);
       return { id: value, replayed };
     },
+    // The same simplified order with its pricing (PLAT-0014): the discount (owner only, with a reason), the points, and the figures the screen showed.
+    createSimpleOrderPriced: async (
+      customerId: string, orderType: string, description: string, packages: number, grossMinor: number, idempotencyKey: string,
+      discount: DiscountParam | null, redeemPoints: number, expectedNetMinor: number, expectedDepositMinor: number,
+    ): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "create_simple_order_priced", [
+        customerId, orderType, description, packages, grossMinor, idempotencyKey, discount ? JSON.stringify(discount) : null, redeemPoints, expectedNetMinor, expectedDepositMinor,
+      ]);
+      return { id: value, replayed };
+    },
     addOrderPackage: (orderId: string) => call<{ package_id: string; position: number }>("add_order_package", [orderId]),
-    updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null) =>
-      call<{ package_id: string; changed: boolean }>("update_order_package", [packageId, trackingNumber, carrier, status, message]),
+    updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null = null) =>
+      call<{ package_id: string; changed: boolean }>("update_order_package_located", [packageId, trackingNumber, carrier, status, message, location]),
     orderPackages: (orderId: string) => call<OrderPackagesView>("order_packages", [orderId]),
     addOrderCostSimple: async (orderId: string, entryId: string, vendor: string, description: string, amountMinor: number): Promise<KeyedResult> => {
       const { value, replayed } = await staffCallMeta<string>(staff, "add_order_cost_simple", [orderId, entryId, vendor, description, amountMinor]);
       return { id: value, replayed };
     },
+    // Cashback received (PLAT-0014): a separate credit. The entry id is chosen once by the form, so a repeat saves nothing.
+    orderCashback: (orderId: string) => call<OrderCashbackView>("order_cashback", [orderId]),
+    addOrderCashback: async (orderId: string, entryId: string, vendor: string, description: string, amountMinor: number): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "add_order_cashback", [orderId, entryId, vendor, description, amountMinor]);
+      return { id: value, replayed };
+    },
+    voidOrderCashback: (cashbackId: string, expectedVersion: number, reason: string) => call<number>("void_order_cashback", [cashbackId, expectedVersion, reason]),
     orderCostVendors: (orderId: string) => call<Record<string, string>>("order_cost_vendors", [orderId]),
     recordPayLater: (orderId: string, method: string, amountMinor: number) => call<string>("record_paylater", [orderId, method, amountMinor]),
     orderPayLater: (orderId: string) => call<PayLaterRow[]>("order_paylater", [orderId]),

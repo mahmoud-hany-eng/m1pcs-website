@@ -100,6 +100,7 @@ suite("the recoverable product cost on the screens, rendered with the database's
     orderOrigin: async (id) => qj(`select admin.order_origin(${lit(id)})::text`, who),
     orderPackages: async (id) => qj(`select admin.order_packages(${lit(id)})::text`, who),
     orderCostVendors: async (id) => qj(`select admin.order_cost_vendors(${lit(id)})::text`, who),
+    orderCashback: async (id) => qj(`select admin.order_cashback(${lit(id)})::text`, who),
     orderPayLater: async (id) => qj(`select admin.order_paylater(${lit(id)})::text`, who),
     histListBatches: async () => qj("select admin.hist_list_batches()::text", who),
     histGetBatch: async (id) => qj(`select admin.hist_get_batch(${lit(id)})::text`, who),

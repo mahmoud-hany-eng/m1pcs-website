@@ -640,6 +640,8 @@ export interface PackageEvent {
   id: string;
   status: string;
   message: string | null;
+  /** The place the update reports (optional). */
+  location: string | null;
   created_at: string;
   by: string | null;
 }
@@ -663,4 +665,30 @@ export interface PayLaterRow {
   method: string;
   amount_minor: number;
   created_at: string;
+}
+
+// ---- cashback received on an order (PLAT-0014) ----------------------------------------------------------------------------------------------
+export interface CashbackEntry {
+  id: string;
+  vendor: string;
+  description: string;
+  amount_minor: number;
+  status: "active" | "voided";
+  version: number;
+  created_at: string;
+  by: string | null;
+  voided_at: string | null;
+  voided_by: string | null;
+}
+export interface OrderCashbackView {
+  /** Active purchase costs (actual and estimated). */
+  purchase_minor: number;
+  /** Cashback actually received (active entries only). */
+  cashback_minor: number;
+  /** Net direct cost: actual purchase cost less received cashback, plus any estimated entries. The figure every profit uses. */
+  net_minor: number;
+  /** True when received cashback is above the actual purchase cost (a purchase cost was lowered or removed after the cashback). */
+  exceeds: boolean;
+  can_edit: boolean;
+  entries: CashbackEntry[];
 }

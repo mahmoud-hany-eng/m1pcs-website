@@ -5,29 +5,40 @@
  * confirmation dialog for removing a cost or reversing a payment. Each form posts to a server action (simplify-actions.ts); the server
  * validates everything again and the database authorizes again. Nothing here holds an id the server page did not render for it.
  */
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   addCostSimpleAction,
   addPackageAction,
   addPaymentSimpleAction,
   createSimpleOrderAction,
+  removeCashbackSimpleAction,
   removeCostSimpleAction,
   reversePaymentSimpleAction,
   updatePackageAction,
 } from "@/lib/staff/simplify-actions";
-import { ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYMENT_METHODS, VENDORS, packageStatusLabel } from "@/lib/staff/simplify";
+import { ENTRY_TYPES, ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYMENT_METHODS, VENDORS, packageStatusLabel } from "@/lib/staff/simplify";
+import { PackageRoute } from "@/components/account/PackageRoute";
 import { formatWhen } from "@/lib/staff/format";
 import type { OrderPackage } from "@/lib/staff/types";
-import { Feedback, Field, Input, Select, Submit, errorOf, useStaffForm } from "./forms";
+import { parseQarToMinor } from "@/lib/platform/money";
+import { derivePricingView, EMPTY_PRICING_FORM, type PricingContextView, type PricingFormState } from "@/lib/staff/pricing-form";
+import { Feedback, Field, Input, PricingRewardsSection, Select, Submit, errorOf, useStaffForm } from "./forms";
 import { useIdempotencyKey } from "./use-idempotency-key";
 
 // ---------------------------------------------------------------------------------------------------------------
 // New order: customer (chosen on the page before), type, one-line description, packages, total price. One action.
 // ---------------------------------------------------------------------------------------------------------------
-export function SimpleOrderForm({ customerId, customerName, idempotencyKey }: { customerId: string; customerName: string; idempotencyKey: string }) {
+export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pricing }: { customerId: string; customerName: string; idempotencyKey: string; pricing: PricingContextView }) {
   const [state, action, pending] = useStaffForm(createSimpleOrderAction);
   const key = useIdempotencyKey(`simple-order:${customerId}`, idempotencyKey, "", state);
   const created = state.status === "success";
+  // The gross price is typed here; the Pricing & Rewards section works the discount, the points, the payable amount and the deposit out from it as it is typed.
+  // The deposit is always on this gross price. The database works everything out again and refuses the order if it disagrees with what is shown.
+  const [gross, setGross] = useState("");
+  const grossMinor = useMemo(() => (gross.trim() === "" ? null : parseQarToMinor(gross.trim())), [gross]);
+  const [pricingForm, setPricingForm] = useState<PricingFormState>(EMPTY_PRICING_FORM);
+  const pricingView = useMemo(() => derivePricingView(pricingForm, grossMinor, pricing), [pricingForm, grossMinor, pricing]);
+  const patchPricing = (patch: Partial<PricingFormState>) => setPricingForm((current) => ({ ...current, ...patch }));
   return (
     <form action={action} noValidate className="flex flex-col gap-4" data-testid="simple-order-form">
       <fieldset disabled={created} className="contents">
@@ -56,14 +67,20 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey }: { 
           <Field id="so-packages" label="Number of packages" error={errorOf(state, "packages")}>
             <Input state={state} id="so-packages" name="packages" inputMode="numeric" defaultValue="1" maxLength={2} />
           </Field>
-          <Field id="so-total" label="Total selling price (QAR)" error={errorOf(state, "total")} required>
-            <Input state={state} id="so-total" name="total" inputMode="decimal" placeholder="0.00" maxLength={16} autoComplete="off" />
+          <Field id="so-total" label="Gross selling price (QAR)" hint="Before any discount or points. The deposit is worked out from this price." error={errorOf(state, "total")} required>
+            <Input state={state} id="so-total" name="total" inputMode="decimal" placeholder="0.00" maxLength={16} autoComplete="off" value={gross} onChange={(e) => setGross(e.target.value)} />
           </Field>
         </div>
-        <div>
-          <Submit pending={pending} disabled={created} pendingLabel="Creating…">
+        <PricingRewardsSection state={state} gross={grossMinor} context={pricing} form={pricingForm} setForm={patchPricing} view={pricingView} />
+        <div className="flex flex-wrap items-center gap-3">
+          <Submit pending={pending} disabled={created || !pricingView.canSubmit} pendingLabel="Creating…">
             {created ? "Order created" : "Create order"}
           </Submit>
+          {!created && pricingView.submitHint ? (
+            <p className="min-w-0 text-sm text-text-muted" data-testid="submit-hint">
+              {pricingView.submitHint}
+            </p>
+          ) : null}
         </div>
       </fieldset>
     </form>
@@ -75,14 +92,11 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey }: { 
 // ---------------------------------------------------------------------------------------------------------------
 export function PackageTracker({ orderId, packages, canUpdate, locked }: { orderId: string; packages: OrderPackage[]; canUpdate: boolean; locked: boolean }) {
   const [selected, setSelected] = useState(0);
-  const [showHistory, setShowHistory] = useState(false);
   const [editing, setEditing] = useState(false);
   const [addState, addAction, addPending] = useStaffForm(addPackageAction);
   const current = packages[Math.min(selected, packages.length - 1)];
-  const latest = current?.events[0] ?? null;
   const pick = (i: number) => {
     setSelected(i);
-    setShowHistory(false);
     setEditing(false);
   };
   return (
@@ -115,51 +129,20 @@ export function PackageTracker({ orderId, packages, canUpdate, locked }: { order
       <Feedback state={addState} />
       {current ? (
         <div className="rounded-glass-sm border border-border bg-white/[0.025] p-4" data-testid="package-panel" data-package={current.position}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-white" data-testid="package-status">
-                {packageStatusLabel(current.status)}
-              </p>
-              <p className="mt-1 break-words text-xs text-text-secondary" data-testid="package-number">
-                {current.tracking_number ? `Tracking number: ${current.tracking_number}` : "No tracking number yet"}
-                {current.carrier ? ` · ${current.carrier}` : ""}
-              </p>
-            </div>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">
+              Package {current.position} of {packages.length}
+            </p>
             {canUpdate && !locked ? (
               <button type="button" onClick={() => setEditing((v) => !v)} className="btn-glass inline-flex min-h-[2.25rem] items-center rounded-full px-3.5 text-xs font-semibold" aria-expanded={editing} data-testid="update-package">
                 {editing ? "Close" : "Update this package"}
               </button>
             ) : null}
           </div>
-          <p className="mt-3 text-sm text-text-secondary" data-testid="package-latest">
-            {latest ? (
-              <>
-                <span className="text-text-muted">Latest update · {formatWhen(latest.created_at)}: </span>
-                {latest.message ?? packageStatusLabel(latest.status)}
-              </>
-            ) : (
-              "No update yet."
-            )}
-          </p>
-          {current.events.length > 1 ? (
-            <div className="mt-2">
-              <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-xs font-semibold text-accent hover:underline" aria-expanded={showHistory} data-testid="package-history-toggle">
-                {showHistory ? "Hide tracking history" : "View Full Tracking History"}
-              </button>
-              {showHistory ? (
-                <ol className="mt-3 flex flex-col gap-2" data-testid="package-history">
-                  {current.events.map((e) => (
-                    <li key={e.id} className="rounded-glass-sm border border-border p-2.5 text-sm">
-                      <span className="font-semibold text-white">{packageStatusLabel(e.status)}</span>
-                      <span className="text-xs text-text-muted"> · {formatWhen(e.created_at)}{e.by ? ` · ${e.by}` : ""}</span>
-                      {e.message ? <p className="mt-1 text-text-secondary">{e.message}</p> : null}
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-            </div>
-          ) : null}
-          {editing && canUpdate ? <PackageUpdateForm key={current.id} orderId={orderId} pack={current} onDone={() => setEditing(false)} /> : null}
+          {/* the route of THIS package only: its own status and its own events */}
+          <PackageRoute key={current.id} pack={current} formatTime={formatWhen} audience="staff">
+            {editing && canUpdate ? <PackageUpdateForm key={current.id} orderId={orderId} pack={current} onDone={() => setEditing(false)} /> : null}
+          </PackageRoute>
         </div>
       ) : (
         <p className="text-sm text-text-muted">This order has no package yet.</p>
@@ -195,6 +178,9 @@ function PackageUpdateForm({ orderId, pack, onDone }: { orderId: string; pack: O
               </option>
             ))}
           </Select>
+        </Field>
+        <Field id={`pk-loc-${pack.id}`} label="Location (optional)" error={errorOf(state, "location")}>
+          <Input state={state} id={`pk-loc-${pack.id}`} name="location" maxLength={120} autoComplete="off" placeholder="For example Doha, Hamad Airport" />
         </Field>
         <Field id={`pk-msg-${pack.id}`} label="Update (optional)" error={errorOf(state, "message")}>
           <Input state={state} id={`pk-msg-${pack.id}`} name="message" maxLength={500} autoComplete="off" />
@@ -251,13 +237,32 @@ export function SimpleCostForm({ orderId, entryId, entries }: { orderId: string;
   const [state, action, pending] = useStaffForm(addCostSimpleAction);
   // The entry id is chosen once per entry: a double click or a retry saves nothing twice. It changes after a saved entry.
   const key = useIdempotencyKey(`simple-cost:${orderId}`, entryId, String(entries), state);
+  // The two kinds of entry share the same fields, so what is typed survives a switch between them.
+  const [type, setType] = useState<"purchase" | "cashback">("purchase");
+  const cashback = type === "cashback";
   return (
-    <form action={action} noValidate className="flex flex-col gap-3" data-testid="simple-cost-form">
+    <form action={action} noValidate className="flex flex-col gap-3" data-testid="simple-cost-form" data-entry-type={type}>
       <input type="hidden" name="order_id" value={orderId} />
       <input type="hidden" name="idempotency_key" value={key} />
       <Feedback state={state} />
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-xs font-semibold uppercase tracking-[0.16em] text-text-muted">Entry type</legend>
+        <div role="radiogroup" aria-label="Entry type" className="inline-flex flex-wrap gap-2">
+          {ENTRY_TYPES.map((t) => (
+            <label key={t.value} className={`inline-flex min-h-[2.25rem] cursor-pointer items-center rounded-full px-4 text-xs font-semibold ${type === t.value ? "btn-red" : "btn-glass"}`}>
+              <input type="radio" name="entry_type" value={t.value} checked={type === t.value} onChange={() => setType(t.value)} className="sr-only" data-testid={`entry-type-${t.value}`} />
+              {t.label}
+            </label>
+          ))}
+        </div>
+        {cashback ? (
+          <p className="text-xs text-text-muted" data-testid="cashback-note">
+            Only cashback you have actually received. It is recorded as a separate credit and lowers the direct costs; it never changes what the customer pays or owes.
+          </p>
+        ) : null}
+      </fieldset>
       <div className="grid gap-3 sm:grid-cols-[12rem_1fr_10rem_auto] sm:items-end">
-        <Field id="sc-vendor" label="Vendor" error={errorOf(state, "vendor")}>
+        <Field id="sc-vendor" label={cashback ? "Cashback vendor" : "Vendor"} error={errorOf(state, "vendor")}>
           <Select state={state} id="sc-vendor" name="vendor" defaultValue="">
             <option value="" disabled>
               Choose…
@@ -272,11 +277,11 @@ export function SimpleCostForm({ orderId, entryId, entries }: { orderId: string;
         <Field id="sc-desc" label="Description" error={errorOf(state, "description")}>
           <Input state={state} id="sc-desc" name="description" maxLength={200} autoComplete="off" />
         </Field>
-        <Field id="sc-amount" label="Amount (QAR)" error={errorOf(state, "amount")}>
+        <Field id="sc-amount" label={cashback ? "Cashback received (QAR)" : "Amount (QAR)"} error={errorOf(state, "amount")}>
           <Input state={state} id="sc-amount" name="amount" inputMode="decimal" placeholder="0.00" maxLength={16} autoComplete="off" />
         </Field>
         <Submit pending={pending} pendingLabel="Saving…">
-          Add cost
+          {cashback ? "Add cashback" : "Add cost"}
         </Submit>
       </div>
     </form>
@@ -343,11 +348,11 @@ export function ConfirmRemove({
   consequence: string;
   confirmLabel: string;
   fields: Record<string, string>;
-  action: "cost" | "payment";
+  action: "cost" | "payment" | "cashback";
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [state, formAction, pending] = useStaffForm(action === "cost" ? removeCostSimpleAction : reversePaymentSimpleAction);
+  const [state, formAction, pending] = useStaffForm(action === "cost" ? removeCostSimpleAction : action === "cashback" ? removeCashbackSimpleAction : reversePaymentSimpleAction);
   return (
     <>
       <button type="button" onClick={() => ref.current?.showModal()} className="text-xs font-semibold text-text-secondary hover:text-error" aria-label={`${label}: ${title}`} data-testid={`${action}-remove`}>

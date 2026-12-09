@@ -64,6 +64,7 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, AS.olivia),
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, AS.olivia),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, AS.olivia),
+    orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, AS.olivia),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, AS.olivia),
   };
   async function draw(page, args) {

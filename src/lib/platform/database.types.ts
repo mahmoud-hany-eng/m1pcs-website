@@ -205,6 +205,8 @@ export interface OrderPackageEventRow {
   package_id: Uuid;
   status: string;
   message: string | null;
+  /** The place the update reports (optional). */
+  location: string | null;
   created_at: Timestamp;
 }
 

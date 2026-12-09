@@ -156,6 +156,7 @@ as $$
     (55, 'public.order_package_events',            'Package tracking updates', 'package_id in (select id from public.order_packages where order_id = any($2))'),
     (56, 'public.order_packages',                  'Packages', 'order_id = any($2)'),
     (53, 'public.order_tracking_events',           'Tracking events', 'order_id = any($2)'),
+    (57, 'private.order_cashback',                 'Cashback entries', 'order_id = any($2)'),
     (60, 'private.loyalty_entry_reasons',          'Loyalty entry reasons', 'entry_id in (select id from public.loyalty_ledger where customer_id = any($1) or id = any($5))'),
     (61, 'private.historical_orders',              'Import order records', 'batch_id = $4 or order_id = any($2)'),
     (62, 'public.loyalty_ledger',                  'Loyalty entries', 'customer_id = any($1) or id = any($5)'),

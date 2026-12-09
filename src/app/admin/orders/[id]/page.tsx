@@ -52,14 +52,17 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   ]);
   const historical = origin.ok && origin.value.origin === "historical_import";
   // Packages (one tracking record each), the vendor of each cost, and the PayLater approvals (not money received). A failure of any never hides the order.
-  const [packagesResult, vendorsResult, payLaterResult] = await Promise.all([
+  const [packagesResult, vendorsResult, payLaterResult, cashbackResult] = await Promise.all([
     historical ? null : settle(() => api.orderPackages(id)),
     can("finance.read") ? settle(() => api.orderCostVendors(id)) : null,
     can("payments.read") ? settle(() => api.orderPayLater(id)) : null,
+    // Cashback received (a separate credit that nets into the direct costs). A failure never hides the order; the costs then show without it.
+    can("finance.read") ? settle(() => api.orderCashback(id)) : null,
   ]);
   const packages = packagesResult?.ok ? packagesResult.value.packages : [];
   const vendors = vendorsResult?.ok ? vendorsResult.value : {};
   const payLater = payLaterResult?.ok ? payLaterResult.value : [];
+  const cashback = cashbackResult?.ok ? cashbackResult.value : null;
   const historicalInfo = historical && can("import.manage") ? await settle(() => api.histOrderInfo(id)) : null;
   const fixed = order.deposit_fixed_at !== null;
   const payments = order.payments;
@@ -140,7 +143,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       </section>
 
       {historical ? null : (
-        <OrderSummaryCards order={order} costs={costs?.ok ? costs.value : null} refundedMinor={refundedMinor} recoveredMinor={recovered} payLaterMinor={payLater.reduce((n, l) => n + l.amount_minor, 0)} />
+        <OrderSummaryCards order={order} costs={costs?.ok ? costs.value : null} cashback={cashback} refundedMinor={refundedMinor} recoveredMinor={recovered} payLaterMinor={payLater.reduce((n, l) => n + l.amount_minor, 0)} />
       )}
       {costs && !costs.ok ? <Notice tone="error">{costs.error} The order costs could not be loaded. Nothing was changed.</Notice> : null}
 
@@ -208,7 +211,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
 
       {historical ? null : (
         <MoneySections
-          costs={costs?.ok ? <CostsPanel view={costs.value} vendors={vendors} entryId={randomUUID()} /> : null}
+          costs={costs?.ok ? <CostsPanel view={costs.value} vendors={vendors} cashback={cashback} entryId={randomUUID()} /> : null}
           payments={payments !== undefined ? <PaymentsPanel order={order} payLater={payLater} canRecord={can("payments.record")} canReverse={can("payments.reverse")} idempotencyKey={randomUUID()} /> : null}
         />
       )}

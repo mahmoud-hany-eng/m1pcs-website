@@ -26,7 +26,7 @@ export interface WorkflowTimelineProps {
   branchNote?: ReactNode;
 }
 
-function Check({ className = "h-3.5 w-3.5" }: { className?: string }) {
+export function Check({ className = "h-3.5 w-3.5" }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3.5 8.5l3 3 6-7" />
@@ -34,7 +34,7 @@ function Check({ className = "h-3.5 w-3.5" }: { className?: string }) {
   );
 }
 
-function Chevron() {
+export function Chevron() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className="h-4 w-4 shrink-0 text-text-muted transition-transform duration-200 group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3.5 6l4.5 4.5L12.5 6" />
@@ -42,7 +42,7 @@ function Chevron() {
   );
 }
 
-function Pin() {
+export function Pin() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="M8 14s4.5-3.9 4.5-7.5a4.5 4.5 0 10-9 0C3.5 10.1 8 14 8 14z" />
@@ -51,7 +51,7 @@ function Pin() {
   );
 }
 
-function StageDot({ stage }: { stage: StageNode }) {
+export function StageDot({ stage }: { stage: Pick<StageNode, "state" | "held"> }) {
   if (stage.state === "done") {
     return (
       <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-white" data-dot="done">
@@ -70,7 +70,7 @@ function StageDot({ stage }: { stage: StageNode }) {
   return <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border-strong text-text-muted" data-dot="upcoming" />;
 }
 
-function UpdateNode({ node, formatTime, audience, extras }: { node: TrackingNode; formatTime: (iso: string) => string; audience: "staff" | "customer"; extras?: (node: TrackingNode) => ReactNode }) {
+export function UpdateNode({ node, formatTime, audience, extras }: { node: TrackingNode; formatTime: (iso: string) => string; audience: "staff" | "customer"; extras?: (node: TrackingNode) => ReactNode }) {
   const retracted = node.retracted;
   return (
     <li

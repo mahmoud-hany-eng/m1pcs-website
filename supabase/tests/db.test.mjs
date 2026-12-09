@@ -105,7 +105,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
         quotation_lines: "description,id,line_total_minor,position,quantity,quotation_id,unit_price_minor",
         orders: "amount_paid_minor,balance_due_minor,completed_at,created_at,currency,customer_id,delivery_address,delivery_method,deposit_fixed_at,deposit_gate_status,deposit_policy_version,deposit_rate_bps,deposit_required_minor,deposit_rule,discount_minor,fulfillment_type,id,legacy_ref,loyalty_credit_minor,loyalty_points_redeemed,net_payable_minor,order_date,order_ref,order_type,origin,placed_via,quotation_id,status,total_minor,updated_at,workflow_version",
         order_items: "description,id,kind,line_total_minor,order_id,position,quantity,unit_price_minor",
-        order_package_events: "created_at,id,message,package_id,status",
+        order_package_events: "created_at,id,location,message,package_id,status",
         order_packages: "carrier,created_at,id,order_id,position,status,tracking_number,updated_at",
         order_tracking_events: "corrects_event_id,event_kind,id,location,message,occurred_at,order_id,published_at,status_code,title",
         payments: "amount_minor,created_at,currency,entry_type,id,method,order_id,purpose,receipt_number,received_at,reverses_payment_id",

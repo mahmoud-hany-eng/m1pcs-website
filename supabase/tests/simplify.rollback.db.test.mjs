@@ -14,6 +14,8 @@ if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIR
 const suite = haveServer ? describe : describe.skip;
 
 const MIGRATION = "20261208120000_admin_simplification.sql";
+// a later release (PLAT-0014, rehearsed in refinements.rollback.db.test.mjs) is built on this one: its migration is left out of every database of this rehearsal
+const LATER = "20261209120000_owner_refinements.sql";
 const ROLLBACK = readFileSync(join(ROOT, "supabase/release/admin_simplification_rollback.sql"), "utf8");
 const lines = (out) => out.split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -36,7 +38,7 @@ suite("the simplified-workflow migration can be rolled back, and the rollback is
 
   before(() => {
     before_ = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    after_ = startDatabase({ schedule: "confirmed" });
+    after_ = startDatabase({ schedule: "confirmed", before: LATER });
   });
   after(() => {
     before_?.stop();
@@ -54,7 +56,7 @@ suite("the simplified-workflow migration can be rolled back, and the rollback is
   });
 
   it("the rollback refuses while the new workflow's data exists, changes nothing, and on an explicit confirmation discards only that data", () => {
-    const db = startDatabase({ schedule: "confirmed" });
+    const db = startDatabase({ schedule: "confirmed", before: LATER });
     try {
       const orders = () => out(db, "select count(*)||'/'||coalesce(md5(string_agg((to_jsonb(o) - 'order_type')::text, ',' order by o.id)), '') from public.orders o;")[0];
       const dep = "(admin.preview_deposit(100000) ->> 'amount_minor')::bigint";

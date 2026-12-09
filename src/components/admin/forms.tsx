@@ -307,7 +307,7 @@ function SummaryRow({ label, value, note, testId, emphasis = false }: { label: s
  * payable, the required deposit and what is left to pay after it. Everything is worked out as it is typed; the database works it out again
  * and refuses the order if it disagrees with what is shown here.
  */
-function PricingRewardsSection({
+export function PricingRewardsSection({
   state, gross, context, form, setForm, view,
 }: {
   state: StaffFormState;
@@ -448,22 +448,22 @@ function PricingRewardsSection({
           </p>
         ) : (
           <dl className="divide-y divide-white/10">
-            <SummaryRow testId="pricing-gross" label="Original order total" value={fmt(figures.grossMinor)} />
+            <SummaryRow testId="pricing-gross" label="Gross order total" value={fmt(figures.grossMinor)} />
             <SummaryRow testId="pricing-discount" label="Discount" value={figures.discountMinor > 0 ? `− ${fmt(figures.discountMinor)}` : "None"} />
             <SummaryRow
               testId="pricing-credit"
-              label={figures.pointsRedeemed > 0 ? `Loyalty credit (${figures.pointsRedeemed.toLocaleString("en-US")} points)` : "Loyalty credit"}
+              label={figures.pointsRedeemed > 0 ? `Redeemed points credit (${figures.pointsRedeemed.toLocaleString("en-US")} points)` : "Redeemed points credit"}
               value={figures.creditMinor > 0 ? `− ${fmt(figures.creditMinor)}` : "None"}
               note={figures.creditMinor > 0 ? "A credit on this order, not a payment." : undefined}
             />
-            <SummaryRow testId="pricing-net" label="Final amount payable" value={fmt(figures.netPayableMinor)} emphasis />
+            <SummaryRow testId="pricing-net" label="Final payable" value={fmt(figures.netPayableMinor)} emphasis />
             <SummaryRow
               testId="pricing-deposit"
               label="Required deposit"
               value={fmt(figures.depositMinor)}
               note={`${figures.depositRateBps !== null ? percentLabel(figures.depositRateBps) : "A fixed amount"} of the original order total${figures.depositTier ? ` (tier ${figures.depositTier})` : ""}. Not reduced by the discount or by points.`}
             />
-            <SummaryRow testId="pricing-after-deposit" label="Remaining balance after deposit" value={fmt(figures.cashBalanceAfterDepositMinor)} note="Cash or Fawran still to pay once the deposit is paid." />
+            <SummaryRow testId="pricing-after-deposit" label="Remaining balance" value={fmt(figures.cashBalanceAfterDepositMinor)} note="Cash or Fawran still to pay once the deposit is paid." />
             {view.pointsToEarn !== null ? (
               <SummaryRow testId="pricing-earn" label="Points earned when completed and paid in full" value={view.pointsToEarn.toLocaleString("en-US")} note="On the final amount payable only, never on discounted or credited money." />
             ) : null}

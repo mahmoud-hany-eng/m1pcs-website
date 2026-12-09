@@ -284,7 +284,7 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_preview(uuid[], uuid[])'::regprocedure`), "s", "a preview can never write");
       assert.equal(scalar(`select provolatile from pg_proc where oid = 'admin.synthetic_selection_delete(uuid[], uuid[], text, text, boolean)'::regprocedure`), "v");
       assert.equal(scalar(`select (admin.synthetic_cleanup_status() ->> 'selection')`, AS.olivia), "true");
-      assert.equal(count(`select count(*) from private.synthetic_registry()`), 47);
+      assert.equal(count(`select count(*) from private.synthetic_registry()`), 48);
     });
 
     it("the helper functions are closed to every API role", () => {

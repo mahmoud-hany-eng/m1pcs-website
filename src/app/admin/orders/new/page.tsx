@@ -7,6 +7,7 @@ import { SimpleOrderForm } from "@/components/admin/simple-forms";
 import { StaffOperationError, StaffUnavailableError } from "@/lib/staff/gateway";
 import { Notice } from "@/components/account/ui";
 import { isUuid } from "@/lib/staff/validation";
+import { toContextView } from "@/lib/staff/pricing-form";
 import { requireStaff } from "@/lib/staff/session";
 
 const first = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -20,8 +21,11 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
 
   if (isUuid(customerId)) {
     let customer;
+    let pricing;
     try {
       customer = await api.getCustomer(customerId);
+      // The pricing section needs this customer's points, the point value, the deposit schedule and what this staff member may do (the discount is locked for anyone but the owner).
+      pricing = await api.orderPricingContext(customerId);
     } catch (error) {
       if (error instanceof StaffOperationError) return <AdminMissing active="orders" email={staff.email} can={can} />;
       if (error instanceof StaffUnavailableError) {
@@ -34,10 +38,10 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
       throw error;
     }
     return (
-      <AdminShell {...shell} title="New order" description="Five details. Costs and payments are added afterwards, on the order.">
+      <AdminShell {...shell} title="New order" description="Order details and the selling price. Costs and payments are added afterwards, on the order.">
         <Section title="Order details" aside={<Link href="/admin/orders/new" className="text-sm font-semibold text-accent hover:underline">Change customer</Link>}>
           {/* keyed by the customer: a different customer is a different form */}
-          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} />
+          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} />
         </Section>
       </AdminShell>
     );

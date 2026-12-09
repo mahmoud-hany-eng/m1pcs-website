@@ -71,6 +71,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`),
     orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`),
     orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`),
+    orderCashback: async (id) => q(`select admin.order_cashback(${lit(id)})::text`),
     orderPayLater: async (id) => q(`select admin.order_paylater(${lit(id)})::text`),
     histListBatches: async () => q("select admin.hist_list_batches()::text"),
     histGetBatch: async (id) => JSON.parse(lines(db.commit(`${AS.olivia}select admin.hist_get_batch(${lit(id)})::text;`)).pop()),

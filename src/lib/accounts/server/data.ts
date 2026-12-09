@@ -143,7 +143,7 @@ export async function loadOrderDetail(supabase: AppSupabaseClient, ref: string):
   if (packs.error && !missing(packs.error)) fail("order packages", packs.error);
   const packRows = packs.error ? [] : (packs.data ?? []);
   const packEvents = packRows.length
-    ? await supabase.from("order_package_events").select("id, package_id, status, message, created_at").in("package_id", packRows.map((p) => p.id)).order("created_at", { ascending: false })
+    ? await supabase.from("order_package_events").select("id, package_id, status, message, location, created_at").in("package_id", packRows.map((p) => p.id)).order("created_at", { ascending: false })
     : { data: [] as OrderPackageEventRow[], error: null };
   if (packEvents.error) fail("package updates", packEvents.error);
   const packages = packRows.map((pack) => ({ pack, events: (packEvents.data ?? []).filter((e) => e.package_id === pack.id) }));

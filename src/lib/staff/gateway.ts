@@ -214,6 +214,12 @@ const CALLS = {
   order_cost_vendors: "select admin.order_cost_vendors($1::uuid) as r",
   record_paylater: "select admin.record_paylater($1::uuid, $2::text, $3::bigint) as r",
   order_paylater: "select admin.order_paylater($1::uuid) as r",
+  // Owner refinements (PLAT-0014): the simplified order with its pricing, and the cashback received on an order.
+  create_simple_order_priced: "with c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::jsonb, $8::bigint, $9::bigint, $10::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  update_order_package_located: "select admin.update_order_package($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text) as r",
+  order_cashback: "select admin.order_cashback($1::uuid) as r",
+  add_order_cashback: "with c as materialized (select admin.add_order_cashback($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  void_order_cashback: "select admin.void_order_cashback($1::uuid, $2::integer, $3::text) as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -233,12 +239,13 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
+  "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_order", "create_order_priced", "create_order_costed", "record_payment", "add_order_cost", "edit_order_cost", "void_order_cost", "set_order_costs_complete",
   "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "record_refund_recovery",
-  "create_simple_order", "add_order_cost_simple",
+  "create_simple_order", "add_order_cost_simple", "create_simple_order_priced", "add_order_cashback", "void_order_cashback",
 ]);
 export const isWriteCall = (name: StaffCallName): boolean => WRITE_CALLS.has(name);
 

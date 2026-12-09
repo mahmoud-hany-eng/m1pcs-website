@@ -75,6 +75,7 @@ suite("the finance screens, rendered with the database's own answers (real funct
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, who),
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
+    orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
   async function render(page, args = {}, { who = AS.olivia, permissions = ownerPerms } = {}) {

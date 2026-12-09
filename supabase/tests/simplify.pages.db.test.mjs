@@ -51,6 +51,8 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`, who),
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
+    orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, who),
+    orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReportNet: async (y, m) => q(`select admin.financial_report_net(${y ?? "null"}, ${m ?? "null"})::text`, who),
@@ -83,10 +85,18 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
   });
   after(() => db?.stop());
 
-  it("the new-order form asks for exactly the type, the description, the packages and the total price", async () => {
+  it("the new-order form asks for the type, the description, the packages and the gross price, then the existing Pricing & Rewards (discount, points, live summary); no costs, vendor, payment, notes or dates", async () => {
     const html = await render(newPage, { searchParams: Promise.resolve({ customer: ID.custA }) });
-    assert.deepEqual(names(html).filter((n) => !["customer_id", "idempotency_key"].includes(n)), ["order_type", "description", "packages", "total"]);
+    const asked = names(html).filter((n) => !["customer_id", "idempotency_key"].includes(n));
+    assert.deepEqual(asked.slice(0, 4), ["order_type", "description", "packages", "total"]);
+    assert.deepEqual(asked.slice(4), ["discount_mode", "expected_net_minor", "expected_deposit_minor"], "for the owner: the discount type; the screen's own figures travel with the form; the points box opens with its switch");
     assert.ok(tag(html, "simple-order-form"));
+    const t = text(html);
+    assert.match(t, /Gross selling price \(QAR\)/);
+    assert.match(t, /Discount/);
+    assert.match(t, /Redeem loyalty points/);
+    assert.ok(tag(html, "pricing-rewards") && tag(html, "pricing-summary") && tag(html, "redeem-toggle"));
+    assert.doesNotMatch(t, /Supplier|Vendor|Payment method|Notes|Delivery address|Date/i);
   });
 
   it("the order page shows the summary, four cards, package tracking and two collapsed money buttons", async () => {
@@ -110,23 +120,31 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.ok(t.indexOf("Package tracking") < t.indexOf("Add Cost"), "tracking comes before the buttons");
   });
 
-  it("packages: Package 1 of 3, one panel at a time, the latest update only, and the full history collapsed", async () => {
+  it("packages: Package 1 of 3, one package at a time, drawn as a connected route (completed, current, upcoming), the latest update with its time, and the full history collapsed", async () => {
     const html = await orderHtml(ids.pc);
     for (const n of [1, 2, 3]) assert.match(text(block(html, `package-tab-${n}`)), new RegExp(`Package ${n} of 3`));
-    const panel = text(block(html, "package-panel"));
-    assert.match(panel, /In transit/);
-    assert.match(panel, /Tracking number: AB-111 · Aramex/);
+    const panel = html.slice(html.indexOf('data-testid="package-panel"'));
+    assert.match(text(panel), /In transit/);
+    assert.match(text(panel), /Tracking number: AB-111 · Aramex/);
     assert.match(text(block(html, "package-latest")), /Cleared customs/);
-    assert.ok(tag(html, "package-history-toggle"), "a button for the full history");
-    assert.equal(tag(html, "package-history"), null, "the history is not shown until asked for");
-    assert.doesNotMatch(panel, /Left the warehouse/, "only the latest update is shown by default");
+    // the route: seven stages, three completed, one current, three upcoming, in the order a package moves
+    const stages = [...panel.matchAll(/data-testid="route-stage" data-stage="([a-z_]+)" data-state="([a-z]+)" data-current="(true|false)"/g)].map((m) => [m[1], m[2], m[3]]);
+    assert.deepEqual(stages.map((x) => x[0]), ["not_ordered", "ordered", "shipped", "in_transit", "arrived_in_qatar", "out_for_delivery", "delivered"]);
+    assert.deepEqual(stages.map((x) => x[1]), ["done", "done", "done", "current", "upcoming", "upcoming", "upcoming"]);
+    assert.deepEqual(stages.map((x) => x[2]), ["false", "false", "false", "true", "false", "false", "false"]);
+    assert.match(panel, /data-testid="route-current-mark"[^>]*>Current</, "the current stage is highlighted");
+    assert.ok(tag(html, "package-history-toggle"), "the full history is behind a summary");
+    assert.doesNotMatch(tag(html, "package-history-details"), /\sopen(=|\s|>)/, "collapsed until asked for");
+    assert.match(text(from(html, "package-history-toggle")), /View Full Tracking History/);
     assert.ok(tag(html, "update-package"), "an obvious, compact way to update the package");
   });
 
   it("the cost form has exactly a vendor (the seven), a description and an amount; the payment form a type, a method and an amount", async () => {
     const html = await orderHtml(ids.pc);
     const cost = block(html, "simple-cost-form");
-    assert.deepEqual(names(cost).filter((n) => !["order_id", "idempotency_key"].includes(n)), ["vendor", "description", "amount"]);
+    assert.deepEqual([...new Set(names(cost).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["entry_type", "vendor", "description", "amount"]);
+    assert.match(text(cost), /Entry type.*Purchase Cost.*Cashback/, "two entry types: a purchase cost and cashback");
+    assert.match(text(cost), /Add cost/);
     const vendors = [...cost.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]).filter(Boolean);
     assert.deepEqual(vendors, ["Store974", "ABBASMA Store", "PCbuilder Qatar", "Amazon US", "Amazon Qatar", "Best Buy", "Aramex"]);
     const pay = block(html, "simple-payment-form");
@@ -162,13 +180,14 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     const packs = rows(`select * from public.order_packages where order_id = '${ids.pc}' order by position`);
     assert.equal(packs.length, 3);
     const first = packs[0];
-    const events = rows(`select id, package_id, status, message, created_at from public.order_package_events where package_id = '${first.id}' order by created_at desc, id desc`);
+    const events = rows(`select id, package_id, status, message, location, created_at from public.order_package_events where package_id = '${first.id}' order by created_at desc, id desc`);
     const html = renderToStaticMarkup(packagesPanel.PackagesPanel({ packages: packs.map((pack) => ({ pack, events: pack.id === first.id ? events : [] })) }));
     const t = text(html);
     assert.match(t, /Package 1 of 3/);
     assert.match(t, /In transit/);
     assert.match(t, /Cleared customs/);
-    assert.match(t, /View full tracking history/);
+    assert.match(t, /View Full Tracking History/);
+    assert.match(html, /data-testid="route-stage"/, "the customer sees the same route");
     assert.doesNotMatch(t, /Owner \(test\)/);
     // Bob cannot read Alice's packages
     assert.equal(q(`select count(*)::text::jsonb from public.order_packages where order_id = '${ids.pc}'`, AS.bob), 0);
@@ -183,5 +202,42 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.ok(tag(html, "sfin-total"));
     assert.match(from(html, "sfin-months"), /Month Revenue Costs Profit Profit Margin \(%\)/);
     assert.doesNotMatch(from(html, "sfin-figures").slice(0, 160), /Gross|Refunds|Pending/, "no extra primary cards");
+  });
+  it("cashback on the order page: purchase costs, cashback received and net direct costs; the cost card and the profit use the net; a removed entry stays in its history; the form has two entry types", async () => {
+    one(`select admin.add_order_cashback('${ids.pc}', gen_random_uuid(), 'Amazon US', 'Amazon cashback', 12500);`);
+    const gone = one(`select admin.add_order_cashback('${ids.pc}', gen_random_uuid(), 'Amazon Qatar', 'entered by mistake', 100);`);
+    one(`select admin.void_order_cashback('${gone}', 1, 'entered by mistake');`);
+    const html = await orderHtml(ids.pc);
+    const t = text(html);
+    assert.match(text(block(html, "card-costs")), /QAR 2,375\.00/, "2,500 purchases less 125 received cashback");
+    assert.match(text(block(html, "card-costs")), /Net: QAR 2,500\.00 purchases − QAR 125\.00 cashback received/);
+    assert.match(text(block(html, "card-profit")), /QAR 1,015\.00/, "3,390 less the NET direct cost of 2,375, as an estimate");
+    assert.match(text(block(html, "card-outstanding")), /QAR 2,890\.00/, "what the customer owes is exactly as before");
+    const section = from(html, "cashback-section");
+    assert.match(section, /Cashback received/);
+    assert.match(section, /Vendor Description Received Amount \(QAR\)/);
+    assert.match(section, /Amazon US Amazon cashback .* QAR 125\.00/);
+    assert.doesNotMatch(text(block(html, "cashback-section")).split("Purchase costs")[0], /entered by mistake/, "a removed entry is not in the live table");
+    assert.match(text(block(html, "breakdown-purchase")), /QAR 2,500\.00/);
+    assert.match(text(block(html, "breakdown-cashback")), /QAR 125\.00/);
+    assert.match(text(block(html, "breakdown-net")), /QAR 2,375\.00/);
+    assert.match(from(html, "cashback-history"), /Cashback history \(2\).*entered by mistake.*Removed by/s, "the removed entry, who removed it and when, stay visible");
+    assert.ok(tag(html, "cashback-remove") || /data-testid="cashback-remove"/.test(html), "an owner can remove a cashback entry");
+    assert.equal(tag(html, "cashback-exceeds"), null);
+    const form = block(html, "simple-cost-form");
+    assert.match(text(form), /Entry type.*Purchase Cost.*Cashback/);
+    assert.ok(/value="cashback"/.test(form) && /value="purchase"/.test(form));
+    // cashback is not a payment: the payments section is exactly as before
+    assert.match(from(html, "payments-section"), /Deposit Payment.*Card.*QAR 500\.00/);
+    assert.doesNotMatch(text(block(html, "payments-section")), /cashback/i);
+    assert.doesNotMatch(t, /Expected cashback/i, "no expected-cashback state exists");
+  });
+
+  it("a role that may not read finance sees no cost, cashback or profit figure at all", async () => {
+    const html = await render(orderPage, { params: Promise.resolve({ id: ids.pc }) }, { who: AS.sam, permissions: new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.sam))) });
+    assert.equal(tag(html, "cashback-section"), null);
+    assert.equal(tag(html, "card-costs"), null);
+    assert.equal(tag(html, "card-profit"), null);
+    assert.doesNotMatch(text(html), /cashback/i);
   });
 });

@@ -76,6 +76,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     orderOrigin: async (oid) => q(`select admin.order_origin(${lit(oid)})::text`),
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`),
+    orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`),
   };
   async function renderPage(module, args = {}, permissions = ownerPermissions) {

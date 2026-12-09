@@ -54,6 +54,7 @@ export interface PackageUpdateInput {
   carrier: string | null;
   status: PackageStatus;
   message: string | null;
+  location: string | null;
 }
 export function parsePackageUpdate(form: FormData): Parsed<PackageUpdateInput> {
   const errors: StaffFieldErrors = {};
@@ -65,8 +66,10 @@ export function parsePackageUpdate(form: FormData): Parsed<PackageUpdateInput> {
   if (carrier.length > 200) errors.carrier = "The carrier or link is too long (200 characters at most).";
   const message = text(form, "message");
   if (message.length > 500) errors.message = "The update is too long (500 characters at most).";
+  const location = text(form, "location");
+  if (location.length > 120) errors.location = "The location is too long (120 characters at most).";
   if (Object.keys(errors).length) return { ok: false, errors };
-  return { ok: true, value: { trackingNumber: trackingNumber || null, carrier: carrier || null, status: status as PackageStatus, message: message || null } };
+  return { ok: true, value: { trackingNumber: trackingNumber || null, carrier: carrier || null, status: status as PackageStatus, message: message || null, location: location || null } };
 }
 
 // ---- direct cost ------------------------------------------------------------------------------------------------------------------------
@@ -86,6 +89,33 @@ export function parseSimpleCost(form: FormData): Parsed<SimpleCostInput> {
   if (description.length < 1 || description.length > 200) errors.description = "Describe the cost in a few words (200 characters at most).";
   const amountMinor = parseQarToMinor(text(form, "amount"));
   if (amountMinor === null) errors.amount = "Enter the amount paid in QAR, like 1000 or 1,000.50.";
+  if (Object.keys(errors).length || amountMinor === null) return { ok: false, errors };
+  return { ok: true, value: { vendor: vendor as Vendor, description, amountMinor } };
+}
+
+// ---- cashback received ----------------------------------------------------------------------------------------------------------------------
+/** The two kinds of entry the Add Cost form takes: money spent (a purchase cost) and money received back (cashback, a separate positive credit). */
+export const ENTRY_TYPES = [
+  { value: "purchase", label: "Purchase Cost" },
+  { value: "cashback", label: "Cashback" },
+] as const;
+export type EntryType = (typeof ENTRY_TYPES)[number]["value"];
+export const entryType = (form: FormData): EntryType => (text(form, "entry_type") === "cashback" ? "cashback" : "purchase");
+
+export interface CashbackInput {
+  vendor: Vendor;
+  description: string;
+  amountMinor: number;
+}
+/** Cashback is only ever RECEIVED cashback: there is no field for an expected one. The amount is positive; the database refuses more than the purchase costs. */
+export function parseCashback(form: FormData): Parsed<CashbackInput> {
+  const errors: StaffFieldErrors = {};
+  const vendor = text(form, "vendor");
+  if (!(VENDORS as readonly string[]).includes(vendor)) errors.vendor = "Choose the vendor that paid the cashback.";
+  const description = text(form, "description");
+  if (description.length < 1 || description.length > 200) errors.description = "Describe the cashback in a few words (200 characters at most).";
+  const amountMinor = parseQarToMinor(text(form, "amount"));
+  if (amountMinor === null || amountMinor <= 0) errors.amount = "Enter the cashback received in QAR, like 50 or 50.25.";
   if (Object.keys(errors).length || amountMinor === null) return { ok: false, errors };
   return { ok: true, value: { vendor: vendor as Vendor, description, amountMinor } };
 }
@@ -144,7 +174,7 @@ export function parseSimplePayment(form: FormData): Parsed<SimplePaymentInput> {
 export interface OrderMoneyInput {
   /** What the customer pays: the total less any discount and loyalty credit. */
   orderValueMinor: number;
-  /** Recorded direct costs (estimated and actual), or null when no cost has been entered: unknown is never zero. */
+  /** Recorded NET direct costs (purchase costs less received cashback; estimated and actual), or null when no cost has been entered: unknown is never zero. */
   costsMinor: number | null;
   costsComplete: boolean;
   /** Confirmed refunds and the product cost recovered with them. */
