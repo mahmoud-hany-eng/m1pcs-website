@@ -54,6 +54,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
     orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
+    orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReportNet: async (y, m) => q(`select admin.financial_report_net(${y ?? "null"}, ${m ?? "null"})::text`, who),
@@ -195,6 +196,28 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(text(html), /Left the warehouse/);
     assert.equal([...html.matchAll(/data-testid="tracking-update"/g)].length, 4, "1 + 3 arrival events, every one kept");
     assert.doesNotMatch(html, /<details[^>]*data-testid="live-tracking-section"[^>]* open/, "after Live Tracking the stage is collapsed until asked for");
+  });
+
+  it("the test-order designation is one compact row, shown only where the database says it is available (the DEV test database, the owner, not an imported record), and marks the page when set", async () => {
+    const draw = async (answer) => {
+      globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api: { ...apiFor(AS.olivia), orderTestMark: async () => answer } };
+      return renderToStaticMarkup(await orderPage.default({ params: Promise.resolve({ id: ids.pc }) }));
+    };
+    assert.equal(tag(await orderHtml(ids.pc), "test-order-toggle"), null, "not offered where the database does not offer it (operations, production)");
+    let html = await draw({ available: false, marked: false });
+    assert.equal(tag(html, "test-order-toggle"), null);
+    html = await draw({ available: true, marked: false });
+    assert.match(tag(html, "test-order-toggle"), /data-marked="false"/);
+    assert.match(text(from(html, "test-order-toggle")), /not marked as a test order.*Mark as test order/);
+    assert.doesNotMatch(text(html), /Test order Open/);
+    html = await draw({ available: true, marked: true });
+    assert.match(tag(html, "test-order-toggle"), /data-marked="true"/);
+    assert.match(text(from(html, "test-order-toggle")), /can be deleted with its financial history.*Remove test mark/);
+    assert.match(text(html), /Test order/);
+    // staff without the owner permission never see it, whatever the database would say
+    const sam = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.sam)));
+    globalThis.__M1_STAFF__ = { staff: { email: "staff@example.test" }, permissions: sam, api: { ...apiFor(AS.sam), orderTestMark: async () => ({ available: true, marked: true }) } };
+    assert.equal(tag(renderToStaticMarkup(await orderPage.default({ params: Promise.resolve({ id: ids.pc }) })), "test-order-toggle"), null);
   });
 
   it("the cost form has exactly a vendor (the seven), a description and an amount; the payment form a type, a method and an amount", async () => {

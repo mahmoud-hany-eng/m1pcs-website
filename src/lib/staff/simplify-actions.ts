@@ -101,6 +101,18 @@ export async function correctPackageAction(_previous: StaffFormState, formData: 
   });
 }
 
+/** DEV test-record deletion: the owner designates (or un-designates) one order as a test order. The database refuses it unless its DEV marker is on, and for an imported historical order. */
+export async function setTestOrderAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "records.delete", formData, async ({ api }) => {
+    if (!isUuid(orderId)) return badId();
+    const isTest = field(formData, "is_test") === "yes";
+    await api.setTestOrder(orderId, isTest);
+    revalidatePath(`/admin/orders/${orderId}`);
+    return { status: "success", message: isTest ? "Marked as a test order. It can now be deleted with its financial history from the Orders page." : "No longer marked as a test order. Its financial history is protected again." };
+  });
+}
+
 export async function addCostSimpleAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const orderId = field(formData, "order_id");
   return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "finance.manage", formData, async ({ api }) => {

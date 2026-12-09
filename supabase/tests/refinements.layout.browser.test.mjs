@@ -47,6 +47,7 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`),
+    orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`),
   };
   async function draw(page, args) {

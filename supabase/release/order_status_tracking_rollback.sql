@@ -1,12 +1,13 @@
 -- PLAT-0015 rollback (an OPERATOR script, not a migration). It puts the database back exactly as it was before 20261210120000_order_status_and_tracking.sql:
 --   * restores the earlier definitions of admin.update_order_package (6 arguments), admin.order_packages, both admin.create_simple_order forms and private.record_plan_checked;
---   * drops the guard trigger on orders, admin.transition_order_override, admin.correct_package_update and private.test_deletion_enabled;
+--   * drops the guard trigger on orders, admin.transition_order_override, admin.correct_package_update, admin.set_test_order, admin.order_test_mark, private.is_test_order,
+--     private.test_deletion_enabled and private.test_order_marks (the owner's test-order designations);
 --   * drops public.order_package_events.event_kind and private.order_package_event_authors.reason;
 --   * restores the earlier customer wording of the five statuses that were re-worded.
 -- It changes NO other record: no order, payment, status history or shipment event is touched, and no official number is released (the counters never move back).
 -- Orders created while the new release was live keep the workflow they were given (version 2, with the branch of their type): rolling back does not rewrite them, and the earlier
 -- functions handle a version-2 order exactly as they did before this release.
--- It REFUSES to run while any shipment-update correction or correction reason exists, because dropping the columns would destroy that data; to discard it on purpose, read it first, then run:
+-- It REFUSES to run while any shipment-update correction, correction reason or test-order designation exists, because dropping them would destroy that data; to discard it on purpose, read it first, then run:
 --   set m1.confirm_status_tracking_rollback = 'discard-new-data';
 -- The audit entries written by the new functions (order.package_correction, order.package_guard_overridden) stay: the audit log is append-only.
 -- The DEV-only test-record marker (supabase/dev-only/test-record-deletion), if it was installed, is independent; run its uninstall script separately.
@@ -19,9 +20,10 @@ begin
   if to_regprocedure('admin.correct_package_update(uuid, text, text, text, text, text, text)') is null then
     raise exception 'the order-status-and-tracking migration is not applied: nothing to roll back' using errcode = '55000';
   end if;
-  select (select count(*) from public.order_package_events where event_kind <> 'update') + (select count(*) from private.order_package_event_authors where reason is not null) into n;
+  select (select count(*) from public.order_package_events where event_kind <> 'update') + (select count(*) from private.order_package_event_authors where reason is not null)
+         + coalesce((select count(*) from private.test_order_marks), 0) into n;
   if n > 0 and not confirmed then
-    raise exception 'the release has created % correction record(s); rolling back would destroy them. Read them first; to discard them on purpose set m1.confirm_status_tracking_rollback = ''discard-new-data'' and run this again', n using errcode = '55000';
+    raise exception 'the release has created % correction or test-order record(s); rolling back would destroy them. Read them first; to discard them on purpose set m1.confirm_status_tracking_rollback = ''discard-new-data'' and run this again', n using errcode = '55000';
   end if;
 end
 $rb$;
@@ -30,6 +32,8 @@ drop trigger if exists orders_guard_packages on public.orders;
 drop function if exists private.guard_packages_in_transit();
 drop function if exists admin.transition_order_override(uuid, text, text, text);
 drop function if exists admin.correct_package_update(uuid, text, text, text, text, text, text);
+drop function if exists admin.set_test_order(uuid, boolean);
+drop function if exists admin.order_test_mark(uuid);
 
 create or replace function admin.update_order_package(p_package_id uuid, p_tracking_number text, p_carrier text, p_status text, p_message text, p_location text)
 returns jsonb
@@ -221,7 +225,9 @@ begin
 end;
 $$;
 
+drop function if exists private.is_test_order(uuid);
 drop function if exists private.test_deletion_enabled();
+drop table if exists private.test_order_marks;
 alter table public.order_package_events drop column if exists event_kind;
 alter table private.order_package_event_authors drop column if exists reason;
 

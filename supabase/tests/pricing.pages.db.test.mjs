@@ -60,6 +60,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
+    orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
   async function render(module, args, { who = AS.olivia, permissions = ownerPerms } = {}) {

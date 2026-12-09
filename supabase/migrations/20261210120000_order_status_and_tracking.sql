@@ -6,9 +6,10 @@
 --                                  (admin.transition_order_override, audited). One package arriving never advances the order by itself.
 --   * admin.create_simple_order    a new simplified order follows the current workflow (version 2) and its branch comes from its order type: Whole PC -> the PC build steps,
 --                                  Individual component / Bundle deal -> the items-arrived steps. Existing orders are not touched.
---   * private.test_deletion_enabled / private.record_plan_checked
---                                  the administrative deletion keeps blocking orders that carry payments, unless the database itself says it is a verified DEV test database
---                                  (a table that only the DEV-only script creates). Everything else it protects is unchanged.
+--   * private.test_deletion_enabled / private.test_order_marks / private.record_plan_checked
+--                                  the administrative deletion keeps blocking orders that carry payments, unless BOTH hold: the database says it is a verified DEV test database (a
+--                                  table that only the DEV-only script creates, switched on) AND the owner has explicitly marked that one order as a test order
+--                                  (admin.set_test_order; owner only; refused unless the marker is on; never an imported historical order). Everything else it protects is unchanged.
 
 -- ---------------------------------------------------------------------------------------------------------------------------------
 -- 1. Wording
@@ -325,6 +326,86 @@ end;
 $$;
 revoke all on function private.test_deletion_enabled() from public;
 
+-- The environment marker is not enough on its own: each order that may be deleted with its financial history is designated, one by one, by the owner. The table is empty and inert
+-- everywhere the marker is absent (admin.set_test_order refuses to write without it). A row records which order (and its number, which stays reserved), who designated it and, if the
+-- designation was withdrawn, when (rows are never deleted: the history of designations stays).
+create table if not exists private.test_order_marks (
+  order_id uuid primary key,
+  order_ref text not null,
+  marked_by uuid,
+  marked_at timestamptz not null default now(),
+  removed_at timestamptz
+);
+alter table private.test_order_marks enable row level security;
+revoke all on table private.test_order_marks from public, anon, authenticated, service_role;
+
+-- true only for an order that is explicitly designated AND is not an imported historical record, in a database whose DEV marker is on
+create or replace function private.is_test_order(p_order_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select private.test_deletion_enabled()
+     and exists (select 1 from private.test_order_marks m where m.order_id = p_order_id and m.removed_at is null)
+     and exists (select 1 from public.orders o where o.id = p_order_id and o.origin <> 'historical_import')
+$$;
+revoke all on function private.is_test_order(uuid) from public;
+
+-- What the order page needs: whether the owner can designate this order (marker on, owner permission, not an imported record) and whether it is designated.
+create or replace function admin.order_test_mark(p_order_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  can_mark boolean;
+begin
+  perform private.require_permission('orders.read');
+  can_mark := private.test_deletion_enabled()
+              and private.has_permission('records.delete')
+              and exists (select 1 from public.orders o where o.id = p_order_id and o.origin <> 'historical_import');
+  return jsonb_build_object('available', can_mark, 'marked', private.is_test_order(p_order_id));
+end;
+$$;
+
+-- The owner's designation of ONE order as a test order (or its removal). Only where the DEV marker is on; never an imported historical record; audited.
+create or replace function admin.set_test_order(p_order_id uuid, p_is_test boolean)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  o public.orders%rowtype;
+begin
+  perform private.require_permission('records.delete');
+  if not private.test_deletion_enabled() then
+    raise exception 'Test orders can only be designated in the DEV test database, with the test-record marker switched on.' using errcode = '55000';
+  end if;
+  select * into o from public.orders where id = p_order_id for update;
+  if not found then
+    raise exception 'order not found' using errcode = 'P0002';
+  end if;
+  if o.origin = 'historical_import' then
+    raise exception 'An imported historical order is never designated as a test order; it keeps its own protection.' using errcode = '55000';
+  end if;
+  if coalesce(p_is_test, false) then
+    insert into private.test_order_marks (order_id, order_ref, marked_by) values (o.id, o.order_ref, (select auth.uid()))
+      on conflict (order_id) do update set marked_by = case when private.test_order_marks.removed_at is null then private.test_order_marks.marked_by else excluded.marked_by end,
+                                           marked_at = case when private.test_order_marks.removed_at is null then private.test_order_marks.marked_at else now() end, removed_at = null;
+  else
+    update private.test_order_marks set removed_at = now() where order_id = o.id and removed_at is null;
+  end if;
+  perform private.audit(case when coalesce(p_is_test, false) then 'order.test_marked' else 'order.test_unmarked' end, 'order', o.id::text, jsonb_build_object('order_ref', o.order_ref));
+  return jsonb_build_object('order_id', o.id, 'marked', coalesce(p_is_test, false));
+end;
+$$;
+
 create or replace function private.record_plan_checked(p_customers uuid[], p_orders uuid[])
 returns jsonb
 language plpgsql
@@ -346,7 +427,7 @@ begin
   v_orders := private.record_uuids(base, '{ids,orders}');
   v_users := private.record_uuids(base, '{ids,users}');
   for r in
-    select o.order_ref, o.status,
+    select o.id, o.order_ref, o.status,
            (select count(*) from public.payments p where p.order_id = o.id) as n_pay,
            (select count(*) from private.order_costs c where c.order_id = o.id) as n_cost,
            (select count(*) from private.order_cashback k where k.order_id = o.id) as n_cashback,
@@ -359,17 +440,19 @@ begin
       and (o.status = 'delivered' or exists (select 1 from public.payments p where p.order_id = o.id))
     order by o.order_ref
   loop
-    if test_mode then
-      -- A verified DEV test database: the financial history is deleted with the order, and the preview says exactly what that is.
+    if test_mode and private.is_test_order(r.id) then
+      -- A designated test order in a verified DEV test database: the financial history is deleted with the order, and the preview says exactly what that is.
       warns := warns || jsonb_build_array(jsonb_build_object('code', 'financial_history_deleted', 'order_ref', r.order_ref,
-        'message', 'Order ' || r.order_ref || ' is a test order with financial history (' || r.n_pay || ' payment entr' || case when r.n_pay = 1 then 'y' else 'ies' end || ', '
+        'message', 'Order ' || r.order_ref || ' is marked as a test order with financial history (' || r.n_pay || ' payment entr' || case when r.n_pay = 1 then 'y' else 'ies' end || ', '
                    || r.n_cost || ' cost entr' || case when r.n_cost = 1 then 'y' else 'ies' end || ', ' || r.n_cashback || ' cashback, ' || r.n_refund || ' refund' || case when r.n_refund = 1 then '' else 's' end
                    || ', ' || r.n_loyalty || ' loyalty entr' || case when r.n_loyalty = 1 then 'y' else 'ies' end || ', ' || r.n_tracking || ' tracking update' || case when r.n_tracking = 1 then '' else 's' end
-                   || '). It is deleted with them, and the totals and loyalty balances are recalculated.'));
+                   || '). It is deleted with them, and the totals and loyalty balances are recalculated. Its order number is never reused.'));
     else
       extra := extra || jsonb_build_array(jsonb_build_object('code', 'issued_financial_record', 'rows', 1,
         'message', 'Order ' || r.order_ref || case when r.n_pay > 0 then ' has recorded payments' else ' is delivered' end
-                   || ', so its financial history is kept and it cannot be deleted. Cancel it or refund it instead.'));
+                   || ', so its financial history is kept and it cannot be deleted.'
+                   || case when test_mode then ' Only an order you have marked as a test order can be deleted with its financial history: mark it on its order page first, or cancel or refund it instead.'
+                           else ' Cancel it or refund it instead.' end));
     end if;
   end loop;
   if coalesce(array_length(v_users, 1), 0) > 0 then
@@ -387,7 +470,7 @@ do $grants$
 declare
   f text;
 begin
-  foreach f in array array['admin.correct_package_update(uuid, text, text, text, text, text, text)', 'admin.transition_order_override(uuid, text, text, text)'] loop
+  foreach f in array array['admin.correct_package_update(uuid, text, text, text, text, text, text)', 'admin.transition_order_override(uuid, text, text, text)', 'admin.order_test_mark(uuid)', 'admin.set_test_order(uuid, boolean)'] loop
     execute format('revoke all on function %s from public, anon, service_role', f);
     execute format('grant execute on function %s to authenticated, m1_staff_gateway', f);
   end loop;

@@ -15,6 +15,7 @@ import {
   removeCashbackSimpleAction,
   removeCostSimpleAction,
   reversePaymentSimpleAction,
+  setTestOrderAction,
   updatePackageAction,
 } from "@/lib/staff/simplify-actions";
 import { ENTRY_TYPES, ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYMENT_METHODS, VENDORS } from "@/lib/staff/simplify";
@@ -166,6 +167,29 @@ export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackag
       </form>
       <Feedback state={addState} />
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// DEV test database only: the owner designates THIS order as a test order. Only an order designated here can be deleted with its financial history.
+// The page renders this only where the database says the designation is available (its DEV marker is on, the person is the owner, the order is not an imported historical record).
+// ---------------------------------------------------------------------------------------------------------------
+export function TestOrderToggle({ orderId, marked }: { orderId: string; marked: boolean }) {
+  const [state, action, pending] = useStaffForm(setTestOrderAction);
+  return (
+    <form action={action} noValidate className="glass glass-flat flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" data-testid="test-order-toggle" data-marked={marked ? "true" : "false"}>
+      <input type="hidden" name="order_id" value={orderId} />
+      <input type="hidden" name="is_test" value={marked ? "no" : "yes"} />
+      <p className="min-w-0 flex-1 text-xs text-text-secondary">
+        {marked ? "Test order: it can be deleted with its financial history from the Orders page." : "DEV test database. This order is not marked as a test order, so its financial history is protected."}
+      </p>
+      <Submit pending={pending} tone="glass" pendingLabel="Saving…">
+        {marked ? "Remove test mark" : "Mark as test order"}
+      </Submit>
+      <div className="basis-full empty:hidden">
+        <Feedback state={state} />
+      </div>
+    </form>
   );
 }
 

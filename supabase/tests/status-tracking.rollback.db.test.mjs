@@ -64,8 +64,11 @@ suite("the order-status-and-tracking migration can be rolled back, and the rollb
     const added = migrated.functions.map((f) => f.split(":")[0]).filter((f) => !base.functions.map((g) => g.split(":")[0]).includes(f)).sort();
     assert.deepEqual(added, [
       "admin.correct_package_update(p_package_id uuid, p_tracking_number text, p_carrier text, p_status text, p_message text, p_location text, p_reason text)",
+      "admin.order_test_mark(p_order_id uuid)",
+      "admin.set_test_order(p_order_id uuid, p_is_test boolean)",
       "admin.transition_order_override(p_order_id uuid, p_to_status text, p_reason text, p_override_reason text)",
       "private.guard_packages_in_transit()",
+      "private.is_test_order(p_order_id uuid)",
       "private.test_deletion_enabled()",
     ]);
     const r = rollback(after_);

@@ -190,6 +190,9 @@ export function staffApi(staff: VerifiedStaff) {
     transitionOrder: (orderId: string, toStatus: string, reason: string | null) => call<string>("transition_order", [orderId, toStatus, reason]),
     // Leaving Live Tracking while a package has not arrived: the owner's explicit, reasoned, audited override.
     transitionOrderOverride: (orderId: string, toStatus: string, reason: string | null, overrideReason: string) => call<string>("transition_order_override", [orderId, toStatus, reason, overrideReason]),
+    // DEV test-record deletion: is this order one the owner may designate, and is it designated (never true outside the DEV test database)
+    orderTestMark: (orderId: string) => call<{ available: boolean; marked: boolean }>("order_test_mark", [orderId]),
+    setTestOrder: (orderId: string, isTest: boolean) => call<{ order_id: string; marked: boolean }>("set_test_order", [orderId, isTest]),
     publishTracking: (orderId: string, title: string, message: string | null, statusCode: string | null) =>
       call<string>("publish_tracking_event", [orderId, title, message, statusCode]),
     // Shipment progress: where it is and when it happened. Accepted only while the order is in Live tracking (the database decides).

@@ -274,6 +274,8 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
     const J = (sql, who = AS.olivia) => JSON.parse(one(sql, who));
     const arr = (list) => `array[${list.map((i) => `'${i}'`).join(", ")}]::uuid[]`;
     const preview = (customers, orders, who = AS.olivia) => J(`select admin.records_delete_preview(${arr(customers)}, ${arr(orders)})::text;`, who);
+    const mark = (id, flag = true, who = AS.olivia) => J(`select admin.set_test_order('${id}', ${flag})::text;`, who);
+    const markState = (id, who = AS.olivia) => J(`select admin.order_test_mark('${id}')::text;`, who);
     const remove = (customers, orders, who = AS.olivia) => {
       const pv = preview(customers, orders, who);
       return one(`select admin.records_delete(${arr(customers)}, ${arr(orders)}, '${pv.fingerprint}', '${pv.confirm_phrase}')::text;`, who);
@@ -314,6 +316,10 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       assert.equal(pv.test_mode, false);
       denied(`select admin.records_delete(${arr([])}, ${arr([id])}, '${pv.fingerprint}', '${pv.confirm_phrase}');`, AS.olivia, /ERROR/);
       assert.equal(rowsOf(id).order, 1);
+      // an order cannot be designated where the DEV marker is absent, and the order page is told it is not available
+      denied(`select admin.set_test_order('${id}', true);`, AS.olivia, /only be designated in the DEV test database/);
+      assert.deepEqual(markState(id), { available: false, marked: false });
+      assert.equal(scalar("select count(*) from private.test_order_marks;"), "0");
       ids.busy = id;
     });
 
@@ -341,14 +347,68 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       scalar(DEV_ONLY("enable"));
     });
 
-    it("test mode: the preview says exactly what is deleted (payments, costs, cashback, loyalty, tracking) as a warning, and the order can be deleted", () => {
+    it("the DEV marker ALONE removes nothing: an unmarked order with payments stays protected, an order cannot be designated by anyone but the owner, and an imported historical order is never designated and is judged exactly as before", () => {
+      const pv = preview([], [ids.busy]);
+      assert.equal(pv.test_mode, true, "the marker is on");
+      assert.equal(pv.can_execute, false, "but this order is not marked as a test order");
+      const blocker = pv.blockers.find((x) => x.code === "issued_financial_record");
+      assert.ok(blocker);
+      assert.match(blocker.message, /mark it on its order page first/);
+      assert.equal(pv.warnings.filter((w) => w.code === "financial_history_deleted").length, 0);
+      denied(`select admin.records_delete(${arr([])}, ${arr([ids.busy])}, '${pv.fingerprint}', '${pv.confirm_phrase}');`, AS.olivia, /ERROR/);
+      assert.equal(rowsOf(ids.busy).order, 1);
+      // who can designate: the owner, with the second factor; not staff, not a customer, not an anonymous caller
+      assert.deepEqual(markState(ids.busy), { available: true, marked: false });
+      assert.equal(markState(ids.busy, AS.sam).available, false, "staff are not offered it");
+      denied(`select admin.set_test_order('${ids.busy}', true);`, AS.sam, /permission denied/);
+      denied(`select admin.set_test_order('${ids.busy}', true);`, AS.alice, /permission denied|ERROR/);
+      denied(`select admin.set_test_order('${ids.busy}', true);`, AS.anon, /permission denied|ERROR/);
+      denied(`select admin.set_test_order('${ids.busy}', true);`, AS.oliviaAal1, /permission denied|ERROR/);
+      assert.equal(scalar("select count(*) from private.test_order_marks;"), "0", "none of those wrote anything");
+      // an imported historical order: never designated, and with the marker on its protection is judged exactly as with the marker off
+      const hist = busyOrder(ID.custB, 90000);
+      // the fixture stands in for an imported order (the origin guard is switched off for this one fixture statement, in this disposable database)
+      one(`alter table public.orders disable trigger orders_guard_origin; select private.set_write_ctx(true); update public.orders set origin = 'historical_import', placed_via = 'whatsapp', completed_at = coalesce(completed_at, now()) where id = '${hist}'; alter table public.orders enable trigger orders_guard_origin;`, AS.superuser);
+      assert.equal(markState(hist).available, false);
+      denied(`select admin.set_test_order('${hist}', true);`, AS.olivia, /imported historical order is never designated/);
+      const judged = () => { const p = preview([], [hist]); return JSON.stringify([p.can_execute, p.blockers, p.needs_ack]); };
+      const withMarkerOn = judged();
+      scalar(DEV_ONLY("disable"));
+      const withMarkerOff = judged();
+      scalar(DEV_ONLY("enable"));
+      assert.equal(withMarkerOn, withMarkerOff, "the marker changes nothing for a historical order");
+      assert.equal(scalar("select count(*) from private.test_order_marks;"), "0");
+      ids.hist = hist;
+    });
+
+    it("the owner designates one order: the preview then says exactly what is deleted (payments, costs, cashback, loyalty, tracking) as a warning; the designation is audited and can be removed", () => {
+      const audits = Number(scalar("select count(*) from private.audit_log where action in ('order.test_marked', 'order.test_unmarked');"));
+      assert.deepEqual(mark(ids.busy), { order_id: ids.busy, marked: true });
+      assert.deepEqual(markState(ids.busy), { available: true, marked: true });
       const pv = preview([], [ids.busy]);
       assert.equal(pv.test_mode, true);
       assert.equal(pv.can_execute, true, JSON.stringify(pv.blockers));
       const warning = pv.warnings.find((w) => w.code === "financial_history_deleted");
       assert.ok(warning, "the financial history is named");
-      assert.match(warning.message, /payment entr.*cost entr.*cashback.*refund.*loyalty entr.*tracking update/);
+      assert.match(warning.message, /marked as a test order.*payment entr.*cost entr.*cashback.*refund.*loyalty entr.*tracking update.*never reused/);
       assert.equal(pv.needs_ack, false);
+      // removing the mark brings the protection back; marking again is harmless
+      mark(ids.busy, false);
+      assert.equal(preview([], [ids.busy]).can_execute, false);
+      mark(ids.busy, true);
+      mark(ids.busy, true);
+      assert.equal(scalar(`select count(*) from private.test_order_marks where order_id = '${ids.busy}' and removed_at is null;`), "1", "one live designation; the history is kept, nothing is deleted");
+      assert.equal(Number(scalar("select count(*) from private.audit_log where action in ('order.test_marked', 'order.test_unmarked');")), audits + 4, "every designation and removal is audited");
+    });
+
+    it("a selection is judged order by order: one marked and one unmarked order together are blocked as a whole, and nothing changes", () => {
+      const other = busyOrder(ID.custB, 110000);
+      const pv = preview([], [ids.busy, other]);
+      assert.equal(pv.can_execute, false);
+      assert.equal(pv.blockers.filter((x) => x.code === "issued_financial_record").length, 1, "only the unmarked order blocks");
+      assert.ok(pv.warnings.some((w) => w.code === "financial_history_deleted"));
+      assert.equal(rowsOf(ids.busy).order + rowsOf(other).order, 2);
+      ids.unmarked = other;
     });
 
     it("an order-only deletion removes the order with ALL its records in one transaction, keeps the customer, recalculates the loyalty balance, and never frees the official number", () => {
@@ -383,6 +443,9 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       const revenue = () => Number(scalar(`select coalesce(sum(total_minor), 0) from public.orders where customer_id='${ID.custB}' and status <> 'cancelled';`));
       const others = revenue() - (200000 + 300000 + 70000);
       assert.ok(others >= 0, "the fixtures' own orders of this customer are counted too");
+      assert.equal(preview([], [a, c]).can_execute, false, "unmarked, they are protected");
+      mark(a);
+      mark(c);
       const pv = preview([], [a, c]);
       assert.equal(pv.can_execute, true, JSON.stringify(pv.blockers));
       assert.equal(pv.warnings.filter((w) => w.code === "financial_history_deleted").length, 2, "each order's financial history is named");
@@ -395,6 +458,7 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
 
     it("a stale or wrong confirmation changes nothing, and a staff member without the owner permission cannot preview or delete", () => {
       const id = busyOrder(ID.custB, 120000);
+      mark(id);
       const pv = preview([], [id]);
       denied(`select admin.records_delete(${arr([])}, ${arr([id])}, '${"0".repeat(32)}', '${pv.confirm_phrase}');`, AS.olivia, /ERROR/);
       denied(`select admin.records_delete(${arr([])}, ${arr([id])}, '${pv.fingerprint}', 'wrong');`, AS.olivia, /ERROR/);
@@ -409,6 +473,8 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       one(`insert into public.customers (id, full_name, phone, email, source) values ('${customer}', 'Delete Me Test', '+97455550123', 'delete.me@example.test', 'website');`, AS.superuser);
       const o1 = busyOrder(customer, 150000);
       const o2 = create("component", "Second order", 1, 60000, customer);
+      assert.equal(preview([customer], []).can_execute, false, "the customer's order with payments is not marked, so the customer cannot be deleted either");
+      mark(o1);
       const pv = preview([customer], []);
       assert.equal(pv.can_execute, true, JSON.stringify(pv.blockers));
       const listed = JSON.stringify(pv);
@@ -426,14 +492,17 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       assert.deepEqual([rowsOf(o1).order, rowsOf(o2).order], [0, 0]);
     });
 
-    it("switched off again the protection is back, and uninstalled the database is exactly as every other database", () => {
+    it("a designation alone is not enough either: with the marker switched off a marked order is protected again, and uninstalled the database is exactly as every other database", () => {
+      assert.equal(scalar(`select count(*) from private.test_order_marks where order_id = '${ids.last}' and removed_at is null;`), "1", "it is still designated");
       scalar(DEV_ONLY("disable"));
       const pv = preview([], [ids.last]);
       assert.equal(pv.can_execute, false);
       assert.ok(pv.blockers.some((x) => x.code === "issued_financial_record"));
+      assert.equal(scalar(`select private.is_test_order('${ids.last}');`), "f");
       scalar(DEV_ONLY("uninstall"));
       assert.equal(scalar("select to_regclass('private.test_data_environment') is null;"), "t");
       assert.equal(preview([], [ids.last]).can_execute, false);
+      denied(`select admin.set_test_order('${ids.last}', false);`, AS.olivia, /only be designated in the DEV test database/);
     });
   });
 });

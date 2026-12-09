@@ -13,7 +13,7 @@ import {
 } from "@/components/admin/forms";
 import { CompletionBanner } from "@/components/admin/finance";
 import { CostsPanel, OrderSummaryCards, PaymentsPanel } from "@/components/admin/order-sections";
-import { MoneySections, PackageUpdateCompactForm } from "@/components/admin/simple-forms";
+import { MoneySections, PackageUpdateCompactForm, TestOrderToggle } from "@/components/admin/simple-forms";
 import { orderTypeLabel } from "@/lib/staff/simplify";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
 import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
@@ -55,13 +55,16 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   ]);
   const historical = origin.ok && origin.value.origin === "historical_import";
   // Packages (one tracking record each), the vendor of each cost, and the PayLater approvals (not money received). A failure of any never hides the order.
-  const [packagesResult, vendorsResult, payLaterResult, cashbackResult] = await Promise.all([
+  const [packagesResult, vendorsResult, payLaterResult, cashbackResult, testMarkResult] = await Promise.all([
     historical ? null : settle(() => api.orderPackages(id)),
     can("finance.read") ? settle(() => api.orderCostVendors(id)) : null,
     can("payments.read") ? settle(() => api.orderPayLater(id)) : null,
     // Cashback received (a separate credit that nets into the direct costs). A failure never hides the order; the costs then show without it.
     can("finance.read") ? settle(() => api.orderCashback(id)) : null,
+    // DEV test database only: whether the owner can designate this order as a test order (the database answers false everywhere else)
+    can("records.delete") ? settle(() => api.orderTestMark(id)) : null,
   ]);
+  const testMark = testMarkResult?.ok ? testMarkResult.value : null;
   const packages = packagesResult?.ok ? packagesResult.value.packages : [];
   const vendors = vendorsResult?.ok ? vendorsResult.value : {};
   const payLater = payLaterResult?.ok ? payLaterResult.value : [];
@@ -154,6 +157,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {historical ? <Badge tone="neutral">Historical WhatsApp order</Badge> : null}
+          {testMark?.marked ? <Badge tone="paused">Test order</Badge> : null}
           <StatusBadge code={order.status} label={order.status_label} />
           {refunds?.ok ? <OrderRefundBadge status={refunds.value.eligibility.refund_status} /> : null}
           {refunds?.ok && can("refunds.manage") && refunds.value.eligibility.eligible ? (
@@ -180,6 +184,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           </div>
         ) : null}
       </section>
+
+      {testMark?.available ? <TestOrderToggle orderId={order.id} marked={testMark.marked} /> : null}
 
       {historical ? null : (
         <OrderSummaryCards order={order} costs={costs?.ok ? costs.value : null} cashback={cashback} refundedMinor={refundedMinor} recoveredMinor={recovered} payLaterMinor={payLater.reduce((n, l) => n + l.amount_minor, 0)} />

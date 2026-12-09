@@ -219,6 +219,9 @@ const CALLS = {
   update_order_package_located: "select admin.update_order_package($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text) as r",
   correct_package_update: "select admin.correct_package_update($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text) as r",
   transition_order_override: "select admin.transition_order_override($1::uuid, $2::text, $3::text, $4::text)::text as r",
+  // DEV test-record deletion: whether the owner can designate this order, and the designation itself (the database refuses both unless its DEV marker is on)
+  order_test_mark: "select admin.order_test_mark($1::uuid) as r",
+  set_test_order: "select admin.set_test_order($1::uuid, $2::boolean) as r",
   order_cashback: "select admin.order_cashback($1::uuid) as r",
   add_order_cashback: "with c as materialized (select admin.add_order_cashback($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   void_order_cashback: "select admin.void_order_cashback($1::uuid, $2::integer, $3::text) as r",
@@ -242,7 +245,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
-  "correct_package_update", "transition_order_override",
+  "correct_package_update", "transition_order_override", "set_test_order",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
