@@ -13,16 +13,19 @@ import {
 } from "@/components/admin/forms";
 import { CompletionBanner } from "@/components/admin/finance";
 import { CostsPanel, OrderSummaryCards, PaymentsPanel } from "@/components/admin/order-sections";
-import { MoneySections, PackageTracker } from "@/components/admin/simple-forms";
+import { MoneySections, PackageUpdateCompactForm } from "@/components/admin/simple-forms";
 import { orderTypeLabel } from "@/lib/staff/simplify";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
 import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
 import { AssignReferenceForm } from "@/components/admin/reference-form";
 import { Notice } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
+import { PackageTimelines } from "@/components/workflow/PackageTimelines";
 import { fulfillmentLabel } from "@/lib/workflow/labels";
 import { orderStatement } from "@/lib/platform/pricing";
-import { buildWorkflowTimeline } from "@/lib/workflow/timeline";
+import { buildPackageNodes, buildWorkflowTimeline, type PackageInput } from "@/lib/workflow/timeline";
+import { UNSTAGED_STATUSES } from "@/lib/workflow/journey";
+import { packageStatusLabel } from "@/lib/platform/packages";
 import { formatDay, formatWhen, percentLabel } from "@/lib/staff/format";
 import { StaffOperationError } from "@/lib/staff/gateway";
 import { isUuid } from "@/lib/staff/validation";
@@ -71,8 +74,18 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const statement = orderStatement(order);
   // The staff dashboard and the customer tracker draw the SAME model (src/lib/workflow/timeline.ts) from the same stage data.
   // An earlier database that has not been given the stage data yet returns no stages: the page then shows the flat list it always did.
-  const stages = order.stages ?? [];
+  // The journey of the current workflow starts at "Awaiting deposit": the "Order received" status before it is a state, not a step (the same rule as the customer's page).
+  const stages = (order.stages ?? []).filter((stage) => !((order.workflow_version ?? 1) >= 2 && UNSTAGED_STATUSES.includes(stage.code)));
   const onCurrentWorkflow = (order.workflow_version ?? 1) >= 2 && stages.length > 0;
+  // The packages' own shipment events, worded for the timeline. They are nested in the Live Tracking stage of an order on the current workflow.
+  const packageInputs: PackageInput[] = packages.map((p) => ({
+    id: p.id,
+    position: p.position,
+    trackingNumber: p.tracking_number,
+    carrier: p.carrier,
+    statusLabel: packageStatusLabel(p.status),
+    events: p.events.map((e) => ({ id: e.id, title: packageStatusLabel(e.status), message: e.message, location: e.location, created_at: e.created_at, kind: e.kind, by: e.by })),
+  }));
   const timeline = stages.length > 0
     ? buildWorkflowTimeline({
         stages,
@@ -80,12 +93,38 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         stoppedAt: order.held_from ?? null,
         events: order.tracking,
         includeRetracted: true,
+        packages: onCurrentWorkflow ? packageInputs : [],
       })
     : null;
+  const packageChoices = packages.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.tracking_number, carrier: p.carrier, status: p.status }));
+  const notArrived = packages.filter((p) => !["arrived_in_qatar", "out_for_delivery", "delivered"].includes(p.status)).length;
   const phase = order.tracking_phase ?? null;
   const type = order.fulfillment_type ?? null;
   const correctable = order.tracking.filter((event) => !event.retracted && event.event_kind !== "correction").map((event) => ({ id: event.id, title: event.title }));
-  const trackingFooter = !onCurrentWorkflow ? null : phase === "live" ? (
+  const canPublish = can("tracking.publish");
+  // The shipment-update form of an order that has packages: while the order is in Live Tracking it adds an event to the chosen package and never changes the order's status.
+  const packageFooter = packages.length === 0 ? null : phase === "live" || phase === null ? (
+    order.status === "cancelled" ? (
+      <p className="text-sm text-text-muted" data-testid="tracking-closed">This order was cancelled. No further tracking updates can be added.</p>
+    ) : canPublish ? (
+      <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="live" canAddPackage />
+    ) : (
+      <p className="text-sm text-text-muted">Your role cannot publish tracking updates.</p>
+    )
+  ) : phase === "not_started" ? (
+    <p className="text-sm text-text-muted" data-testid="tracking-closed">Tracking updates open when the order reaches Live Tracking. None can be added before then.</p>
+  ) : phase === "cancelled" ? (
+    <p className="text-sm text-text-muted" data-testid="tracking-closed">This order was cancelled. No further tracking updates can be added.</p>
+  ) : (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-text-muted" data-testid="tracking-closed">
+        {phase === "paused" ? "This order is on hold, so tracking updates wait until it returns to Live Tracking. " : "Live Tracking has ended for this order, so its shipment history is read-only. "}
+        Adding to it now is a correction, made by the owner with a reason.
+      </p>
+      {can("tracking.correct") ? <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="correction" canAddPackage={false} /> : null}
+    </div>
+  );
+  const trackingFooter = packages.length > 0 ? packageFooter : !onCurrentWorkflow ? null : phase === "live" ? (
     can("tracking.publish") ? <TrackingForm orderId={order.id} /> : <p className="text-sm text-text-muted">Your role cannot publish tracking updates.</p>
   ) : phase === "not_started" ? (
     <p className="text-sm text-text-muted" data-testid="tracking-closed">Tracking updates open when the order reaches Live tracking. None can be published before then.</p>
@@ -137,7 +176,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         </div>
         {canTransition ? (
           <div className="min-w-0" data-testid="status-actions">
-            <TransitionForm orderId={order.id} next={order.next_statuses} />
+            <TransitionForm orderId={order.id} next={order.next_statuses} packageGuard={onCurrentWorkflow && order.status === "live_tracking" && packages.length > 0 ? { notArrived, canOverride: can("tracking.correct") } : null} />
           </div>
         ) : null}
       </section>
@@ -148,14 +187,14 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       {costs && !costs.ok ? <Notice tone="error">{costs.error} The order costs could not be loaded. Nothing was changed.</Notice> : null}
 
       {historical ? null : (
-        <Section title="Package tracking">
-          {packages.length > 0 ? (
-            <PackageTracker orderId={order.id} packages={packages} canUpdate={can("tracking.publish")} locked={order.status === "cancelled"} />
-          ) : timeline ? (
+        <Section title={onCurrentWorkflow ? "Order progress" : "Package tracking"} aside={onCurrentWorkflow || packages.length > 0 ? undefined : <Badge tone="paused">Earlier workflow</Badge>}>
+          {timeline && (onCurrentWorkflow || packages.length === 0) ? (
             <div className="flex flex-col gap-5" data-testid="legacy-tracking">
-              <p className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
-                Package 1 of 1 · the order&apos;s earlier tracking, as it was recorded. {onCurrentWorkflow ? null : <Badge tone="paused">Earlier workflow</Badge>}
-              </p>
+              {packages.length === 0 ? (
+                <p className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+                  Package 1 of 1 · the order&apos;s earlier tracking, as it was recorded. {onCurrentWorkflow ? null : <Badge tone="paused">Earlier workflow</Badge>}
+                </p>
+              ) : null}
               <WorkflowTimeline
                 timeline={timeline}
                 formatTime={formatWhen}
@@ -202,6 +241,11 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
                   ) : null}
                 </div>
               )}
+            </div>
+          ) : packages.length > 0 ? (
+            <div className="flex flex-col gap-4" data-testid="package-tracking">
+              <PackageTimelines packages={packageInputs.map(buildPackageNodes)} formatTime={formatWhen} audience="staff" />
+              <div className="border-t border-border pt-4">{packageFooter}</div>
             </div>
           ) : (
             <p className="text-sm text-text-muted">No tracking has been recorded for this order.</p>

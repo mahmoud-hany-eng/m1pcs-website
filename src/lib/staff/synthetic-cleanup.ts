@@ -174,6 +174,8 @@ export interface CleanupPreview {
     customers_total?: number;
   };
   warnings?: CleanupWarning[];
+  /** True in a verified DEV test database, where an order with financial history may be deleted with it. */
+  test_mode?: boolean;
   imports?: CleanupImportEffect[];
   customers: CleanupCustomerLine[];
   customers_deleted?: number;

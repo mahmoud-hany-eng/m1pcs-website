@@ -40,3 +40,16 @@ functions without touching the original five staff functions. Nothing is dropped
 ## refund-recovery/
 
 `rollback.sql` withdraws the PLAT-0011 **cost-recovery** release (`20261202120000_refund_recovery_schema.sql` and `20261202120100_refund_recovery_functions.sql`) from a database that has not used it: it refuses, changing nothing, if any recovered cost, recovery event, import-row decision, verification or recovery key exists, or if the cleanup marker is enabled; otherwise it puts every function the release replaced back to the earlier definition, drops what the release added, and narrows the three constraints. It is a plain script for the operator, run by hand in one transaction; it is **not** a migration. `supabase/tests/refunds.recovery.rollback.db.test.mjs` rehearses it on PostgreSQL: afterwards the catalogue (functions and their privileges, constraints, columns, triggers, tables, indexes) is identical to the database before the release, and the pair applies again.
+
+## test-record-deletion/ (PLAT-0015)
+
+Lets the owner delete a **test order that carries payments, costs, cashback, refunds, loyalty entries and tracking history** (and a test customer with their orders) through the existing delete icons on the Customers and Orders pages, in one transaction, with the impact shown in an optional expandable section. It does not add a second deletion system: the order migration `20261210120000_order_status_and_tracking.sql` only teaches the existing dependency check (`private.record_plan_checked`) to report those records as *warnings* instead of *blockers* **when this marker says the database is the verified DEV test database**. Without the marker (operations, production, a fresh clone) the check is exactly what it was.
+
+| File | What it does | Changes data? |
+| --- | --- | --- |
+| `install.sql` | needs the attestation `set_config('m1.install_test_record_deletion', 'this-is-the-synthetic-dev-database', true)` in the same transaction **and** the DEV-only synthetic-cleanup marker table; creates `private.test_data_environment` with one row, **disabled** | no record is touched |
+| `enable.sql` | one row: switches test-record deletion ON | no |
+| `disable.sql` | one row: switches it OFF (the deletion protects financial records again) | no |
+| `uninstall.sql` | drops the marker table | no |
+
+Nothing is deleted by these scripts; the owner deletes records herself or himself through the interface, with the second factor, and every deletion is audited. A registered (signed-in) customer account stays protected, and issued reference numbers are never reused.

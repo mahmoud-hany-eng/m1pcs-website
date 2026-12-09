@@ -188,6 +188,8 @@ export function staffApi(staff: VerifiedStaff) {
     similarOrders: (customerId: string, items: readonly NewOrderItem[], idempotencyKey: string) =>
       call<SimilarOrder[]>("similar_orders", [customerId, JSON.stringify(items), idempotencyKey]),
     transitionOrder: (orderId: string, toStatus: string, reason: string | null) => call<string>("transition_order", [orderId, toStatus, reason]),
+    // Leaving Live Tracking while a package has not arrived: the owner's explicit, reasoned, audited override.
+    transitionOrderOverride: (orderId: string, toStatus: string, reason: string | null, overrideReason: string) => call<string>("transition_order_override", [orderId, toStatus, reason, overrideReason]),
     publishTracking: (orderId: string, title: string, message: string | null, statusCode: string | null) =>
       call<string>("publish_tracking_event", [orderId, title, message, statusCode]),
     // Shipment progress: where it is and when it happened. Accepted only while the order is in Live tracking (the database decides).
@@ -236,6 +238,9 @@ export function staffApi(staff: VerifiedStaff) {
     addOrderPackage: (orderId: string) => call<{ package_id: string; position: number }>("add_order_package", [orderId]),
     updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null = null) =>
       call<{ package_id: string; changed: boolean }>("update_order_package_located", [packageId, trackingNumber, carrier, status, message, location]),
+    // After Live Tracking an entry in a package's shipment history is a correction: owner only, with a reason, audited.
+    correctPackageUpdate: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null, reason: string) =>
+      call<{ package_id: string; event_id: string }>("correct_package_update", [packageId, trackingNumber, carrier, status, message, location, reason]),
     orderPackages: (orderId: string) => call<OrderPackagesView>("order_packages", [orderId]),
     addOrderCostSimple: async (orderId: string, entryId: string, vendor: string, description: string, amountMinor: number): Promise<KeyedResult> => {
       const { value, replayed } = await staffCallMeta<string>(staff, "add_order_cost_simple", [orderId, entryId, vendor, description, amountMinor]);

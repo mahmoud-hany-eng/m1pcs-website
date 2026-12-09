@@ -9,6 +9,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   addCostSimpleAction,
   addPackageAction,
+  correctPackageAction,
   addPaymentSimpleAction,
   createSimpleOrderAction,
   removeCashbackSimpleAction,
@@ -16,10 +17,7 @@ import {
   reversePaymentSimpleAction,
   updatePackageAction,
 } from "@/lib/staff/simplify-actions";
-import { ENTRY_TYPES, ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYMENT_METHODS, VENDORS, packageStatusLabel } from "@/lib/staff/simplify";
-import { PackageRoute } from "@/components/account/PackageRoute";
-import { formatWhen } from "@/lib/staff/format";
-import type { OrderPackage } from "@/lib/staff/types";
+import { ENTRY_TYPES, ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYMENT_METHODS, VENDORS } from "@/lib/staff/simplify";
 import { parseQarToMinor } from "@/lib/platform/money";
 import { derivePricingView, EMPTY_PRICING_FORM, type PricingContextView, type PricingFormState } from "@/lib/staff/pricing-form";
 import { Feedback, Field, Input, PricingRewardsSection, Select, Submit, errorOf, useStaffForm } from "./forms";
@@ -88,110 +86,86 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pric
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Packages: "Package 2 of 3", the latest update by default, the whole history only when asked for.
+// Tracking updates (inside the Live Tracking stage): ONE compact form for the whole order. Choose the package, enter what the supplier or carrier reported, add it.
+// It never changes the order's status: the order stays in Live Tracking while its packages receive as many updates as they need.
 // ---------------------------------------------------------------------------------------------------------------
-export function PackageTracker({ orderId, packages, canUpdate, locked }: { orderId: string; packages: OrderPackage[]; canUpdate: boolean; locked: boolean }) {
-  const [selected, setSelected] = useState(0);
-  const [editing, setEditing] = useState(false);
-  const [addState, addAction, addPending] = useStaffForm(addPackageAction);
-  const current = packages[Math.min(selected, packages.length - 1)];
-  const pick = (i: number) => {
-    setSelected(i);
-    setEditing(false);
-  };
-  return (
-    <div className="flex flex-col gap-4" data-testid="package-tracker">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Packages" className="flex flex-wrap gap-2">
-          {packages.map((p, i) => (
-            <button
-              key={p.id}
-              type="button"
-              role="tab"
-              aria-selected={i === selected}
-              onClick={() => pick(i)}
-              className={`inline-flex min-h-[2.25rem] items-center rounded-full px-3.5 text-xs font-semibold ${i === selected ? "btn-red" : "btn-glass"}`}
-              data-testid={`package-tab-${p.position}`}
-            >
-              Package {p.position} of {packages.length}
-            </button>
-          ))}
-        </div>
-        {canUpdate && !locked ? (
-          <form action={addAction}>
-            <input type="hidden" name="order_id" value={orderId} />
-            <button type="submit" disabled={addPending} className="btn-glass inline-flex min-h-[2.25rem] items-center rounded-full px-3.5 text-xs font-semibold" data-testid="add-package">
-              {addPending ? "Adding…" : "Add a package"}
-            </button>
-          </form>
-        ) : null}
-      </div>
-      <Feedback state={addState} />
-      {current ? (
-        <div className="rounded-glass-sm border border-border bg-white/[0.025] p-4" data-testid="package-panel" data-package={current.position}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">
-              Package {current.position} of {packages.length}
-            </p>
-            {canUpdate && !locked ? (
-              <button type="button" onClick={() => setEditing((v) => !v)} className="btn-glass inline-flex min-h-[2.25rem] items-center rounded-full px-3.5 text-xs font-semibold" aria-expanded={editing} data-testid="update-package">
-                {editing ? "Close" : "Update this package"}
-              </button>
-            ) : null}
-          </div>
-          {/* the route of THIS package only: its own status and its own events */}
-          <PackageRoute key={current.id} pack={current} formatTime={formatWhen} audience="staff">
-            {editing && canUpdate ? <PackageUpdateForm key={current.id} orderId={orderId} pack={current} onDone={() => setEditing(false)} /> : null}
-          </PackageRoute>
-        </div>
-      ) : (
-        <p className="text-sm text-text-muted">This order has no package yet.</p>
-      )}
-    </div>
-  );
+export interface PackageChoice {
+  id: string;
+  position: number;
+  trackingNumber: string | null;
+  carrier: string | null;
+  status: string;
 }
 
-function PackageUpdateForm({ orderId, pack, onDone }: { orderId: string; pack: OrderPackage; onDone: () => void }) {
-  const [state, action, pending] = useStaffForm(updatePackageAction);
-  const done = useRef<unknown>(null);
-  if (state.status === "success" && done.current !== state) {
-    done.current = state;
-    queueMicrotask(onDone);
+export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackage }: { orderId: string; packages: PackageChoice[]; mode: "live" | "correction"; canAddPackage: boolean }) {
+  const correction = mode === "correction";
+  const [state, action, pending] = useStaffForm(correction ? correctPackageAction : updatePackageAction);
+  const [addState, addAction, addPending] = useStaffForm(addPackageAction);
+  const [selected, setSelected] = useState(packages[0]?.id ?? "");
+  // after a saved update the description, the place and the reason are cleared (a new form), while the package stays chosen
+  const [saved, setSaved] = useState(0);
+  const seen = useRef<unknown>(null);
+  if (state.status === "success" && seen.current !== state) {
+    seen.current = state;
+    queueMicrotask(() => setSaved((n) => n + 1));
   }
+  const current = packages.find((p) => p.id === selected) ?? packages[0];
+  if (!current) return <p className="text-sm text-text-muted">This order has no package yet.</p>;
   return (
-    <form action={action} noValidate className="mt-4 flex flex-col gap-3 border-t border-border pt-4" data-testid="package-update-form">
-      <input type="hidden" name="order_id" value={orderId} />
-      <input type="hidden" name="package_id" value={pack.id} />
-      <Feedback state={state} />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field id={`pk-number-${pack.id}`} label="Tracking number" error={errorOf(state, "tracking_number")}>
-          <Input state={state} id={`pk-number-${pack.id}`} name="tracking_number" defaultValue={pack.tracking_number ?? ""} maxLength={80} autoComplete="off" />
-        </Field>
-        <Field id={`pk-carrier-${pack.id}`} label="Carrier or tracking link" error={errorOf(state, "carrier")}>
-          <Input state={state} id={`pk-carrier-${pack.id}`} name="carrier" defaultValue={pack.carrier ?? ""} maxLength={200} autoComplete="off" />
-        </Field>
-        <Field id={`pk-status-${pack.id}`} label="Status" error={errorOf(state, "status")}>
-          <Select state={state} id={`pk-status-${pack.id}`} name="status" defaultValue={pack.status}>
-            {PACKAGE_STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field id={`pk-loc-${pack.id}`} label="Location (optional)" error={errorOf(state, "location")}>
-          <Input state={state} id={`pk-loc-${pack.id}`} name="location" maxLength={120} autoComplete="off" placeholder="For example Doha, Hamad Airport" />
-        </Field>
-        <Field id={`pk-msg-${pack.id}`} label="Update (optional)" error={errorOf(state, "message")}>
-          <Input state={state} id={`pk-msg-${pack.id}`} name="message" maxLength={500} autoComplete="off" />
-        </Field>
-      </div>
-      <div>
-        <Submit pending={pending} pendingLabel="Saving…">
-          Save update
-        </Submit>
-      </div>
-    </form>
+    <div className="flex flex-col gap-3" data-testid={correction ? "package-correction-form-wrap" : "package-update-form-wrap"}>
+      <form action={action} noValidate className="flex flex-col gap-3" data-testid={correction ? "package-correction-form" : "package-update-form"} key={`${current.id}-${saved}`}>
+        <input type="hidden" name="order_id" value={orderId} />
+        <Feedback state={state} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field id="pu-package" label="Package" error={errorOf(state, "package_id")}>
+            <Select state={state} id="pu-package" name="package_id" value={current.id} onChange={(e) => setSelected(e.target.value)}>
+              {packages.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Package {p.position} of {packages.length}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field id="pu-status" label="Package status" hint="Keeps the current status unless you change it." error={errorOf(state, "status")}>
+            <Select state={state} id="pu-status" name="status" defaultValue={current.status}>
+              {PACKAGE_STATUSES.map((st) => (
+                <option key={st.value} value={st.value}>
+                  {st.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field id="pu-number" label="Tracking number" error={errorOf(state, "tracking_number")}>
+            <Input state={state} id="pu-number" name="tracking_number" defaultValue={current.trackingNumber ?? ""} maxLength={80} autoComplete="off" />
+          </Field>
+          <Field id="pu-carrier" label="Carrier or tracking link" error={errorOf(state, "carrier")}>
+            <Input state={state} id="pu-carrier" name="carrier" defaultValue={current.carrier ?? ""} maxLength={200} autoComplete="off" />
+          </Field>
+          <Field id="pu-location" label="Location" error={errorOf(state, "location")}>
+            <Input state={state} id="pu-location" name="location" maxLength={120} autoComplete="off" placeholder="For example Miami, USA" />
+          </Field>
+          <Field id="pu-message" label="Tracking update" error={errorOf(state, "message")}>
+            <Input state={state} id="pu-message" name="message" maxLength={500} autoComplete="off" placeholder="What the carrier reported" />
+          </Field>
+        </div>
+        {correction ? (
+          <Field id="pu-reason" label="Reason for the correction" hint="Kept in the audit trail; the customer sees only that it is a correction." error={errorOf(state, "reason")}>
+            <Input state={state} id="pu-reason" name="reason" maxLength={500} autoComplete="off" />
+          </Field>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <Submit pending={pending} pendingLabel="Saving…">
+            {correction ? "Add correction" : "Add tracking update"}
+          </Submit>
+          {canAddPackage ? (
+            <button type="submit" formAction={addAction} formNoValidate disabled={addPending} className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-sm font-semibold" data-testid="add-package">
+              {addPending ? "Adding…" : "Add a package"}
+            </button>
+          ) : null}
+        </div>
+      </form>
+      <Feedback state={addState} />
+    </div>
   );
 }
 

@@ -79,10 +79,16 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
     await vis(page, `${kind}-select-button`).click();
     await vis(page, `${kind}-selection-bar`).waitFor();
   }
-  async function openDialogFor(page, kind, id) {
+  /** The headline says what goes; the money, the profiles and the table-by-table list are one optional, collapsed section that a person can open. */
+  async function expandImpact(page) {
+    const section = vis(page, "impact-details");
+    if (!(await section.evaluate((d) => d.open))) await vis(page, "impact-details-toggle").click();
+  }
+  async function openDialogFor(page, kind, id, { expand = true } = {}) {
     await page.locator(`${T(`${kind}-delete-row`)}[data-id="${id}"]:visible`).click();
     await vis(page, "delete-dialog").waitFor();
     await vis(page, "selection-impact").waitFor({ timeout: 20_000 });
+    if (expand) await expandImpact(page);
   }
   const DEL = "Delete";
   const del = (page) => page.getByRole("button", { name: DEL, exact: true });
@@ -296,9 +302,13 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
   describe("deleting one record: nothing happens until Delete is pressed (no sentence is typed)", () => {
     it("the delete icon opens a dialog that first shows what would be deleted (money, points, who stays); Escape and Cancel delete nothing", async () => {
       const { page, context, errors } = await open("/admin/orders?size=25");
-      await openDialogFor(page, "orders", made.a);
+      await openDialogFor(page, "orders", made.a, { expand: false });
       const impact = vis(page, "selection-impact");
       assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete order \d/);
+      assert.match(await vis(page, "selection-headline").innerText(), /\S/, "the headline says what goes");
+      assert.equal(await vis(page, "impact-details").evaluate((d) => d.open), false, "the detailed impact is optional and starts collapsed");
+      assert.equal(await page.locator(T("delete-phrase")).count(), 0, "no sentence to type");
+      await expandImpact(page);
       assert.equal((await impact.locator(T("impact-orders")).innerText()).replace(/\s+/g, " "), "Orders 1");
       assert.match(await impact.locator(T("impact-payments")).innerText(), /QAR 450\.00/, "the deposit that would be deleted with the order");
       assert.match(await impact.locator(T("impact-customers-kept")).innerText(), /Customer profiles that stay[\s\S]*\b1\b/i, "the profile stays");
@@ -386,6 +396,7 @@ suite("Select and Delete on the Customers and Orders pages, in a real browser", 
       const others = count(`select count(*) from public.orders where id <> all(array['${made.a}','${made.d}']::uuid[])`);
       await vis(page, "delete-selected").click();
       await vis(page, "selection-impact").waitFor({ timeout: 20_000 });
+      await expandImpact(page);
       assert.match(await vis(page, "delete-dialog").locator("h2").innerText(), /^Delete 2 orders\?/);
       assert.equal(await page.locator(T("delete-phrase")).count(), 0, "no sentence to type for a bulk deletion either");
       assert.match(await vis(page, "impact-payments").innerText(), /QAR 450\.00/, "the payments of the selected orders, counted once");

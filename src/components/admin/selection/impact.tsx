@@ -66,6 +66,10 @@ export function SelectionImpact({ preview }: { preview: CleanupPreview }) {
         {withCustomer > 0 && ticked === 0 ? <> (all of them belong to the selected customers and go with them)</> : null}.
       </p>
 
+      {/* The money, the profiles, the orders and the table-by-table list are one optional section: the headline above says what goes, this says everything. */}
+      <details className="rounded-glass-sm border border-border bg-white/[0.02] px-3 py-2" data-testid="impact-details">
+        <summary className="cursor-pointer text-sm font-semibold text-white/90" data-testid="impact-details-toggle">Show the full impact</summary>
+        <div className="mt-3 flex flex-col gap-4">
       <dl className="rounded-glass-sm border border-border bg-white/[0.03]">
         <Line label="Orders" value={n(preview.orders_total)} testId="impact-orders" />
         <Line label="Customer profiles deleted" value={n(deleted.length)} testId="impact-customers-deleted" />
@@ -168,8 +172,11 @@ export function SelectionImpact({ preview }: { preview: CleanupPreview }) {
         </ul>
       </details>
 
+        </div>
+      </details>
+
       <p className="text-xs text-text-muted" data-testid="impact-note">
-        This is a permanent deletion of synthetic test data. It is not a cancellation, a refund or a correction, and it cannot be undone from this website. Earlier audit entries are kept; one new entry
+        This is a permanent deletion of test data. It is not a cancellation, a refund or a correction, and it cannot be undone from this website. Earlier audit entries are kept; one new entry
         records what was deleted (identifiers and counts only). Every other customer, order, payment, loyalty entry and balance is left exactly as it is.
       </p>
     </div>

@@ -28,6 +28,12 @@ suite("simplified orders, packages, vendor costs and PayLater (PLAT-0013)", () =
     assert.match(r.err, pattern);
   };
   const scalar = (sql) => one(sql, AS.superuser);
+  /** A new simplified order follows the current workflow: it takes shipment updates once it is in Live Tracking (after a real deposit and the real moves). */
+  const toLive = (id) => {
+    one(`select admin.transition_order('${id}', 'awaiting_deposit');`);
+    one(`select admin.record_payment('${id}', 'deposit', ${scalar(`select deposit_required_minor from public.orders where id='${id}';`)}, 'cash');`);
+    for (const to of ["deposit_received", "order_confirmed", "live_tracking"]) one(`select admin.transition_order('${id}', '${to}');`);
+  };
 
   const ids = {};
 
@@ -63,6 +69,7 @@ suite("simplified orders, packages, vendor costs and PayLater (PLAT-0013)", () =
   });
 
   it("each package has its own tracking record and history; another package can be added; nothing else is touched", () => {
+    toLive(ids.pc);
     const pk = (n) => scalar(`select id from public.order_packages where order_id='${ids.pc}' and position=${n};`);
     const [p1, p2, p3] = [pk(1), pk(2), pk(3)];
     one(`select admin.update_order_package('${p2}', 'AB123456', 'Aramex', 'shipped', 'Left the warehouse');`);

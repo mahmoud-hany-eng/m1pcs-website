@@ -649,8 +649,9 @@ export function OrderForm({ customerId, customerName, idempotencyKey, pricing, c
   );
 }
 
-export function TransitionForm({ orderId, next }: { orderId: string; next: NextStatus[] }) {
+export function TransitionForm({ orderId, next, packageGuard = null }: { orderId: string; next: NextStatus[]; packageGuard?: { notArrived: number; canOverride: boolean } | null }) {
   const [state, action, pending] = useStaffForm(transitionOrderAction);
+  const [override, setOverride] = useState(false);
   // Only moves that can be made right now are offered. A move that is valid but not available yet (for example Deposit confirmed
   // before the deposit is recorded) is listed below with the reason, so the person knows what is missing; it cannot be chosen.
   const ready = next.filter((n) => !n.blocked_reason);
@@ -681,6 +682,26 @@ export function TransitionForm({ orderId, next }: { orderId: string; next: NextS
       ) : (
         <p className="text-sm text-text-muted">No status change can be made right now.</p>
       )}
+      {packageGuard && packageGuard.notArrived > 0 ? (
+        <div className="flex flex-col gap-2 rounded-glass-sm border border-warning/40 bg-warning/10 p-3 text-xs text-warning" data-testid="package-guard">
+          <p>
+            {packageGuard.notArrived} {packageGuard.notArrived === 1 ? "package has" : "packages have"} not arrived yet, so the order stays in Live Tracking. One package arriving never moves the order on by itself.
+          </p>
+          {packageGuard.canOverride ? (
+            <>
+              <label className="flex items-start gap-2 text-text-secondary" htmlFor="t-override">
+                <input id="t-override" type="checkbox" name="override_packages" value="yes" checked={override} onChange={(e) => setOverride(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--color-primary))]" data-testid="override-packages" />
+                <span>Move the order on anyway (owner override)</span>
+              </label>
+              {override ? (
+                <Field id="t-override-reason" label="Why is the order moving on?" error={errorOf(state, "override_reason")}>
+                  <Input state={state} id="t-override-reason" name="override_reason" maxLength={500} autoComplete="off" />
+                </Field>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {waiting.length > 0 ? (
         <ul className="flex flex-col gap-1.5 text-xs text-text-muted" data-testid="transition-blocked">
           {waiting.map((n) => (

@@ -3,12 +3,14 @@ import { notFound } from "next/navigation";
 import { AccountShell } from "@/components/account/AccountShell";
 import { ItemsTable, MoneySummary, PaymentList, RefundList, Timeline } from "@/components/account/dashboard";
 import { EmptyState, Panel, ProgressSteps, StatusPill } from "@/components/account/ui";
-import { PackagesPanel } from "@/components/account/PackagesPanel";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
 import { buildItems, buildOrderSummary, buildPayments, buildRefunds, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
-import { buildWorkflowTimeline, stagesForOrder } from "@/lib/workflow/timeline";
+import { packageStatusLabel } from "@/lib/platform/packages";
+import { UNSTAGED_STATUSES } from "@/lib/workflow/journey";
+import { buildPackageNodes, buildWorkflowTimeline, stagesForOrder, type PackageInput } from "@/lib/workflow/timeline";
+import { PackageTimelines } from "@/components/workflow/PackageTimelines";
 
 /**
  * One order. The reference in the address is only a lookup key: the database returns the order only if it belongs to
@@ -27,15 +29,27 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
   const timeline = buildTimeline(detail.events, statuses);
   // An order on the owner-defined workflow is drawn as ONE timeline with the shipment updates nested in Live tracking: the same
   // model the staff dashboard draws. An order on the earlier workflow (or a database without the stage data) keeps the page it always had.
-  const stages = stagesForOrder(detail.order, stageRows, statuses);
+  const stages = stagesForOrder(detail.order, stageRows, statuses, UNSTAGED_STATUSES);
+  // The customer's own packages (the database returns only those of their own orders), each with the shipment events staff entered for it. Staff names are not part of this data.
+  const packageInputs: PackageInput[] = detail.packages.map(({ pack, events }) => ({
+    id: pack.id,
+    position: pack.position,
+    trackingNumber: pack.tracking_number,
+    carrier: pack.carrier,
+    statusLabel: packageStatusLabel(pack.status),
+    events: events.map((e) => ({ id: e.id, title: packageStatusLabel(e.status), message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })),
+  }));
   const workflow =
     (detail.order.workflow_version ?? 1) >= 2 && stages.length > 0
       ? buildWorkflowTimeline({
           stages,
           status: { code: summary.status.code, label: summary.status.label, description: summary.status.description, isTerminal: statuses.find((s) => s.code === summary.status.code)?.is_terminal === true },
           events: detail.events,
+          packages: packageInputs,
         })
       : null;
+  // An order on the earlier workflow that has packages (created before this journey existed) has no nested stage: its packages are shown as their own section, never hidden.
+  const loosePackages = workflow ? [] : packageInputs.map(buildPackageNodes);
   const payments = buildPayments(detail.payments);
   const refunds = buildRefunds(detail.refunds, detail.order.net_payable_minor ?? null);
   const items = buildItems(detail.items);
@@ -70,7 +84,13 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
       </Panel>
       )}
 
-      {summary.isHistorical ? null : <PackagesPanel packages={detail.packages} />}
+      {summary.isHistorical || loosePackages.length === 0 ? null : (
+        <Panel title="Your packages">
+          <div data-testid="customer-packages">
+            <PackageTimelines packages={loosePackages} formatTime={formatDateTime} audience="customer" />
+          </div>
+        </Panel>
+      )}
 
       <Panel title="Payments and balance">
         <div className="flex flex-col gap-6">

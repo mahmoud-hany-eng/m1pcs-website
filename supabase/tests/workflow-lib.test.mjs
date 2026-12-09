@@ -35,13 +35,19 @@ async function loadComponent() {
   const ts = require("typescript");
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
-  const source = readFileSync(join(here, "..", "..", "src", "components", "workflow", "WorkflowTimeline.tsx"), "utf8");
-  const out = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+  // the component and the files it imports (the nested package timelines, the tabs, the shared parts and the carrier link): each is compiled, and its relative / "@/" imports point at the compiled copies
   const dir = join(tmpdir(), `m1-workflow-ui-${process.pid}`);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "WorkflowTimeline.mjs");
-  writeFileSync(file, `import React from ${JSON.stringify(pathToFileURL(require.resolve("react")).href)};\n${out}`);
-  const mod = await import(pathToFileURL(file).href);
+  const parts = ["WorkflowTimeline", "timeline-parts", "PackageTabs", "PackageTimelines"];
+  const reactUrl = JSON.stringify(pathToFileURL(require.resolve("react")).href);
+  const compile = (source) => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+  const fix = (code) => code.replace(/from "\.\/([A-Za-z-]+)"/g, 'from "./$1.mjs"').replace(/from "@\/lib\/workflow\/carrier"/g, 'from "./carrier.mjs"').replace(/from "react"/g, `from ${reactUrl}`);
+  writeFileSync(join(dir, "carrier.mjs"), compile(readFileSync(join(here, "..", "..", "src", "lib", "workflow", "carrier.ts"), "utf8")));
+  for (const name of parts) {
+    const out = fix(compile(readFileSync(join(here, "..", "..", "src", "components", "workflow", `${name}.tsx`), "utf8")));
+    writeFileSync(join(dir, `${name}.mjs`), `import React from ${reactUrl};\n${out}`);
+  }
+  const mod = await import(pathToFileURL(join(dir, "WorkflowTimeline.mjs")).href);
   return { render: (props) => renderToStaticMarkup(React.createElement(mod.WorkflowTimeline, props)), React };
 }
 
@@ -233,11 +239,12 @@ describe("Live tracking: one stage, the updates nested inside it", { skip }, () 
 
 describe("the customer status view follows each order's own stages", { skip }, () => {
   const order = (status, extra = {}) => ({ id: "o", order_ref: "O-2611-00001", customer_id: "c", status, workflow_version: 2, fulfillment_type: "custom_pc_build", total_minor: 100000, deposit_required_minor: 15000, amount_paid_minor: 15000, balance_due_minor: 85000, created_at: "2026-11-20T00:00:00Z", ...extra });
+  // "Order received" (pending_confirmation) is the state before the journey starts: the journey the customer follows begins at "Awaiting deposit", so it is not a counted stage.
   test("'Stage n of m' counts the stages of the order's own workflow, not every status in the table", () => {
     const v2 = views.buildOrderSummary(order("building"), WORDING, STAGE_ROWS);
-    assert.deepEqual([v2.status.step, v2.status.steps], [8, 11]);
+    assert.deepEqual([v2.status.step, v2.status.steps], [7, 10]);
     const parts = views.buildOrderSummary(order("awaiting_scheduling", { fulfillment_type: "parts_only" }), WORDING, STAGE_ROWS);
-    assert.deepEqual([parts.status.step, parts.status.steps], [9, 11]);
+    assert.deepEqual([parts.status.step, parts.status.steps], [8, 10]);
     const earlier = views.buildOrderSummary(order("in_transit", { workflow_version: 1, fulfillment_type: null }), WORDING, STAGE_ROWS);
     assert.deepEqual([earlier.status.step, earlier.status.steps], [5, 9]);
   });
@@ -250,7 +257,7 @@ describe("the customer status view follows each order's own stages", { skip }, (
     for (const code of ["on_hold", "cancelled"]) {
       const v = views.buildOrderSummary(order(code), WORDING, STAGE_ROWS).status;
       assert.equal(v.step, null);
-      assert.equal(v.steps, 11);
+      assert.equal(v.steps, 10);
     }
     assert.equal(views.buildOrderSummary(order("on_hold"), WORDING, STAGE_ROWS).status.tone, "paused");
     assert.equal(views.buildOrderSummary(order("cancelled"), WORDING, STAGE_ROWS).status.tone, "cancelled");

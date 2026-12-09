@@ -17,9 +17,10 @@ if (skip && process.env.M1_REQUIRE_PG === "1") throw new Error(`M1_REQUIRE_PG=1 
 const SIZES = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
 const ITEMS = [{ kind: "component", description: "Test console PC", quantity: 1, unit_price_minor: 200000 }];
 const STAFF_ONLY = ["Published by", "Withdraw", "Reason for the correction", "Publish a tracking update", "Add a correction", "Order type", "Move to the current workflow", SENTINEL.reason, SENTINEL.note];
-const COMMON = ["Order received", "Awaiting deposit", "Deposit confirmed", "Order confirmed", "Live tracking", "Order arrived in Qatar", "Carrier delivering order to M1"];
+// the journey the customer follows starts at "Awaiting deposit" ("Order received" is the state before it, not a stage), in the owner's words
+const COMMON = ["Awaiting deposit", "Deposit confirmed", "Order confirmed", "Live Tracking", "Order has arrived in Qatar", "Carrier is delivering the order to M1"];
 const BUILD = ["M1 is building your PC", "Final quality checks"];
-const PARTS = ["Items arrived at M1", "Awaiting scheduling for pickup or delivery"];
+const PARTS = ["Items have arrived at M1", "Awaiting pickup or delivery scheduling"];
 const END = ["Ready for delivery or pickup", "Delivered / Collected"];
 
 describe("order workflow v2: the customer tracker (production build, real browser, local emulator, real RLS)", { skip, timeout: 900_000 }, () => {
@@ -144,10 +145,10 @@ describe("order workflow v2: the customer tracker (production build, real browse
         order(text, [...COMMON, ...BUILD, ...END]);
         for (const label of PARTS) assert.ok(!text.includes(label), `${label} belongs to parts-only orders`);
         assert.deepEqual(await states(page), [
-          "pending_confirmation:done", "awaiting_deposit:done", "deposit_received:done", "order_confirmed:done", "live_tracking:current", "arrived_in_qatar:upcoming",
+          "awaiting_deposit:done", "deposit_received:done", "order_confirmed:done", "live_tracking:current", "arrived_in_qatar:upcoming",
           "carrier_delivering:upcoming", "building:upcoming", "quality_check:upcoming", "ready_for_delivery:upcoming", "delivered:upcoming",
         ]);
-        assert.equal(await page.locator('[data-dot="done"]').count(), 4);
+        assert.equal(await page.locator('[data-dot="done"]').count(), 3);
         assert.match(text, /current/i);
         assert.equal(await page.locator('[aria-current="step"]').count(), 1);
       });
@@ -185,7 +186,7 @@ describe("order workflow v2: the customer tracker (production build, real browse
       for (const page of Object.values(pages)) {
         await page.goto(`${site.base}/account/orders`);
         const text = await body(page);
-        assert.match(text, /Stage 5 of 11/, "a custom build has eleven stages and is at the fifth");
+        assert.match(text, /Stage 4 of 10/, "a custom build has ten stages and is at the fourth");
       }
     });
   });
@@ -284,7 +285,7 @@ describe("order workflow v2: the customer tracker (production build, real browse
       await eachSize(refOf(id), async (text, page) => {
         order(text, [...COMMON, ...END]);
         for (const label of [...BUILD, ...PARTS]) assert.ok(!text.includes(label), label);
-        assert.equal(await page.locator('[data-testid="workflow-stage"]').count(), 9);
+        assert.equal(await page.locator('[data-testid="workflow-stage"]').count(), 8);
         assert.ok(!text.includes("has not been chosen"));
       });
     });
@@ -298,7 +299,7 @@ describe("order workflow v2: the customer tracker (production build, real browse
       update(id, "Left the warehouse", "Miami", null);
       for (const step of ["arrived_in_qatar", "carrier_delivering", "items_arrived", "awaiting_scheduling", "ready_for_delivery", "delivered"]) move(id, step);
       await eachSize(refOf(id), async (text, page) => {
-        assert.equal(await page.locator('[data-testid="workflow-stage"][data-state="done"]').count(), 11);
+        assert.equal(await page.locator('[data-testid="workflow-stage"][data-state="done"]').count(), 10);
         assert.equal(await page.locator('[aria-current="step"]').count(), 0);
         assert.match(text, /Delivered \/ Collected/);
         assert.match(text, /1 update\b/);
@@ -348,10 +349,10 @@ describe("order workflow v2: the customer tracker (production build, real browse
         assert.equal(await page.locator('[data-stage="live_tracking"]').getAttribute("data-state"), "current");
         assert.equal(await page.locator('[data-testid="tracking-update"]').count(), 4);
         assert.match(text, /Latest: /);
-        assert.equal(await page.locator('[data-testid="workflow-stage"]').count(), 9, "an order whose type is not chosen shows the nine common stages");
+        assert.equal(await page.locator('[data-testid="workflow-stage"]').count(), 8, "an order whose type is not chosen shows the eight common stages");
       });
       await pages.desktop.goto(`${site.base}/account/orders`);
-      assert.match(await body(pages.desktop), /Stage 5 of 9/);
+      assert.match(await body(pages.desktop), /Stage 4 of 8/);
     });
   });
 

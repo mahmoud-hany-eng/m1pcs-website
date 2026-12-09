@@ -129,7 +129,14 @@ export async function transitionOrderAction(_previous: StaffFormState, formData:
     if (!ORDER_STATUS.test(toStatus)) return { status: "error", fieldErrors: { to_status: "Choose the new status." } };
     const reasonText = field(formData, "reason");
     if (reasonText.length > 500) return { status: "error", fieldErrors: { reason: "The reason is too long (at most 500 characters)." } };
-    await api.transitionOrder(orderId, toStatus, reasonText || null);
+    // The owner's explicit override of "a package has not arrived yet": a reason of its own is required, and the database checks the permission and audits it.
+    if (field(formData, "override_packages") === "yes") {
+      const why = field(formData, "override_reason");
+      if (why.length < 3 || why.length > 500) return { status: "error", fieldErrors: { override_reason: "Say why the order moves on while a package is still in transit (3 to 500 characters)." } };
+      await api.transitionOrderOverride(orderId, toStatus, reasonText || null, why);
+    } else {
+      await api.transitionOrder(orderId, toStatus, reasonText || null);
+    }
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/orders");
     revalidatePath("/admin");

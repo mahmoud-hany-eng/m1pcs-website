@@ -122,7 +122,7 @@ suite("release sequence: expand -> new website -> contract, with undo scripts (P
         "the Customers page's sorted, searched and paged listing (one additive migration: two new functions, nothing changed) is the release after that");
       assert.deepEqual(names.filter((f) => f >= "20261201" && f < "20261202"), ["20261201120000_refunds_schema.sql", "20261201120100_refunds_functions.sql"],
         "the refund-management pair (PLAT-0011: an additive schema migration and its functions) is the release after that");
-      assert.deepEqual(names.filter((f) => f >= "20261202"), ["20261202120000_refund_recovery_schema.sql", "20261202120100_refund_recovery_functions.sql", "20261203120000_refund_identity_without_recovery.sql", "20261203130000_admin_record_deletion.sql", "20261203140000_official_references.sql", "20261208120000_admin_simplification.sql", "20261209120000_owner_refinements.sql"],
+      assert.deepEqual(names.filter((f) => f >= "20261202"), ["20261202120000_refund_recovery_schema.sql", "20261202120100_refund_recovery_functions.sql", "20261203120000_refund_identity_without_recovery.sql", "20261203130000_admin_record_deletion.sql", "20261203140000_official_references.sql", "20261208120000_admin_simplification.sql", "20261209120000_owner_refinements.sql", "20261210120000_order_status_and_tracking.sql"],
         "the refund cost-recovery pair (PLAT-0011), the refund-identity correction, the administrative deletion and the official references are the releases after that");
     });
 

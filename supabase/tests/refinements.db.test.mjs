@@ -71,6 +71,15 @@ suite("owner refinements (PLAT-0014): cashback, per-package tracking, discounts 
     return r.id;
   };
 
+  /** A new simplified order follows the current workflow: it takes shipment updates once it reaches Live Tracking, after a real deposit and the real moves. */
+  const toLiveTracking = (id) => {
+    db.commit(`${AS.olivia}select admin.transition_order('${id}', 'awaiting_deposit');`);
+    const deposit = Number(scalar(`select deposit_required_minor from public.orders where id = '${id}'`));
+    db.commit(`${AS.olivia}select admin.record_payment('${id}', 'deposit', ${deposit}, 'cash');`);
+    db.commit(`${AS.olivia}select admin.transition_order('${id}', 'deposit_received');\nselect admin.transition_order('${id}', 'order_confirmed');\nselect admin.transition_order('${id}', 'live_tracking');`);
+    return id;
+  };
+
   before(() => {
     db = startDatabase({ schedule: "confirmed" });
     seedIdempotencyFixtures(db);
@@ -280,7 +289,7 @@ suite("owner refinements (PLAT-0014): cashback, per-package tracking, discounts 
     const view = (id = order) => JSON.parse(owner(`select admin.order_packages('${id}')::text;`));
 
     before(() => {
-      order = placeOk(OLIVIA, ID.custA, 339000, { packages: 3 });
+      order = toLiveTracking(placeOk(OLIVIA, ID.custA, 339000, { packages: 3 }));
       packs = lines(db.ok(`select id from public.order_packages where order_id = '${order}' order by position;`)).map((l) => l.trim());
     });
 

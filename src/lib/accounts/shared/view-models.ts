@@ -6,6 +6,7 @@
  */
 import { formatQar } from "@/lib/platform/money";
 import { orderStatement } from "@/lib/platform/pricing";
+import { UNSTAGED_STATUSES } from "@/lib/workflow/journey";
 import { stagesForOrder, type StageRowInput } from "@/lib/workflow/timeline";
 import type {
   CustomerRow,
@@ -124,7 +125,7 @@ export interface OrderSummaryView {
 
 export function buildOrderSummary(order: OrderRow, statuses: readonly OrderStatusRow[], stageRows: readonly StageRowInput[] = []): OrderSummaryView {
   const outstanding = order.deposit_required_minor - order.amount_paid_minor;
-  const pathCodes = stagesForOrder(order, stageRows, statuses).map((stage) => stage.code);
+  const pathCodes = stagesForOrder(order, stageRows, statuses, UNSTAGED_STATUSES).map((stage) => stage.code);
   // An earlier database has none of the pricing columns: then nothing was taken off and the net payable amount is the total.
   const discount = order.discount_minor ?? 0;
   const credit = order.loyalty_credit_minor ?? 0;

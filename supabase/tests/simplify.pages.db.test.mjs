@@ -37,7 +37,8 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
   let orderPage;
   let newPage;
   let ordersPage;
-  let packagesPanel;
+  let timelineModel;
+  let timelineView;
   let ids = {};
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
   const q = (sql, who) => JSON.parse(read(sql, who));
@@ -62,7 +63,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions, api: apiFor(who) };
     return renderToStaticMarkup(await module.default(args));
   }
-  const one = (script, who = AS.olivia) => lines(db.commit(`${who}\\pset tuples_only on\n\\pset format unaligned\n${script}`)).pop().trim();
+  const one = (script, who = AS.olivia) => (lines(db.commit(`${who}\\pset tuples_only on\n\\pset format unaligned\n${script}`)).pop() ?? "").trim();
   const from = (html, id) => text(html.slice(html.indexOf(`data-testid="${id}"`)));
   const orderHtml = (id) => render(orderPage, { params: Promise.resolve({ id }) });
 
@@ -72,16 +73,20 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     ids.pc = one(`select admin.create_simple_order('${ID.custA}', 'whole_pc', 'Ryzen 7 9800X3D + RTX 5070 Ti Gaming PC', 3, 339000, 'pages-pc-1', ${dep(339000)});`);
     ids.part = one(`select admin.create_simple_order('${ID.custA}', 'component', 'Gigabyte RTX 5070 12GB', 1, 250000, 'pages-part-1', ${dep(250000)});`);
     const pk = (n) => one(`select id from public.order_packages where order_id='${ids.pc}' and position=${n};`, AS.superuser);
+    // a new simplified order follows the current workflow: shipment updates open when it reaches Live Tracking (after the real deposit)
+    one(`select admin.transition_order('${ids.pc}', 'awaiting_deposit');`);
+    one(`select admin.record_payment('${ids.pc}', 'deposit', 84750, 'card', null, null, null, null, 'pg-dep-1', 0);`);
+    for (const to of ["deposit_received", "order_confirmed", "live_tracking"]) one(`select admin.transition_order('${ids.pc}', '${to}');`);
     one(`select admin.update_order_package('${pk(1)}', 'AB-111', 'Aramex', 'shipped', 'Left the warehouse');`);
     one(`select admin.update_order_package('${pk(1)}', 'AB-111', 'Aramex', 'in_transit', 'Cleared customs');`);
     one(`select admin.add_order_cost_simple('${ids.pc}', gen_random_uuid(), 'Amazon US', 'RTX 5070 Ti', 250000);`);
-    one(`select admin.record_payment('${ids.pc}', 'deposit', 50000, 'card', null, null, null, null, 'pg-dep-1', 0);`);
     one(`select admin.record_paylater('${ids.pc}', 'fawran', 100000);`);
     ownerPerms = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.olivia)));
     orderPage = await import("../../src/app/admin/orders/[id]/page.tsx");
     newPage = await import("../../src/app/admin/orders/new/page.tsx");
     ordersPage = await import("../../src/app/admin/orders/page.tsx");
-    packagesPanel = await import("../../src/components/account/PackagesPanel.tsx");
+    timelineModel = await import("../../src/lib/workflow/timeline.ts");
+    timelineView = await import("../../src/components/workflow/WorkflowTimeline.tsx");
   });
   after(() => db?.stop());
 
@@ -99,7 +104,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.doesNotMatch(t, /Supplier|Vendor|Payment method|Notes|Delivery address|Date/i);
   });
 
-  it("the order page shows the summary, four cards, package tracking and two collapsed money buttons", async () => {
+  it("the order page shows the summary, four cards, the order's journey with its nested package tracking and two collapsed money buttons", async () => {
     const html = await orderHtml(ids.pc);
     const t = text(html);
     assert.match(t, /Whole PC Order/);
@@ -110,33 +115,86 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     for (const id of ["card-value", "card-costs", "card-outstanding", "card-profit"]) assert.ok(tag(html, id), id);
     assert.match(text(block(html, "card-value")), /QAR 3,390\.00/);
     assert.match(text(block(html, "card-costs")), /QAR 2,500\.00/);
-    assert.match(text(block(html, "card-outstanding")), /QAR 2,890\.00/, "3,390 less the 500 deposit; the 1,000 PayLater is not counted as received");
+    assert.match(text(block(html, "card-outstanding")), /QAR 2,542\.50/, "3,390 less the 847.50 deposit; the 1,000 PayLater is not counted as received");
     assert.match(text(block(html, "card-outstanding")), /QAR 1,000\.00 PayLater awaiting settlement/);
     assert.match(text(block(html, "card-profit")), /Profit estimate.*QAR 890\.00.*Estimate: more costs may still come/);
     // both buttons, both panels closed; nothing of either is visible until chosen
     assert.ok(tag(html, "open-cost") && tag(html, "open-payment"));
     assert.match(tag(html, "costs-panel"), /hidden/);
     assert.match(tag(html, "payments-panel"), /hidden/);
-    assert.ok(t.indexOf("Package tracking") < t.indexOf("Add Cost"), "tracking comes before the buttons");
+    assert.ok(t.indexOf("Order progress") < t.indexOf("Add Cost"), "the order's journey, with its nested tracking, comes before the buttons");
   });
 
-  it("packages: Package 1 of 3, one package at a time, drawn as a connected route (completed, current, upcoming), the latest update with its time, and the full history collapsed", async () => {
+  it("packages: Live Tracking is one nested stage of the journey; Package 1 of 3, one package at a time, a connected timeline of the events staff entered (the latest first marked), no seven-stage route, and the compact form", async () => {
     const html = await orderHtml(ids.pc);
+    // one stage of the main journey holds the packages
+    const section = html.slice(html.indexOf('data-testid="live-tracking-section"'));
+    assert.ok(section.length > 0, "Live Tracking is a nested stage");
+    assert.equal([...html.matchAll(/data-testid="live-tracking-section"/g)].length, 1, "one nested section, not one per package");
     for (const n of [1, 2, 3]) assert.match(text(block(html, `package-tab-${n}`)), new RegExp(`Package ${n} of 3`));
-    const panel = html.slice(html.indexOf('data-testid="package-panel"'));
-    assert.match(text(panel), /In transit/);
-    assert.match(text(panel), /Tracking number: AB-111 · Aramex/);
-    assert.match(text(block(html, "package-latest")), /Cleared customs/);
-    // the route: seven stages, three completed, one current, three upcoming, in the order a package moves
-    const stages = [...panel.matchAll(/data-testid="route-stage" data-stage="([a-z_]+)" data-state="([a-z]+)" data-current="(true|false)"/g)].map((m) => [m[1], m[2], m[3]]);
-    assert.deepEqual(stages.map((x) => x[0]), ["not_ordered", "ordered", "shipped", "in_transit", "arrived_in_qatar", "out_for_delivery", "delivered"]);
-    assert.deepEqual(stages.map((x) => x[1]), ["done", "done", "done", "current", "upcoming", "upcoming", "upcoming"]);
-    assert.deepEqual(stages.map((x) => x[2]), ["false", "false", "false", "true", "false", "false", "false"]);
-    assert.match(panel, /data-testid="route-current-mark"[^>]*>Current</, "the current stage is highlighted");
-    assert.ok(tag(html, "package-history-toggle"), "the full history is behind a summary");
-    assert.doesNotMatch(tag(html, "package-history-details"), /\sopen(=|\s|>)/, "collapsed until asked for");
-    assert.match(text(from(html, "package-history-toggle")), /View Full Tracking History/);
-    assert.ok(tag(html, "update-package"), "an obvious, compact way to update the package");
+    const start = html.indexOf('data-testid="package-timeline"');
+    const panel1 = html.slice(start, html.indexOf('data-testid="package-timeline"', start + 10));
+    assert.match(text(panel1), /Tracking number: AB-111/);
+    assert.match(text(panel1), /Aramex/);
+    // the events actually entered, in order, each with its time; the latest highlighted
+    const events = [...panel1.matchAll(/data-testid="tracking-update"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(events.length, 2);
+    assert.match(text(panel1), /Shipped.*Left the warehouse.*In transit.*Cleared customs/s);
+    assert.match(events[1], /data-latest="true"/, "the newest is the highlighted one");
+    assert.doesNotMatch(events[0], /data-latest="true"/);
+    // nothing is invented: packages 2 and 3 have no events and say so
+    assert.equal([...html.matchAll(/data-testid="package-empty"/g)].length, 2);
+    // the earlier seven-stage route is gone
+    assert.doesNotMatch(html, /data-testid="route-stage"|data-testid="route-current-mark"|package-history-toggle|View Full Tracking History/);
+    // the order is in Live Tracking, so the compact form is available, with the fields the owner listed
+    const form = block(html, "package-update-form");
+    assert.ok(form, "the compact tracking form is on the page");
+    assert.deepEqual([...new Set(names(form).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["package_id", "status", "tracking_number", "carrier", "location", "message"]);
+    assert.match(text(form), /Add tracking update/);
+    assert.match(text(from(html, "workflow-stage")), /Awaiting deposit/);
+    assert.doesNotMatch(text(html), /Order received.*Awaiting deposit.*Deposit confirmed/s, "the journey starts at Awaiting deposit");
+  });
+
+  it("the order page by phase: before Live Tracking no tracking form; in Live Tracking the form, the in-transit guard and (owner only) the override; after it the history stays, the form is gone, and only the owner can add an audited correction", async () => {
+    const sam = { who: AS.sam, permissions: new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.sam))) };
+    // before Live Tracking: a new order has no tracking form, says when it opens, and its journey starts at Awaiting deposit
+    const fresh = one(`select admin.create_simple_order('${ID.custA}', 'component', 'Phase test part', 2, 120000, 'pages-phase-1', (admin.preview_deposit(120000) ->> 'amount_minor')::bigint);`);
+    let html = await orderHtml(fresh);
+    assert.equal(tag(html, "package-update-form"), null);
+    assert.match(text(html), /Tracking updates open when the order reaches Live Tracking/);
+    assert.doesNotMatch(text(from(html, "workflow-timeline")), /Order received/);
+    // in Live Tracking: the form for the owner and for staff; the guard names how many packages are still on their way; only the owner can override
+    const ph = one(`select admin.create_simple_order('${ID.custA}', 'whole_pc', 'Phase test PC', 3, 240000, 'pages-phase-2', (admin.preview_deposit(240000) ->> 'amount_minor')::bigint);`);
+    const phPk = (n) => one(`select id from public.order_packages where order_id='${ph}' and position=${n};`, AS.superuser);
+    one(`select admin.transition_order('${ph}', 'awaiting_deposit');`);
+    one(`select admin.record_payment('${ph}', 'deposit', (select deposit_required_minor from public.orders where id='${ph}'), 'card', null, null, null, null, 'pg-dep-2', 0);`);
+    for (const to of ["deposit_received", "order_confirmed", "live_tracking"]) one(`select admin.transition_order('${ph}', '${to}');`);
+    one(`select admin.update_order_package('${phPk(1)}', 'PH-1', 'Aramex', 'shipped', 'Left the warehouse', 'Miami');`);
+    html = await orderHtml(ph);
+    assert.ok(tag(html, "package-update-form"));
+    assert.match(text(from(html, "package-guard")), /3 packages have not arrived yet, so the order stays in Live Tracking/);
+    assert.ok(/name="override_packages"/.test(html), "the owner sees the override");
+    const staffHtml = await render(orderPage, { params: Promise.resolve({ id: ph }) }, sam);
+    assert.ok(tag(staffHtml, "package-update-form"), "staff may add shipment updates");
+    assert.ok(tag(staffHtml, "package-guard"));
+    assert.doesNotMatch(staffHtml, /name="override_packages"/, "staff cannot override");
+    // after Live Tracking: every package arrived, the order moved on
+    for (const n of [1, 2, 3]) one(`select admin.update_order_package('${phPk(n)}', null, null, 'arrived_in_qatar', 'Arrived at the hub', 'Doha');`);
+    one(`select admin.transition_order('${ph}', 'arrived_in_qatar');`);
+    html = await orderHtml(ph);
+    assert.equal(tag(html, "package-update-form"), null, "no normal update after Live Tracking");
+    assert.equal(tag(html, "package-guard"), null);
+    assert.match(text(from(html, "tracking-closed")), /Live Tracking has ended.*read-only/);
+    assert.ok(tag(html, "package-correction-form"), "the owner can add an audited correction");
+    assert.match(text(from(html, "package-correction-form")), /Reason for the correction/);
+    const staffAfter = await render(orderPage, { params: Promise.resolve({ id: ph }) }, sam);
+    assert.equal(tag(staffAfter, "package-correction-form"), null, "staff cannot");
+    // and the whole history is still reachable inside the nested stage, with the events of every package
+    assert.equal([...html.matchAll(/data-testid="live-tracking-section"/g)].length, 1);
+    assert.match(text(from(html, "package-tab-1")), /Package 1 of 3/);
+    assert.match(text(html), /Left the warehouse/);
+    assert.equal([...html.matchAll(/data-testid="tracking-update"/g)].length, 4, "1 + 3 arrival events, every one kept");
+    assert.doesNotMatch(html, /<details[^>]*data-testid="live-tracking-section"[^>]* open/, "after Live Tracking the stage is collapsed until asked for");
   });
 
   it("the cost form has exactly a vendor (the seven), a description and an amount; the payment form a type, a method and an amount", async () => {
@@ -157,7 +215,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(costs, /Amazon US RTX 5070 Ti QAR 2,500\.00/);
     const payments = from(html, "payments-section");
     assert.match(payments, /Payment type Payment method Amount \(QAR\)/);
-    assert.match(payments, /Deposit Payment.*Card.*QAR 500\.00/);
+    assert.match(payments, /Deposit Payment.*Card.*QAR 847\.50/);
     assert.match(payments, /PayLater.*Awaiting settlement.*Fawran Transfer.*QAR 1,000\.00/, payments);
   });
 
@@ -168,29 +226,38 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(src, /hidden=\{open !== "payment"\}/);
   });
 
-  it("an order created before the simplified form keeps its one-package representation of the earlier tracking (nothing is guessed)", async () => {
+  it("an order created before the simplified form keeps its one-package representation of the earlier tracking (nothing is guessed), and has no new-workflow tracking form", async () => {
     const legacy = one("select id from public.orders where order_type is null order by created_at limit 1;", AS.superuser);
     const html = await orderHtml(legacy);
     assert.equal(tag(html, "package-tracker"), null);
     assert.match(text(html), /Package 1 of 1/);
+    assert.equal(tag(html, "package-update-form"), null, "the compact form belongs to orders that have packages and are in Live Tracking");
   });
 
-  it("a customer sees the packages of their own order, with the latest update and the history collapsed, and no staff name", async () => {
+  it("a customer sees the packages of their own order nested in Live Tracking, with the events staff entered (location and time), tracking number and carrier, no staff name; and nobody else sees them", async () => {
     const rows = (sql) => q(`select coalesce(jsonb_agg(t), '[]'::jsonb)::text from (${sql}) t`, AS.alice);
     const packs = rows(`select * from public.order_packages where order_id = '${ids.pc}' order by position`);
     assert.equal(packs.length, 3);
-    const first = packs[0];
-    const events = rows(`select id, package_id, status, message, location, created_at from public.order_package_events where package_id = '${first.id}' order by created_at desc, id desc`);
-    const html = renderToStaticMarkup(packagesPanel.PackagesPanel({ packages: packs.map((pack) => ({ pack, events: pack.id === first.id ? events : [] })) }));
+    const events = rows(`select id, package_id, status, message, location, created_at, event_kind from public.order_package_events where package_id in (select id from public.order_packages where order_id = '${ids.pc}') order by created_at, id`);
+    assert.equal(events.length, 2);
+    const stages = [{ code: "awaiting_deposit", label: "Awaiting deposit", description: "", position: 1, shows_tracking: false }, { code: "live_tracking", label: "Live Tracking", description: "", position: 2, shows_tracking: true }, { code: "arrived_in_qatar", label: "Order has arrived in Qatar", description: "", position: 3, shows_tracking: false }];
+    const timeline = timelineModel.buildWorkflowTimeline({
+      stages,
+      status: { code: "live_tracking", label: "Live Tracking" },
+      events: [],
+      packages: packs.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.tracking_number, carrier: p.carrier, statusLabel: p.status, events: events.filter((e) => e.package_id === p.id).map((e) => ({ id: e.id, title: e.status, message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })) })),
+    });
+    const html = renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline, formatTime: (iso) => iso, audience: "customer" }));
     const t = text(html);
     assert.match(t, /Package 1 of 3/);
-    assert.match(t, /In transit/);
     assert.match(t, /Cleared customs/);
-    assert.match(t, /View Full Tracking History/);
-    assert.match(html, /data-testid="route-stage"/, "the customer sees the same route");
+    assert.match(t, /AB-111/);
+    assert.equal([...html.matchAll(/data-testid="live-tracking-section"/g)].length, 1);
+    assert.doesNotMatch(html, /data-testid="route-stage"/);
     assert.doesNotMatch(t, /Owner \(test\)/);
-    // Bob cannot read Alice's packages
+    // Bob cannot read Alice's packages or their events
     assert.equal(q(`select count(*)::text::jsonb from public.order_packages where order_id = '${ids.pc}'`, AS.bob), 0);
+    assert.equal(q(`select count(*)::text::jsonb from public.order_package_events where package_id = '${packs[0].id}'`, AS.bob), 0);
   });
 
   it("the Orders page's report shows Net Revenue, Total Costs, Net Profit, twelve months and the annual total", async () => {
@@ -212,7 +279,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(text(block(html, "card-costs")), /QAR 2,375\.00/, "2,500 purchases less 125 received cashback");
     assert.match(text(block(html, "card-costs")), /Net: QAR 2,500\.00 purchases − QAR 125\.00 cashback received/);
     assert.match(text(block(html, "card-profit")), /QAR 1,015\.00/, "3,390 less the NET direct cost of 2,375, as an estimate");
-    assert.match(text(block(html, "card-outstanding")), /QAR 2,890\.00/, "what the customer owes is exactly as before");
+    assert.match(text(block(html, "card-outstanding")), /QAR 2,542\.50/, "what the customer owes is exactly as before");
     const section = from(html, "cashback-section");
     assert.match(section, /Cashback received/);
     assert.match(section, /Vendor Description Received Amount \(QAR\)/);
@@ -228,7 +295,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(text(form), /Entry type.*Purchase Cost.*Cashback/);
     assert.ok(/value="cashback"/.test(form) && /value="purchase"/.test(form));
     // cashback is not a payment: the payments section is exactly as before
-    assert.match(from(html, "payments-section"), /Deposit Payment.*Card.*QAR 500\.00/);
+    assert.match(from(html, "payments-section"), /Deposit Payment.*Card.*QAR 847\.50/);
     assert.doesNotMatch(text(block(html, "payments-section")), /cashback/i);
     assert.doesNotMatch(t, /Expected cashback/i, "no expected-cashback state exists");
   });

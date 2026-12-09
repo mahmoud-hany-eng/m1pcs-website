@@ -85,6 +85,22 @@ export async function updatePackageAction(_previous: StaffFormState, formData: F
 }
 
 /** The Add Cost form takes two kinds of entry: a purchase cost (as before) or cashback received (a separate credit; the database nets it into the direct cost). */
+/** After Live Tracking: the owner's correction of a package's shipment history. A reason is required; the database checks the permission and audits it. */
+export async function correctPackageAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  const packageId = field(formData, "package_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "tracking.correct", formData, async ({ api }) => {
+    if (!isUuid(orderId) || !isUuid(packageId)) return badId();
+    const parsed = parsePackageUpdate(formData);
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    const reason = field(formData, "reason");
+    if (reason.length < 3 || reason.length > 500) return { status: "error", fieldErrors: { reason: "Give the reason for the correction (3 to 500 characters)." } };
+    await api.correctPackageUpdate(packageId, parsed.value.trackingNumber, parsed.value.carrier, parsed.value.status, parsed.value.message, parsed.value.location, reason);
+    revalidatePath(`/admin/orders/${orderId}`);
+    return { status: "success", message: "The correction was added to the shipment history, marked as a correction for the customer." };
+  });
+}
+
 export async function addCostSimpleAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const orderId = field(formData, "order_id");
   return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "finance.manage", formData, async ({ api }) => {

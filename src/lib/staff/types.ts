@@ -642,6 +642,8 @@ export interface PackageEvent {
   message: string | null;
   /** The place the update reports (optional). */
   location: string | null;
+  /** "correction" for an entry the owner added after Live Tracking ended. */
+  kind: "update" | "correction";
   created_at: string;
   by: string | null;
 }

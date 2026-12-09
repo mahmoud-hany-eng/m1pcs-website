@@ -14,6 +14,8 @@ if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIR
 const suite = haveServer ? describe : describe.skip;
 
 const MIGRATION = "20261209120000_owner_refinements.sql";
+/** The release after this one (order status and nested live tracking) changes functions this migration also touches; it is rehearsed on its own. */
+const NEWER = "20261210120000_order_status_and_tracking.sql";
 const ROLLBACK = readFileSync(join(ROOT, "supabase/release/owner_refinements_rollback.sql"), "utf8");
 const lines = (out) => out.split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -35,7 +37,7 @@ suite("the owner-refinements migration can be rolled back, and the rollback is r
 
   before(() => {
     before_ = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    after_ = startDatabase({ schedule: "confirmed" });
+    after_ = startDatabase({ schedule: "confirmed", before: NEWER });
   });
   after(() => {
     before_?.stop();
@@ -53,7 +55,7 @@ suite("the owner-refinements migration can be rolled back, and the rollback is r
   });
 
   it("the rollback refuses while cashback or a location exists, changes nothing, and on an explicit confirmation discards only that data and restores the purchase-cost totals", () => {
-    const db = startDatabase({ schedule: "confirmed" });
+    const db = startDatabase({ schedule: "confirmed", before: NEWER });
     try {
       const dep = "(admin.preview_deposit(100000) ->> 'amount_minor')::bigint";
       const order = out(db, `select admin.create_simple_order('${ID.custA}', 'bundle', 'Rehearsal bundle', 2, 100000, 'rollback-v2-1', ${dep});`, AS.olivia).pop();
@@ -82,7 +84,7 @@ suite("the owner-refinements migration can be rolled back, and the rollback is r
   });
 
   it("the migration can be applied again after a rollback (the rollback leaves nothing behind that blocks it)", () => {
-    const db = startDatabase({ schedule: "confirmed" });
+    const db = startDatabase({ schedule: "confirmed", before: NEWER });
     try {
       assert.ok(rollback(db).ok);
       const sql = readFileSync(join(ROOT, "supabase/migrations", MIGRATION), "utf8");

@@ -45,11 +45,15 @@ export function stagesForOrder(
   order: { workflow_version?: number | null; fulfillment_type?: FulfillmentTypeValue | null },
   rows: readonly StageRowInput[],
   statuses: readonly StatusWordingInput[],
+  /** Statuses of the current workflow that are not a step of the journey (see ./journey). */
+  unstaged: readonly string[] = [],
 ): StageInput[] {
   const version = order.workflow_version ?? 1;
   const wording = new Map(statuses.map((s) => [s.code, s] as const));
   return rows
     .filter((r) => r.workflow_version === version && (r.branch === "any" || r.branch === (order.fulfillment_type ?? null)))
+    // The current workflow's journey starts at "Awaiting deposit": an order that staff have not confirmed yet ("Order received") has no stage highlighted, and the status is still shown.
+    .filter((r) => !(version >= 2 && unstaged.includes(r.status_code)))
     .sort((a, b) => a.position - b.position)
     .flatMap((r) => {
       const w = wording.get(r.status_code);
@@ -106,6 +110,10 @@ export interface StageNode {
   isTrackingStage: boolean;
   /** Updates nested in this stage, oldest first. Empty for every stage except the tracking stage. */
   updates: TrackingNode[];
+  /** Only the tracking stage: the order's OWN updates (those that are not a package's), oldest first, the newest marked. */
+  ownUpdates: TrackingNode[];
+  /** Only the tracking stage, and only when the order has packages: one entry per package, each with its own events. */
+  packages: PackageNode[];
 }
 
 export interface WorkflowTimeline {
@@ -126,6 +134,36 @@ export interface WorkflowTimeline {
   latest: TrackingNode | null;
 }
 
+/** One shipment event of a package, as staff entered it. The title is the caller's wording of the status the package had (this module knows no package vocabulary). */
+export interface PackageEventInput {
+  id: string;
+  title: string;
+  message: string | null;
+  location: string | null;
+  created_at: string;
+  kind?: "update" | "correction" | null;
+  by?: string | null;
+}
+export interface PackageInput {
+  id: string;
+  position: number;
+  trackingNumber: string | null;
+  carrier: string | null;
+  /** The caller's wording of the package's current status. */
+  statusLabel: string;
+  events: readonly PackageEventInput[];
+}
+/** A package inside the Live tracking stage: its own tracking number and carrier, and ITS OWN events only, oldest first, the newest marked. */
+export interface PackageNode {
+  id: string;
+  position: number;
+  trackingNumber: string | null;
+  carrier: string | null;
+  statusLabel: string;
+  updates: TrackingNode[];
+  latest: TrackingNode | null;
+}
+
 export interface TimelineInput {
   stages: readonly StageInput[];
   status: { code: string; label: string; description?: string; isTerminal?: boolean };
@@ -137,6 +175,8 @@ export interface TimelineInput {
   events: readonly TrackingEventInput[];
   /** Staff pass true to also see withdrawn updates (struck through); the customer view never has any. */
   includeRetracted?: boolean;
+  /** The order's packages, each with its own events. Drawn as tabs inside the Live tracking stage; the order's own earlier updates (if any) stay in the stage's list. */
+  packages?: readonly PackageInput[];
 }
 
 const EXCEPTIONAL = new Set(["on_hold", "cancelled"]);
@@ -180,6 +220,15 @@ export function buildTrackingNodes(events: readonly TrackingEventInput[], includ
   return nodes;
 }
 
+/** The nodes of ONE package: only its own events, oldest first, the newest marked. Nothing is invented: a package without events has no nodes. */
+export function buildPackageNodes(pack: PackageInput): PackageNode {
+  const updates = buildTrackingNodes(
+    pack.events.map((e) => ({ id: e.id, title: e.title, message: e.message, location: e.location, published_at: e.created_at, event_kind: e.kind === "correction" ? "correction" : "update", by: e.by ?? null })),
+    false,
+  );
+  return { id: pack.id, position: pack.position, trackingNumber: pack.trackingNumber, carrier: pack.carrier, statusLabel: pack.statusLabel, updates, latest: updates.find((n) => n.isLatest) ?? null };
+}
+
 export function buildWorkflowTimeline(input: TimelineInput): WorkflowTimeline {
   const stages = [...input.stages].sort((a, b) => a.position - b.position);
   const exceptional = EXCEPTIONAL.has(input.status.code);
@@ -188,7 +237,13 @@ export function buildWorkflowTimeline(input: TimelineInput): WorkflowTimeline {
   const index = effective ? stages.findIndex((s) => s.code === effective) : -1;
   const trackingStage = stages.find((s) => s.shows_tracking) ?? null;
 
-  const all = buildTrackingNodes(input.events, input.includeRetracted === true);
+  const packages = (input.packages ?? []).map(buildPackageNodes).sort((a, b) => a.position - b.position);
+  // Every shipment event of every package, with its package named: for the stage's summary line (how many updates, which one is the latest). The tabs show each package's own.
+  const packageEvents: TrackingEventInput[] = (input.packages ?? []).flatMap((p) =>
+    p.events.map((e) => ({ id: e.id, title: `Package ${p.position} · ${e.title}`, message: e.message, location: e.location, published_at: e.created_at, event_kind: e.kind === "correction" ? ("correction" as const) : ("update" as const), by: e.by ?? null })),
+  );
+  const all = buildTrackingNodes([...input.events, ...packageEvents], input.includeRetracted === true);
+  const own = buildTrackingNodes(input.events, input.includeRetracted === true);
   const nodes = stages.map<StageNode>((s, i) => ({
     code: s.code,
     label: s.label,
@@ -197,6 +252,8 @@ export function buildWorkflowTimeline(input: TimelineInput): WorkflowTimeline {
     held: exceptional && index >= 0 && i === index,
     isTrackingStage: s.shows_tracking,
     updates: s.shows_tracking ? all : [],
+    ownUpdates: s.shows_tracking ? own : [],
+    packages: s.shows_tracking ? packages : [],
   }));
   const latest = all.find((n) => n.isLatest) ?? null;
   return {

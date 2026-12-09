@@ -378,3 +378,20 @@ select count(*) from pg_trigger where not tgisinternal and tgenabled <> 'O';    
 ```
 
 Read-only checks after a deletion: the counts above fall by exactly the preview's numbers; the two website orders, their payments, the two sign-in links, their loyalty entries and balances are unchanged; `select count(*) from pg_trigger where not tgisinternal and tgenabled <> 'O'` is 0; one new row in `private.audit_log` with action `synthetic_cleanup.batch_deleted`.
+
+## Order status wording, nested Live Tracking and DEV test-record deletion (PLAT-0015): one migration, two operator scripts
+
+**Migration:** `supabase/migrations/20261210120000_order_status_and_tracking.sql` (additive; no record, column or history row is removed or rewritten). Exactly what it does:
+
+* `order_statuses`: the customer wording of five statuses only (codes, order and terminal flags unchanged, so every order, history row and transition keeps its meaning);
+* adds `public.order_package_events.event_kind` (default `update`) and `private.order_package_event_authors.reason`;
+* `admin.update_order_package` (6 arguments): a shipment update is accepted while the order is in Live Tracking (earlier-workflow orders keep the permissive behaviour); `admin.correct_package_update` (new, `tracking.correct`, a reason, audited) adds a marked correction after Live Tracking; `admin.order_packages` also returns the event kind;
+* a trigger on `public.orders` and `admin.transition_order_override` (new, `tracking.correct`, a reason, audited): an order cannot leave Live Tracking while a package has not arrived unless the owner overrides it;
+* `admin.create_simple_order` (both forms): a new simplified order takes workflow version 2 and the branch of its type (Whole PC → build steps, component / bundle → items-arrived steps);
+* `private.test_deletion_enabled` (new) and `private.record_plan_checked`: the administrative deletion turns its "financial history is kept" blocker into a named warning **only where the DEV marker says the database is the verified DEV test database**; everywhere else it is exactly what it was.
+
+**Existing records are not touched.** No order, payment, shipment event, loyalty entry or official-number counter changes; orders already on the earlier workflow (including cancelled ones) are not rewritten.
+
+**Recovery prerequisites (before applying anywhere hosted):** (1) a fresh in-database snapshot: `supabase/release/order_status_tracking_backup.sql` (writes `backup_v3`, `backup_v3_private`; never overwrites; keeps the earlier `backup_v2`); (2) the rollback script `supabase/release/order_status_tracking_rollback.sql` (restores every earlier function body, drops the new objects and columns, restores the earlier wording; refuses while corrections exist unless `set m1.confirm_status_tracking_rollback = 'discard-new-data'`); (3) the independent, encrypted copy and its restore verification that the owner already requires (an in-database snapshot does not survive the loss of the database). Both scripts are rehearsed on disposable PostgreSQL servers by `supabase/tests/status-tracking.rollback.db.test.mjs`.
+
+**DEV only, after the migration, never a migration:** `supabase/dev-only/test-record-deletion/install.sql` (needs its attestation and the DEV synthetic-cleanup marker; installs **disabled**), `enable.sql`, `disable.sql`, `uninstall.sql`. Nothing here deletes a record; the owner deletes test records through the existing delete icons (owner only, second factor, audited). Never run on operations or production.

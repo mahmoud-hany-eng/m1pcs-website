@@ -40,7 +40,7 @@ describe("it can never ride along with a release", () => {
     }
   });
 
-  it("the folder holds exactly the documented files: a README, the rehearsed rollback of the cost-recovery release, and install / enable / disable / uninstall", () => {
+  it("the folder holds exactly the documented files: a README, the rehearsed rollback of the cost-recovery release, install / enable / disable / uninstall of the synthetic cleanup, and the same four of the test-record deletion", () => {
     const files = walk("supabase/dev-only", () => true).sort();
     assert.deepEqual(files, [
       "supabase/dev-only/README.md",
@@ -49,6 +49,10 @@ describe("it can never ride along with a release", () => {
       `${DEVONLY}/enable.sql`,
       `${DEVONLY}/install.sql`,
       `${DEVONLY}/uninstall.sql`,
+      "supabase/dev-only/test-record-deletion/disable.sql",
+      "supabase/dev-only/test-record-deletion/enable.sql",
+      "supabase/dev-only/test-record-deletion/install.sql",
+      "supabase/dev-only/test-record-deletion/uninstall.sql",
     ]);
   });
 

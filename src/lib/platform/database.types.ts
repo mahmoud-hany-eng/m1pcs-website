@@ -207,6 +207,8 @@ export interface OrderPackageEventRow {
   message: string | null;
   /** The place the update reports (optional). */
   location: string | null;
+  /** "correction" for an entry the owner added after Live Tracking ended; the reason stays private. */
+  event_kind: "update" | "correction";
   created_at: Timestamp;
 }
 

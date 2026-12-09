@@ -176,7 +176,7 @@ suite("order workflow v2: database layer (real PostgreSQL 16, real migrations, r
       const label = (code) => read(`select customer_label from public.order_statuses where code = '${code}'`);
       assert.deepEqual(
         ["awaiting_deposit", "deposit_received", "order_confirmed", "live_tracking", "arrived_in_qatar", "carrier_delivering", "building", "quality_check", "items_arrived", "awaiting_scheduling", "ready_for_delivery", "delivered"].map(label),
-        ["Awaiting deposit", "Deposit confirmed", "Order confirmed", "Live tracking", "Order arrived in Qatar", "Carrier delivering order to M1", "M1 is building your PC", "Final quality checks", "Items arrived at M1", "Awaiting scheduling for pickup or delivery", "Ready for delivery or pickup", "Delivered / Collected"],
+        ["Awaiting deposit", "Deposit confirmed", "Order confirmed", "Live Tracking", "Order has arrived in Qatar", "Carrier is delivering the order to M1", "M1 is building your PC", "Final quality checks", "Items have arrived at M1", "Awaiting pickup or delivery scheduling", "Ready for delivery or pickup", "Delivered / Collected"],
       );
     });
 
