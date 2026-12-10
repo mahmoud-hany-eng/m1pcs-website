@@ -13,7 +13,12 @@ function PackagePanel({ pack, formatTime, audience }: { pack: PackageNode; forma
   return (
     <div className="flex flex-col gap-3" data-testid="package-timeline" data-updates={pack.updates.length}>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary" data-testid="package-number">
-        <span>{pack.trackingNumber ? <>Tracking number: <span className="font-mono text-white">{pack.trackingNumber}</span></> : "No tracking number yet"}</span>
+        {/* The details row exists only when there is something to show: nothing is shown for a missing tracking number (and the customer is never sent a private one). */}
+        {pack.trackingNumber ? (
+          <span data-testid="package-tracking-number">
+            Tracking number: <span className="font-mono text-white">{pack.trackingNumber}</span>
+          </span>
+        ) : null}
         {carrier ? (
           <span data-testid="package-carrier">
             {carrier.href ? (
@@ -22,6 +27,9 @@ function PackagePanel({ pack, formatTime, audience }: { pack: PackageNode; forma
               carrier.text
             )}
           </span>
+        ) : null}
+        {audience === "staff" && (pack.trackingNumber || carrier) && !pack.shared ? (
+          <span className="rounded-full border border-warning/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-warning" data-testid="package-private">Private: not shown to the customer</span>
         ) : null}
         <span className="rounded-full border border-border-strong px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted" data-testid="package-status">{pack.statusLabel}</span>
       </p>

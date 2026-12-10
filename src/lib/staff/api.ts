@@ -4,7 +4,7 @@ import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } fro
 import type {
   AuditRow, OrderCashbackView, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
-  PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile,
+  PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount,
 } from "./types";
 import type {
   AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
@@ -239,8 +239,13 @@ export function staffApi(staff: VerifiedStaff) {
       return { id: value, replayed };
     },
     addOrderPackage: (orderId: string) => call<{ package_id: string; position: number }>("add_order_package", [orderId]),
-    updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null = null) =>
-      call<{ package_id: string; changed: boolean }>("update_order_package_located", [packageId, trackingNumber, carrier, status, message, location]),
+    updateOrderPackage: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null = null, share: boolean | null = null) =>
+      share === null
+        ? call<{ package_id: string; changed: boolean }>("update_order_package_located", [packageId, trackingNumber, carrier, status, message, location])
+        : call<{ package_id: string; changed: boolean; shared: boolean }>("update_order_package_shared", [packageId, trackingNumber, carrier, status, message, location, share]),
+    // Website accounts linked to a customer, and the owner's removal of one link (owner + second factor; the database decides)
+    customerAccounts: (customerId: string) => call<LinkedAccount[]>("list_customer_accounts", [customerId]),
+    unlinkCustomerAccount: (customerId: string, userId: string) => call<{ customer_id: string; user_id: string; codes_revoked: number }>("unlink_customer_account", [customerId, userId]),
     // After Live Tracking an entry in a package's shipment history is a correction: owner only, with a reason, audited.
     correctPackageUpdate: (packageId: string, trackingNumber: string | null, carrier: string | null, status: string, message: string | null, location: string | null, reason: string) =>
       call<{ package_id: string; event_id: string }>("correct_package_update", [packageId, trackingNumber, carrier, status, message, location, reason]),

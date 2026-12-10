@@ -173,11 +173,14 @@ export function CustomerForm() {
   );
 }
 
-export function IssueClaimCodeForm({ customerId }: { customerId: string }) {
+export function IssueClaimCodeForm({ customerId, customerName, customerCode, phone }: { customerId: string; customerName: string; customerCode: string | null; phone: string | null }) {
   const [state, action, pending] = useStaffForm(issueClaimCodeAction);
   return (
     <form action={action} className="flex flex-col gap-3" noValidate>
       <input type="hidden" name="customer_id" value={customerId} />
+      <p className="rounded-glass-sm border border-border bg-white/[0.03] px-3 py-2 text-sm text-text-secondary" data-testid="claim-code-recipient">
+        This code is for <span className="font-semibold text-white">{customerName}</span> · <span className="font-mono">{customerCode ?? "no reference"}</span> · {phone ?? "no phone number"}. Check it is the right person before you send it.
+      </p>
       {state.status === "success" && state.secret ? (
         <div role="status" className="rounded-glass-sm border border-accent/40 bg-accent/10 p-4">
           <p className="text-sm text-white/90">{state.message}</p>

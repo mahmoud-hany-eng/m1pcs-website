@@ -86,6 +86,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     position: p.position,
     trackingNumber: p.tracking_number,
     carrier: p.carrier,
+    shared: p.share_tracking ?? true,
     statusLabel: packageStatusLabel(p.status),
     events: p.events.map((e) => ({ id: e.id, title: packageStatusLabel(e.status), message: e.message, location: e.location, created_at: e.created_at, kind: e.kind, by: e.by })),
   }));
@@ -99,7 +100,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         packages: onCurrentWorkflow ? packageInputs : [],
       })
     : null;
-  const packageChoices = packages.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.tracking_number, carrier: p.carrier, status: p.status }));
+  const packageChoices = packages.map((p) => ({ id: p.id, position: p.position, share: p.share_tracking ?? true, trackingNumber: p.tracking_number, carrier: p.carrier, status: p.status }));
   const notArrived = packages.filter((p) => !["arrived_in_qatar", "out_for_delivery", "delivered"].includes(p.status)).length;
   const phase = order.tracking_phase ?? null;
   const type = order.fulfillment_type ?? null;

@@ -3,6 +3,7 @@ import { AdminMissing } from "@/components/admin/Missing";
 import { Badge, DataTable, Empty, KeyValues, LinkButton, Money, Section, StatusBadge } from "@/components/admin/ui";
 import { CustomerOrderHistory } from "@/components/admin/finance";
 import { IssueClaimCodeForm, RevokeClaimCodeForm } from "@/components/admin/forms";
+import { LinkedAccounts } from "@/components/admin/linked-accounts";
 import { Notice } from "@/components/account/ui";
 import { formatDay, formatWhen, orderDateParts, sourceLabel } from "@/lib/staff/format";
 import { effectiveCustomerSince } from "@/lib/platform/customer-since";
@@ -14,7 +15,7 @@ import { RefundStatusBadge } from "@/components/admin/refund-panels";
 import { recoveryAmountText, refundScopeLabel } from "@/lib/staff/refunds";
 import { formatQar } from "@/lib/platform/money";
 import { SYNTHETIC_CLEANUP_PERMISSION, isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
-import type { ClaimCodeRow, CustomerDetail } from "@/lib/staff/types";
+import type { ClaimCodeRow, CustomerDetail, LinkedAccount } from "@/lib/staff/types";
 
 const CODE_TONE = { active: "progress", used: "done", revoked: "cancelled", expired: "neutral" } as const;
 
@@ -31,6 +32,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   }
   const manage = can("customers.manage");
   const codes: ClaimCodeRow[] = manage ? await api.claimCodes(id) : [];
+  const accounts: LinkedAccount[] = manage ? await api.customerAccounts(id) : [];
   const orders = customer.orders ?? [];
   // The same "customer since" the Customers list shows: the first historical purchase for an imported customer, the profile's creation otherwise.
   // (The orders are only sent to a person who may read orders; without them the profile's creation date is shown.)
@@ -79,12 +81,25 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
           />
         </Section>
 
+        {manage && accounts.length > 0 ? (
+          <Section title="Linked Website Account">
+            <LinkedAccounts
+              accounts={accounts}
+              customerId={customer.id}
+              customerName={customer.full_name}
+              customerCode={customer.customer_code}
+              canUnlink={can("customers.unlink")}
+              formatWhen={Object.fromEntries(accounts.map((a) => [a.user_id, formatWhen(a.linked_at)]))}
+            />
+          </Section>
+        ) : null}
+
         {manage ? (
           <Section title="Claim code">
             <p className="mb-4 text-sm text-text-secondary">
               To link this customer&apos;s earlier orders to their website account, give them a claim code. They enter it after signing in. A code works once, expires, and can be revoked. Nothing is ever linked by matching an email address or a phone number.
             </p>
-            <IssueClaimCodeForm customerId={customer.id} />
+            <IssueClaimCodeForm customerId={customer.id} customerName={customer.full_name} customerCode={customer.customer_code} phone={customer.phone} />
             <div className="mt-5">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Codes issued</h3>
               {codes.length === 0 ? (

@@ -78,7 +78,9 @@ export async function updatePackageAction(_previous: StaffFormState, formData: F
     if (!isUuid(orderId) || !isUuid(packageId)) return badId();
     const parsed = parsePackageUpdate(formData);
     if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
-    const { changed } = await api.updateOrderPackage(packageId, parsed.value.trackingNumber, parsed.value.carrier, parsed.value.status, parsed.value.message, parsed.value.location);
+    // The checkbox is an explicit choice only when the form says it was shown; otherwise the visibility stays exactly as it is.
+    const share = formData.get("share_present") === "1" ? formData.get("share_tracking") === "yes" : null;
+    const { changed } = await api.updateOrderPackage(packageId, parsed.value.trackingNumber, parsed.value.carrier, parsed.value.status, parsed.value.message, parsed.value.location, share);
     revalidatePath(`/admin/orders/${orderId}`);
     return { status: "success", message: changed ? "The package was updated." : "Nothing was different, so nothing was added." };
   });

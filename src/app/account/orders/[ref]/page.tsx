@@ -34,8 +34,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
   const packageInputs: PackageInput[] = detail.packages.map(({ pack, events }) => ({
     id: pack.id,
     position: pack.position,
-    trackingNumber: pack.tracking_number,
-    carrier: pack.carrier,
+    trackingNumber: pack.shared_tracking_number,
+    carrier: pack.shared_carrier,
     statusLabel: packageStatusLabel(pack.status),
     events: events.map((e) => ({ id: e.id, title: packageStatusLabel(e.status), message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })),
   }));

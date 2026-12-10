@@ -108,6 +108,13 @@ export interface CustomerDetail {
   orders?: CustomerOrderRow[];
   loyalty_points?: number;
 }
+/** A website account linked to a customer record (what the customer page shows the owner). */
+export interface LinkedAccount {
+  user_id: string;
+  email: string | null;
+  linked_at: string;
+  linked_via: "self_signup" | "claim_code" | "admin";
+}
 export interface ClaimCodeRow {
   id: string;
   created_at: string;
@@ -652,6 +659,8 @@ export interface OrderPackage {
   position: number;
   tracking_number: string | null;
   carrier: string | null;
+  /** May the customer see the tracking number and the carrier or link? (They are kept either way.) */
+  share_tracking?: boolean;
   status: string;
   updated_at: string;
   /** Newest first. */

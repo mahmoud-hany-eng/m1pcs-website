@@ -93,6 +93,8 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pric
 export interface PackageChoice {
   id: string;
   position: number;
+  /** Is the tracking number / carrier shared with the customer now? (A new package starts private.) */
+  share: boolean;
   trackingNumber: string | null;
   carrier: string | null;
   status: string;
@@ -149,6 +151,13 @@ export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackag
             <Input state={state} id="pu-message" name="message" maxLength={500} autoComplete="off" placeholder="What the carrier reported" />
           </Field>
         </div>
+        {correction ? null : (
+          <label className="flex items-center gap-2 text-sm text-text-secondary" htmlFor="pu-share">
+            <input type="hidden" name="share_present" value="1" />
+            <input id="pu-share" type="checkbox" name="share_tracking" value="yes" defaultChecked={current.share} className="h-4 w-4 shrink-0 accent-primary" data-testid="share-tracking" />
+            <span>Share tracking details with customer</span>
+          </label>
+        )}
         {correction ? (
           <Field id="pu-reason" label="Reason for the correction" hint="Kept in the audit trail; the customer sees only that it is a correction." error={errorOf(state, "reason")}>
             <Input state={state} id="pu-reason" name="reason" maxLength={500} autoComplete="off" />

@@ -71,6 +71,7 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
     for (const [n, status, tn, msg, loc] of [[1, "ordered", "AB-111", "Ordered from Amazon", null], [1, "shipped", "AB-111", "Left the warehouse", "Memphis, US"], [1, "in_transit", "AB-111", "Cleared customs", "Hamad International Airport, Doha, Qatar"], [2, "ordered", "CD-222", null, null], [2, "issue", "CD-222", "Held at customs: waiting for the invoice", "Doha customs"]]) {
       one(`select admin.update_order_package('${pk(n)}', '${tn}', 'Aramex', '${status}', ${lit(msg)}, ${lit(loc)});`);
     }
+    one(`select admin.set_package_tracking_share('${pk(1)}', true);`); // new packages start private; this one is shared so the customer's page shows it
     one(`select admin.add_order_cost_simple('${ids.pc}', gen_random_uuid(), 'Amazon US', 'RTX 5070 Ti graphics card with a long description to test the wrapping', 250000);`);
     one(`select admin.add_order_cashback('${ids.pc}', gen_random_uuid(), 'Amazon US', 'Amazon cashback on the graphics card', 12500);`);
     ownerPerms = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.olivia)));
@@ -94,14 +95,14 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
     html.ended = document(await draw(orderPage, { params: Promise.resolve({ id: ids.ended }) }));
     // what the customer's own session reads, drawn with the same shared timeline
     const rows = (sql) => q(`select coalesce(jsonb_agg(t), '[]'::jsonb)::text from (${sql}) t`, AS.alice);
-    const packs = rows(`select * from public.order_packages where order_id = '${ids.pc}' order by position`);
+    const packs = rows(`select id, order_id, position, status, created_at, updated_at, shared_tracking_number, shared_carrier from public.order_packages where order_id = '${ids.pc}' order by position`);
     const events = rows(`select id, package_id, status, message, location, created_at, event_kind from public.order_package_events where package_id in (select id from public.order_packages where order_id = '${ids.pc}') order by created_at, id`);
     const stages = ["awaiting_deposit", "deposit_received", "order_confirmed", "live_tracking", "arrived_in_qatar", "carrier_delivering", "building", "quality_check", "ready_for_delivery", "delivered"].map((code, i) => ({ code, label: { live_tracking: "Live Tracking", arrived_in_qatar: "Order has arrived in Qatar", carrier_delivering: "Carrier is delivering the order to M1" }[code] ?? code.replaceAll("_", " "), description: "", position: (i + 1) * 10, shows_tracking: code === "live_tracking" }));
     const timeline = timelineModel.buildWorkflowTimeline({
       stages,
       status: { code: "live_tracking", label: "Live Tracking" },
       events: [],
-      packages: packs.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.tracking_number, carrier: p.carrier, statusLabel: p.status, events: events.filter((e) => e.package_id === p.id).map((e) => ({ id: e.id, title: e.status.replaceAll("_", " "), message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })) })),
+      packages: packs.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.shared_tracking_number, carrier: p.shared_carrier, statusLabel: p.status, events: events.filter((e) => e.package_id === p.id).map((e) => ({ id: e.id, title: e.status.replaceAll("_", " "), message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })) })),
     });
     html.customer = document(renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline, formatTime: (iso) => iso.slice(0, 16).replace("T", " "), audience: "customer" })));
     browser = await playwright.chromium.launch({ args: ["--no-sandbox"] });
@@ -194,7 +195,7 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
           assert.ok(box && box.x >= -1 && box.x + box.width <= viewport.width + 1, "the form fits");
           const button = await form.locator('button[type="submit"]').first().boundingBox();
           assert.ok(button && button.height >= 40, "the Add tracking update button is a comfortable target");
-          assert.equal(await form.locator("input[name], select[name]").evaluateAll((els) => els.map((e) => e.name).filter((n) => !["order_id"].includes(n)).join(",")), "package_id,status,tracking_number,carrier,location,message");
+          assert.equal(await form.locator("input[name], select[name]").evaluateAll((els) => els.map((e) => e.name).filter((n) => !["order_id"].includes(n)).join(",")), "package_id,status,tracking_number,carrier,location,message,share_present,share_tracking");
         } finally {
           await close();
         }

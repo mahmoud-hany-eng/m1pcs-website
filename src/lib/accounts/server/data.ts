@@ -16,7 +16,7 @@ import type {
   OrderStatusRow,
   OrderWorkflowStageRow,
   OrderPackageEventRow,
-  OrderPackageRow,
+  CustomerPackageRow,
   OrderTrackingEventRow,
   PaymentRow,
 } from "@/lib/platform/database.types";
@@ -120,7 +120,7 @@ export interface OrderDetail {
   events: OrderTrackingEventRow[];
   payments: PaymentRow[];
   /** The packages of this order with their updates, newest update first (empty for an order that has none). */
-  packages: { pack: OrderPackageRow; events: OrderPackageEventRow[] }[];
+  packages: { pack: CustomerPackageRow; events: OrderPackageEventRow[] }[];
   /** The refunds of this order the customer may see (recorded or returned), oldest first. Empty on a database that has no refund table yet. */
   refunds: OrderRefundRow[];
 }
@@ -138,7 +138,7 @@ export async function loadOrderDetail(supabase: AppSupabaseClient, ref: string):
     supabase.from("order_refunds").select("*").eq("order_id", order.id).order("refund_date", { ascending: true }).order("created_at", { ascending: true }),
   ]);
   // Packages are read with the customer's own session: the database returns only those of an order that is theirs. A database that has no package table yet reads as none.
-  const packs = await supabase.from("order_packages").select("*").eq("order_id", order.id).order("position", { ascending: true });
+  const packs = await supabase.from("order_packages").select("id, order_id, position, status, created_at, updated_at, shared_tracking_number, shared_carrier").eq("order_id", order.id).order("position", { ascending: true });
   const missing = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205";
   if (packs.error && !missing(packs.error)) fail("order packages", packs.error);
   const packRows = packs.error ? [] : (packs.data ?? []);

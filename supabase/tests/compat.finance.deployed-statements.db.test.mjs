@@ -64,7 +64,7 @@ const NEW_STATEMENTS = [
   // the owner refinements (PLAT-0014, migration 20261209120000): cashback received, the located package update, the simplified order with its pricing; additive; earlier websites never call them
   "add_order_cashback", "create_simple_order_priced", "order_cashback", "update_order_package_located", "void_order_cashback",
   // the order status wording and the nested live tracking (migration 20261210120000): the audited correction of a shipment update, and the owner's override of the in-transit guard; additive; earlier websites never call them
-  "correct_package_update", "transition_order_override", "order_test_mark", "set_test_order",
+  "correct_package_update", "transition_order_override", "order_test_mark", "set_test_order", "list_customer_accounts", "unlink_customer_account", "update_order_package_shared",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);

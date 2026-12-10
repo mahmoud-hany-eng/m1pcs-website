@@ -45,7 +45,7 @@ suite("the order-status-and-tracking migration can be rolled back, and the rollb
 
   before(() => {
     before_ = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    after_ = startDatabase({ schedule: "confirmed" });
+    after_ = startDatabase({ schedule: "confirmed", before: "20261211120000_account_unlink_and_tracking_visibility.sql" });
   });
   after(() => {
     before_?.stop();
@@ -77,7 +77,7 @@ suite("the order-status-and-tracking migration can be rolled back, and the rollb
   });
 
   it("the rollback refuses while a correction exists, changes nothing, and on an explicit confirmation discards only that data; orders, payments, history and ordinary events are exactly what they were", () => {
-    const db = startDatabase({ schedule: "confirmed" });
+    const db = startDatabase({ schedule: "confirmed", before: "20261211120000_account_unlink_and_tracking_visibility.sql" });
     try {
       const order = create(db, "whole_pc", 100000, "rollback-v3-order-1");
       toLive(db, order);

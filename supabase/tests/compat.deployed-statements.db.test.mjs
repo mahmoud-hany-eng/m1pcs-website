@@ -68,7 +68,7 @@ const REFUND_RELEASE_STATEMENTS = [
 const RECOVERY_RELEASE_STATEMENTS = ["hist_set_refund_recovery", "record_refund_recovery"];
 /** PLAT-0012: the administrative deletion of customers and orders (records.delete). */
 /** The order status and nested live tracking release (migration 20261210120000): the audited correction of a shipment update and the owner's override of the in-transit guard. */
-const STATUS_TRACKING_STATEMENTS = ["correct_package_update", "order_test_mark", "set_test_order", "transition_order_override"];
+const STATUS_TRACKING_STATEMENTS = ["correct_package_update", "list_customer_accounts", "order_test_mark", "set_test_order", "transition_order_override", "unlink_customer_account", "update_order_package_shared"];
 const RECORDS_DELETE_STATEMENTS = ["assign_order_reference", "proposed_reference_mapping", "records_delete", "records_delete_preview"];
 /** PLAT-0013: the simplified order, packages, vendor costs and PayLater. */
 const SIMPLIFY_RELEASE_STATEMENTS = ["add_order_cost_simple", "add_order_package", "create_simple_order", "order_cost_vendors", "order_packages", "order_paylater", "record_paylater", "update_order_package", "add_order_cashback", "create_simple_order_priced", "order_cashback", "update_order_package_located", "void_order_cashback"];

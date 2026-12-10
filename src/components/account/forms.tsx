@@ -249,7 +249,7 @@ export function ClaimForm() {
         <Link href="/account" className="text-accent underline-offset-2 hover:underline">
           start with a new profile
         </Link>
-        , but an account that starts with a new profile cannot be linked to an older one later.
+        . You can still link earlier WhatsApp orders to it afterwards with a code from M1.
       </p>
     </form>
   );

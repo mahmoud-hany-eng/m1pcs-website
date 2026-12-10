@@ -223,7 +223,7 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       assert.equal(mine.length, 1);
       assert.deepEqual(Object.keys(mine[0]).sort(), ["created_at", "event_kind", "id", "location", "message", "package_id", "status"], "no author, no reason, no staff note");
       assert.equal(rows(`select * from public.order_package_events where package_id = '${p1}'`, AS.bob).length, 0);
-      assert.equal(rows(`select * from public.order_packages where order_id = '${id}'`, AS.bob).length, 0);
+      assert.equal(rows(`select id from public.order_packages where order_id = '${id}'`, AS.bob).length, 0);
       denied(`select * from private.order_package_event_authors;`, AS.alice, /permission denied|schema/);
       denied(`insert into public.order_package_events (package_id, status) values ('${p1}', 'delivered');`, AS.alice, /permission denied|row-level|ERROR/);
       denied(`select admin.update_order_package('${p1}', null, null, 'delivered', 'x', 'y');`, AS.alice, /permission denied|ERROR/);

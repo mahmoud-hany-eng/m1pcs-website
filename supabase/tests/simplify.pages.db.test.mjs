@@ -18,6 +18,7 @@ const suite = haveServer ? describe : describe.skip;
 
 register("./support/page-render-loader.mjs", import.meta.url);
 const require = createRequire(import.meta.url);
+const { createElement } = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
 const lines = (out) => out.split("\n").filter((l) => l !== "");
@@ -39,6 +40,9 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
   let ordersPage;
   let timelineModel;
   let timelineView;
+  let simpleForms;
+  let adminForms;
+  let linkedView;
   let ids = {};
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
   const q = (sql, who) => JSON.parse(read(sql, who));
@@ -88,6 +92,9 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     ordersPage = await import("../../src/app/admin/orders/page.tsx");
     timelineModel = await import("../../src/lib/workflow/timeline.ts");
     timelineView = await import("../../src/components/workflow/WorkflowTimeline.tsx");
+    simpleForms = await import("../../src/components/admin/simple-forms.tsx");
+    adminForms = await import("../../src/components/admin/forms.tsx");
+    linkedView = await import("../../src/components/admin/linked-accounts.tsx");
   });
   after(() => db?.stop());
 
@@ -150,7 +157,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     // the order is in Live Tracking, so the compact form is available, with the fields the owner listed
     const form = block(html, "package-update-form");
     assert.ok(form, "the compact tracking form is on the page");
-    assert.deepEqual([...new Set(names(form).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["package_id", "status", "tracking_number", "carrier", "location", "message"]);
+    assert.deepEqual([...new Set(names(form).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["package_id", "status", "tracking_number", "carrier", "location", "message", "share_present", "share_tracking"]);
     assert.match(text(form), /Add tracking update/);
     assert.match(text(from(html, "workflow-stage")), /Awaiting deposit/);
     assert.doesNotMatch(text(html), /Order received.*Awaiting deposit.*Deposit confirmed/s, "the journey starts at Awaiting deposit");
@@ -220,6 +227,39 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.equal(tag(renderToStaticMarkup(await orderPage.default({ params: Promise.resolve({ id: ids.pc }) })), "test-order-toggle"), null);
   });
 
+  it("PLAT-0016: no placeholder for missing tracking details (customer or staff), private details are marked for staff only, the form has the share checkbox, the claim code form names the customer, the linked-account section names the account", async () => {
+    const stages = [{ code: "live_tracking", label: "Live Tracking", description: "", position: 1, shows_tracking: true }];
+    const build = (shared, number, carrier) => timelineModel.buildWorkflowTimeline({ stages, status: { code: "live_tracking", label: "Live Tracking" }, events: [], packages: [{ id: "p1", position: 1, trackingNumber: number, carrier, shared, statusLabel: "Shipped", events: [] }] });
+    const draw = (timeline, audience) => renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline, formatTime: (i) => i, audience }));
+    for (const audience of ["customer", "staff"]) {
+      const none = draw(build(true, null, null), audience);
+      assert.doesNotMatch(none, /No tracking number|data-testid="package-tracking-number"|data-testid="package-carrier"/, `${audience}: nothing is shown when nothing was entered`);
+      assert.match(none, /data-testid="package-status"/, "the package status stays");
+    }
+    const link = draw(build(true, null, "https://track.example.test/ABC"), "customer");
+    assert.match(link, /data-testid="package-carrier"/);
+    assert.doesNotMatch(link, /Tracking number/, "a link alone shows no number row");
+    assert.match(draw(build(true, "N-1", null), "customer"), /Tracking number: <span[^>]*>N-1/);
+    // private details: the customer is never given them (the server sends none); staff see them marked
+    const priv = draw(build(false, "N-2", "Aramex"), "staff");
+    assert.match(priv, /data-testid="package-private"/);
+    assert.doesNotMatch(draw(build(true, null, null), "staff"), /package-private/);
+    // the form: the checkbox is unchecked for a private package and checked for a shared one
+    const formHtml = (share) => renderToStaticMarkup(createElement(simpleForms.PackageUpdateCompactForm, { orderId: "o1", packages: [{ id: "p1", position: 1, share, trackingNumber: null, carrier: null, status: "ordered" }], mode: "live", canAddPackage: false }));
+    assert.match(tag(formHtml(false), "share-tracking"), /^(?!.*checked)/);
+    assert.match(tag(formHtml(true), "share-tracking"), /checked/);
+    assert.match(text(formHtml(false)), /Share tracking details with customer/);
+    // the claim code form says exactly who the code is for; the linked-account section names the account and the customer
+    const claim = renderToStaticMarkup(createElement(adminForms.IssueClaimCodeForm, { customerId: "c1", customerName: "Alice Test", customerCode: "C2600001", phone: "+97455550001" }));
+    assert.match(text(from(claim, "claim-code-recipient")), /Alice Test.*C2600001.*\+97455550001/);
+    assert.match(claim, /24 hours/);
+    const linked = renderToStaticMarkup(createElement(linkedView.LinkedAccounts, { accounts: [{ user_id: "u1", email: "alice.login@example.test", linked_at: "2026-12-01T10:00:00Z", linked_via: "claim_code" }, { user_id: "u2", email: "other@example.test", linked_at: "2026-12-02T10:00:00Z", linked_via: "admin" }], customerId: "c1", customerName: "Alice Test", customerCode: "C2600001", canUnlink: true, formatWhen: {} }));
+    assert.equal([...linked.matchAll(/data-testid="linked-account"/g)].length, 2, "each account is shown separately");
+    assert.match(text(linked), /alice\.login@example\.test.*Claim code/);
+    assert.match(text(linked), /Unlink this account\?.*alice\.login@example\.test.*Alice Test.*C2600001.*Nothing is deleted/);
+    assert.equal([...renderToStaticMarkup(createElement(linkedView.LinkedAccounts, { accounts: [{ user_id: "u1", email: "a@example.test", linked_at: "x", linked_via: "admin" }], customerId: "c1", customerName: "A", customerCode: null, canUnlink: false, formatWhen: {} })).matchAll(/unlink-account/g)].length, 0, "no button without the permission");
+  });
+
   it("the cost form has exactly a vendor (the seven), a description and an amount; the payment form a type, a method and an amount", async () => {
     const html = await orderHtml(ids.pc);
     const cost = block(html, "simple-cost-form");
@@ -259,7 +299,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
 
   it("a customer sees the packages of their own order nested in Live Tracking, with the events staff entered (location and time), tracking number and carrier, no staff name; and nobody else sees them", async () => {
     const rows = (sql) => q(`select coalesce(jsonb_agg(t), '[]'::jsonb)::text from (${sql}) t`, AS.alice);
-    const packs = rows(`select * from public.order_packages where order_id = '${ids.pc}' order by position`);
+    const packs = rows(`select id, order_id, position, status, created_at, updated_at, shared_tracking_number, shared_carrier from public.order_packages where order_id = '${ids.pc}' order by position`);
     assert.equal(packs.length, 3);
     const events = rows(`select id, package_id, status, message, location, created_at, event_kind from public.order_package_events where package_id in (select id from public.order_packages where order_id = '${ids.pc}') order by created_at, id`);
     assert.equal(events.length, 2);
@@ -268,13 +308,22 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
       stages,
       status: { code: "live_tracking", label: "Live Tracking" },
       events: [],
-      packages: packs.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.tracking_number, carrier: p.carrier, statusLabel: p.status, events: events.filter((e) => e.package_id === p.id).map((e) => ({ id: e.id, title: e.status, message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })) })),
+      packages: packs.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.shared_tracking_number, carrier: p.shared_carrier, statusLabel: p.status, events: events.filter((e) => e.package_id === p.id).map((e) => ({ id: e.id, title: e.status, message: e.message, location: e.location, created_at: e.created_at, kind: e.event_kind })) })),
     });
     const html = renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline, formatTime: (iso) => iso, audience: "customer" }));
     const t = text(html);
     assert.match(t, /Package 1 of 3/);
     assert.match(t, /Cleared customs/);
-    assert.match(t, /AB-111/);
+    // a new package starts private: the customer's session is never sent its number or carrier, and the page shows no placeholder for them
+    assert.doesNotMatch(t, /AB-111|Aramex|No tracking number/);
+    assert.equal(packs[0].shared_tracking_number, null);
+    // the owner shares package 1: the customer now sees it, and only that package
+    one(`select admin.set_package_tracking_share('${packs[0].id}', true);`);
+    const shared = rows(`select id, order_id, position, status, created_at, updated_at, shared_tracking_number, shared_carrier from public.order_packages where order_id = '${ids.pc}' order by position`);
+    assert.deepEqual(shared.map((p) => p.shared_tracking_number), ["AB-111", null, null]);
+    const sharedTimeline = timelineModel.buildWorkflowTimeline({ stages, status: { code: "live_tracking", label: "Live Tracking" }, events: [], packages: shared.map((p) => ({ id: p.id, position: p.position, trackingNumber: p.shared_tracking_number, carrier: p.shared_carrier, statusLabel: p.status, events: [] })) });
+    assert.match(text(renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline: sharedTimeline, formatTime: (iso) => iso, audience: "customer" }))), /Tracking number: AB-111.*Aramex/);
+    assert.equal([...renderToStaticMarkup(timelineView.WorkflowTimeline({ timeline: sharedTimeline, formatTime: (iso) => iso, audience: "customer" })).matchAll(/data-testid="package-tracking-number"/g)].length, 1);
     assert.equal([...html.matchAll(/data-testid="live-tracking-section"/g)].length, 1);
     assert.doesNotMatch(html, /data-testid="route-stage"/);
     assert.doesNotMatch(t, /Owner \(test\)/);

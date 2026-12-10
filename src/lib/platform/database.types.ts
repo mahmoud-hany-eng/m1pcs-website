@@ -193,12 +193,19 @@ export interface OrderPackageRow {
   id: Uuid;
   order_id: Uuid;
   position: number;
+  /** PRIVATE (staff only): a customer session is not allowed to read these three columns at all (column privileges); the customer reads the shared_* copies. */
   tracking_number: string | null;
   carrier: string | null;
+  share_tracking: boolean;
+  /** What staff chose to share with the customer: null when the details are private or none were entered. The private values are not readable by a customer at all. */
+  shared_tracking_number: string | null;
+  shared_carrier: string | null;
   status: string;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
+/** What a customer session may read of a package (the private tracking number, carrier and the sharing flag are not readable by it). */
+export type CustomerPackageRow = Omit<OrderPackageRow, "tracking_number" | "carrier" | "share_tracking">;
 /** table: public.order_package_events (what staff said about a package; the author is never shown to a customer) */
 export interface OrderPackageEventRow {
   id: Uuid;
