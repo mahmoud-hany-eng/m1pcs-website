@@ -58,6 +58,7 @@ suite("the simplified Orders page in a real browser: desktop, laptop, tablet and
     ...refundApi((sql) => q(sql, who)),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, who),
     claimCodes: async () => [],
+    customerAccounts: async () => [],
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${num(year)}, ${num(month)})::text`, who),
   });

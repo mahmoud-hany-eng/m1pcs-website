@@ -81,6 +81,7 @@ suite("the historical import screens, rendered with the database's own answers (
     overview: async (year = null) => q(`select admin.overview_summary(${num(year)})::text`, who),
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, who),
     claimCodes: async (cid) => q(`select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb)::text from admin.list_claim_codes(${lit(cid)}) t`, who),
+    customerAccounts: async () => [],
     customerOrders: async (cid, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`, who),
   });
   async function render(page, args = {}, { who = AS.olivia, permissions = ownerPerms } = {}) {

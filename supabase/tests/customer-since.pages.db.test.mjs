@@ -43,6 +43,7 @@ suite("the staff's customer page and the Customers list agree on Customer since"
     ...refundApi((sql) => q(sql, as)),
     getCustomer: async (id) => q(`select admin.get_customer(${lit(id)})::text`, as),
     claimCodes: async () => [],
+    customerAccounts: async () => [],
     customerOrders: async (id, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(id)}, ${limit}, ${offset})::text`, as),
   });
   async function renderDetail(id, { as = AS.olivia, permissions = ownerPerms } = {}) {

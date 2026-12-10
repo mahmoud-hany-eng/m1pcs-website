@@ -65,6 +65,7 @@ suite("the Test data pages: drawn with the database's own answers, closed unless
       searchCustomers: track("customers", async (query, limit) => q(`select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb)::text from admin.search_customers(${lit(query)}, ${limit}) t`, as)),
       getCustomer: track("getCustomer", async (id) => q(`select admin.get_customer(${lit(id)})::text`, as)),
       claimCodes: async () => [],
+      customerAccounts: async () => [],
       customerOrders: async (id) => q(`select admin.customer_orders(${lit(id)}, 25, 0)::text`, as),
       ...refundApi((sql) => q(sql, as)),
     };

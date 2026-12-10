@@ -58,6 +58,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
     },
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`),
     claimCodes: async () => [],
+    customerAccounts: async () => [],
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`),
     customerOrders: async (cid, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`),
     listPayments: async (limit, offset) => q(`select admin.list_payments(${limit}, ${offset})::text`),

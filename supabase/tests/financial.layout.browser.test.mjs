@@ -50,6 +50,7 @@ suite("the finance screens in a real browser: desktop and phone widths", { skip 
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, AS.olivia),
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, AS.olivia),
     claimCodes: async () => [],
+    customerAccounts: async () => [],
     orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, AS.olivia),
     searchCustomers: async () => [],
     listOrders: async ({ status = null, search = null, limit = 50, offset = 0 } = {}) => q(`select admin.list_orders(${lit(status)}, ${lit(search)}, ${limit}, ${offset})::text`, AS.olivia),
