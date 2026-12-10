@@ -102,10 +102,10 @@ export async function issueClaimCodeAction(_previous: StaffFormState, formData: 
 /** The owner reverses one account link. The database checks the permission (owner, second factor), removes only that link and audits it; the confirmation popup names the account and the customer. */
 export async function unlinkAccountAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const customerId = field(formData, "customer_id");
-  const userId = field(formData, "user_id");
+  const accountId = field(formData, "account_ref");
   return run(`/admin/customers/${isUuid(customerId) ? customerId : ""}`, "customers.unlink", formData, async ({ api }) => {
-    if (!isUuid(customerId) || !isUuid(userId)) return badId();
-    const { codes_revoked } = await api.unlinkCustomerAccount(customerId, userId);
+    if (!isUuid(customerId) || !isUuid(accountId)) return badId();
+    const { codes_revoked } = await api.unlinkCustomerAccount(customerId, accountId);
     revalidatePath(`/admin/customers/${customerId}`);
     return { status: "success", message: `The account was unlinked. It can no longer see this customer's records.${codes_revoked > 0 ? ` ${codes_revoked} unused claim code(s) were cancelled.` : ""} You can issue a new code.` };
   });

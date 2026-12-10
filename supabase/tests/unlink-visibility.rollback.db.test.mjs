@@ -69,7 +69,8 @@ suite("the account-unlink-and-visibility migration can be rolled back, and the r
       const done = rollback(db, "expose-private-tracking");
       assert.ok(done.ok, done.err);
       assert.equal(rows(), existing);
-      assert.equal(out(db, `select tracking_number from public.order_packages where id = '${pack}';`, AS.alice).length, 0, "Alice still reads nothing of Bob's / others' packages as before (row-level security is unchanged)");
+      assert.equal(out(db, `select tracking_number from public.order_packages where id = '${pack}';`, AS.alice)[0], "SECRET-1", "after the rollback the owner of the order can read it again (the documented, confirmed consequence)");
+      assert.equal(out(db, `select count(*) from public.order_packages where id = '${pack}';`, AS.bob)[0], "0", "row-level security is unchanged: nobody else can");
       assert.equal(out(db, `select tracking_number from public.order_packages where id = '${pack}';`)[0], "SECRET-1", "the stored value was never touched");
     } finally {
       db.stop();

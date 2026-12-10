@@ -32,7 +32,7 @@ function AccountRow({ account, customerId, customerName, customerCode, when, can
         <dialog ref={dialog} className="m-auto w-[min(92vw,28rem)] rounded-glass border border-border bg-surface-elevated p-5 text-white backdrop:bg-black/70" data-testid="unlink-dialog">
           <form action={action} className="flex flex-col gap-4" noValidate>
             <input type="hidden" name="customer_id" value={customerId} />
-            <input type="hidden" name="user_id" value={account.user_id} />
+            <input type="hidden" name="account_ref" value={account.user_id} />
             <h3 className="font-display text-lg font-semibold">Unlink this account?</h3>
             <p className="text-sm text-text-secondary">
               <span className="break-all font-semibold text-white">{account.email ?? "This account"}</span> will no longer be able to see <span className="font-semibold text-white">{customerName}</span>
