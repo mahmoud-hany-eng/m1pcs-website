@@ -477,7 +477,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     it("signing out clears the session cookie, and the account is closed again, even with the back button", async () => {
       const { context, page } = session;
       await page.goto(`${on.base}/account`);
-      await Promise.all([page.waitForURL("**/auth/sign-in**"), page.click("button:has-text('Sign out')")]);
+      await Promise.all([page.waitForURL("**/auth/sign-in**"), page.click("button:visible:has-text('Sign out')")]);
       assert.match(await text(page), /You have been signed out/);
       assert.deepEqual(await sessionCookies(context), [], "the session cookie is gone");
       await page.goto(`${on.base}/account/orders`);

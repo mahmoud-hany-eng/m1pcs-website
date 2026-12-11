@@ -1055,7 +1055,7 @@ describe("the public header's account control, in a real browser", { skip, timeo
       await signIn(page, emu.users.alice);
       await page.goto(`${sites.builtCustomer.base}/account`, { waitUntil: "networkidle" });
       await settled(page, "signed_in");
-      await Promise.all([page.waitForURL("**/auth/sign-in**"), page.click("button:has-text('Sign out')")]);
+      await Promise.all([page.waitForURL("**/auth/sign-in**"), page.click("button:visible:has-text('Sign out')")]);
       await settled(page, "signed_out");
       assert.equal(await page.locator(IDENTITY).count(), 0);
       await page.locator(MENU_BUTTON).click();
