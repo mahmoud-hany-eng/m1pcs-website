@@ -95,14 +95,9 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
           <OrderCard order={overview.latestOrder} />
         </Panel>
       ) : (
-        <EmptyState title="No orders yet" action={{ href: "/build-my-pc", label: "Request a quote" }}>
+        <EmptyState title="No orders yet" claim action={{ href: "/build-my-pc", label: "Request a quote" }}>
           <p>
-            When M1 confirms an order for you, it appears here with live updates, payments and your balance. Ordered through WhatsApp before? Ask us for a claim code and link
-            your earlier orders from the{" "}
-            <Link href="/account/claim" className="text-accent underline-offset-2 hover:underline">
-              claim page
-            </Link>
-            .
+            When M1 confirms an order for you, it appears here with live updates, payments and your balance. Ordered through WhatsApp before? Ask us for a claim code and link your earlier orders.
           </p>
         </EmptyState>
       )}

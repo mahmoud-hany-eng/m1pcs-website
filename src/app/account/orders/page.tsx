@@ -13,7 +13,7 @@ export default async function OrdersPage() {
   return (
     <AccountShell active="orders" email={user.email} title="My orders" description="Every order M1 has placed for you, newest first.">
       {cards.length === 0 ? (
-        <EmptyState title="No orders yet" action={{ href: "/build-my-pc", label: "Request a quote" }}>
+        <EmptyState title="No orders yet" claim action={{ href: "/build-my-pc", label: "Request a quote" }}>
           <p>
             You do not have any orders with M1 yet. Request a quote any time, no account needed. If your orders were placed through WhatsApp, use a claim code to link them to this account.
           </p>

@@ -514,7 +514,26 @@ describe("the public header above the dashboards, in a real browser", { skip, ti
             assert.ok(s.page <= 0, `${where}: no sideways scrolling`);
             // the customer's navigation, never the staff's
             const nav = await page.locator('nav[aria-label="Account sections"] a').evaluateAll((as) => as.map((a) => a.getAttribute("href")));
-            assert.deepEqual(nav, ["/account", "/account/orders", "/account/payments", "/account/loyalty", "/account/profile"], where);
+            assert.deepEqual(nav, ["/account", "/account/orders", "/account/payments", "/account/loyalty", "/account/profile", "/account/claim"], where);
+            // the left-hand sidebar on a desktop, one collapsed menu on a phone / tablet; the current page is highlighted; "Link my orders" is the gold, key-marked option
+            const desktop = width >= 1024;
+            assert.equal(await page.locator('[data-testid="account-nav-desktop"]').isVisible(), desktop, `${where}: sidebar only on a desktop`);
+            assert.equal(await page.locator('[data-testid="account-nav-mobile"]').isVisible(), !desktop, `${where}: collapsible menu only below a desktop`);
+            if (desktop) {
+              const side = await page.locator('[data-testid="account-nav-desktop"]').boundingBox();
+              const content = await page.locator('[data-testid="account-content"]').boundingBox();
+              assert.ok(side.x + side.width <= content.x, `${where}: the content is to the right of the sidebar`);
+              assert.equal(await page.locator('[data-testid="account-nav-desktop"] a[aria-current="page"]').count(), 1, `${where}: the current page is highlighted (exactly one)`);
+              assert.equal(await page.locator('[data-testid="account-nav-desktop"] a[aria-current="page"]').getAttribute("data-active"), "true");
+              assert.ok(await page.locator('[data-testid="account-nav-desktop"] [data-testid="nav-claim"] [data-testid="claim-key-icon"]').isVisible(), `${where}: the key icon`);
+              assert.match(await page.locator('[data-testid="account-nav-desktop"] [data-testid="nav-sign-out"]').innerText(), /Sign out/);
+            } else {
+              assert.equal(await page.locator('[data-testid="account-nav-mobile"]').evaluate((d) => d.open), false, `${where}: collapsed at first`);
+              await page.locator('[data-testid="account-nav-mobile"] summary').click();
+              assert.ok(await page.locator('[data-testid="account-nav-mobile"] [data-testid="nav-claim"]').isVisible(), `${where}: the menu lists Link my orders`);
+              assert.ok((await sideways(page)).page <= 0, `${where}: the open menu does not scroll sideways`);
+              await page.locator('[data-testid="account-nav-mobile"] summary').click();
+            }
             assert.equal(await page.locator('a[href^="/admin"]').count(), 0, `${where}: no link into the staff area anywhere`);
             assert.equal(await page.locator("body > footer").count(), 1, `${where}: the public footer stays`);
             const text = await page.locator("body").innerText();

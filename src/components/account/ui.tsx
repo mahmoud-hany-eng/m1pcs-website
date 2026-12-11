@@ -56,7 +56,7 @@ export function StatCard({ label, value, hint, tone = "default" }: { label: stri
   );
 }
 
-export function EmptyState({ title, children, action }: { title: string; children: ReactNode; action?: { href: string; label: string } }) {
+export function EmptyState({ title, children, action, claim = false }: { title: string; children: ReactNode; action?: { href: string; label: string }; /** Adds the prominent "Enter claim code" button (the claim page stays reachable whatever the state of the account). */ claim?: boolean }) {
   return (
     <div className="glass glass-flat flex flex-col items-center gap-3 px-6 py-12 text-center">
       <span aria-hidden="true" className="mb-1 flex h-12 w-12 items-center justify-center rounded-full border border-border-strong bg-surface-elevated text-xl text-accent">
@@ -64,10 +64,19 @@ export function EmptyState({ title, children, action }: { title: string; childre
       </span>
       <h2 className="font-display text-lg font-semibold text-white">{title}</h2>
       <div className="max-w-md text-sm text-text-secondary">{children}</div>
-      {action ? (
-        <Link href={action.href} className="btn-sheen btn-glass mt-2 inline-flex items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold">
-          {action.label}
-        </Link>
+      {claim || action ? (
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          {claim ? (
+            <Link href="/account/claim" className="btn-sheen btn-red inline-flex items-center justify-center rounded-full px-6 py-3 text-sm font-semibold" data-testid="enter-claim-code">
+              Enter claim code
+            </Link>
+          ) : null}
+          {action ? (
+            <Link href={action.href} className="btn-sheen btn-glass inline-flex items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold">
+              {action.label}
+            </Link>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
