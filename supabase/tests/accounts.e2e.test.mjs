@@ -776,6 +776,8 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     });
 
     it("a used code, an expired code and a code for a customer who is already linked all fail the same way", async () => {
+      // The previous test linked this customer; a profile already linked to an account can no longer be claimed (PLAT-0017), so start unlinked.
+      emu.exec(`delete from public.customer_accounts where customer_id = '${wendy}';`);
       const usedCode = emu.issueClaimCode(wendy);
       const first = await registerAndConfirm(uniqueEmail("frank"));
       await claimAs(first.page, usedCode);

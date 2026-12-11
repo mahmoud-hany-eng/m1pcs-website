@@ -134,10 +134,19 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                       {r.summary.isHistorical ? <span className="text-xs text-text-muted" data-testid="historical-tag">Historical WhatsApp order</span> : null}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 text-text-secondary">{r.summary.placedOn}</td>
-                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-white">{r.summary.netPayable}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-white">
+                      {r.summary.adjusted ? <span className="block text-xs text-text-muted">Total payable</span> : null}
+                      {r.summary.netPayable}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-text-secondary">{r.summary.paid}</td>
-                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-text-secondary">{r.summary.balanceDue}</td>
-                    <td className="px-3 py-3"><StatusPill status={r.summary.status} /></td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-text-secondary">
+                      {r.summary.balanceDue}
+                      {r.summary.depositOutstanding ? <span className="block text-xs text-warning">Deposit still to pay: {r.summary.depositOutstanding}</span> : null}
+                    </td>
+                    <td className="px-3 py-3">
+                      <StatusPill status={r.summary.status} />
+                      {!r.summary.isHistorical && r.summary.status.step ? <span className="mt-1 block text-xs text-text-muted">Stage {r.summary.status.step} of {r.summary.status.steps}</span> : null}
+                    </td>
                     <td className="px-4 py-3 text-right"><AttachmentsButton row={r} view="table" /></td>
                   </tr>
                 ))}
@@ -153,12 +162,14 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                   <StatusPill status={r.summary.status} />
                 </div>
                 <p className="text-text-secondary">{r.description || "—"}</p>
+                {!r.summary.isHistorical && r.summary.status.step ? <p className="text-xs text-text-muted">Stage {r.summary.status.step} of {r.summary.status.steps}</p> : null}
                 <p className="text-xs text-text-muted">{r.summary.dateLabel} {r.summary.placedOn}{r.summary.isHistorical ? " · Historical WhatsApp order" : ""}</p>
                 <dl className="grid grid-cols-3 gap-2 text-xs">
-                  <div><dt className="text-text-muted">Total</dt><dd className="tabular-nums text-white">{r.summary.netPayable}</dd></div>
+                  <div><dt className="text-text-muted">{r.summary.adjusted ? "Total payable" : "Total"}</dt><dd className="tabular-nums text-white">{r.summary.netPayable}</dd></div>
                   <div><dt className="text-text-muted">Paid</dt><dd className="tabular-nums text-text-secondary">{r.summary.paid}</dd></div>
                   <div><dt className="text-text-muted">Remaining</dt><dd className="tabular-nums text-text-secondary">{r.summary.balanceDue}</dd></div>
                 </dl>
+                {r.summary.depositOutstanding ? <p className="text-xs text-warning">Deposit still to pay: {r.summary.depositOutstanding}</p> : null}
                 <div className="flex justify-end"><AttachmentsButton row={r} view="card" /></div>
               </li>
             ))}
