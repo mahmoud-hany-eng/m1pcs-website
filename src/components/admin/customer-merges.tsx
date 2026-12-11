@@ -25,6 +25,8 @@ function DuplicateRow({ dup, customerId, customerName, canMerge }: { dup: MergeD
   const dialog = useRef<HTMLDialogElement>(null);
   const [state, action, pending] = useStaffForm(mergeProfilesAction);
   const blocked = dup.blockers.length > 0;
+  // The destination is always the profile the customer created: no button on the staff-created profile's own page.
+  const direction = dup.merge_here === true;
   return (
     <li className="rounded-glass-sm border border-border bg-white/[0.025] px-3.5 py-3 text-sm" data-testid="merge-duplicate">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -34,14 +36,16 @@ function DuplicateRow({ dup, customerId, customerName, canMerge }: { dup: MergeD
             Linked to the same website account · {plural(dup.orders, "order", "orders")} · {plural(dup.refunds, "refund", "refunds")} · {dup.points} points
           </p>
         </div>
-        {canMerge ? (
+        {canMerge && direction ? (
           <button type="button" onClick={() => dialog.current?.showModal()} className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-sm font-semibold" data-testid="merge-open">
             Merge into this profile
           </button>
-        ) : null}
+        ) : (
+          <p className="text-xs text-text-muted" data-testid="merge-direction-note">To merge, open the profile the customer created: profiles always merge into it.</p>
+        )}
       </div>
       <Feedback state={state} />
-      {canMerge ? (
+      {canMerge && direction ? (
         <dialog ref={dialog} className="m-auto w-[min(92vw,30rem)] rounded-glass border border-border bg-surface-elevated p-5 text-white backdrop:bg-black/70" data-testid="merge-dialog">
           <form action={action} className="flex flex-col gap-4" noValidate>
             <input type="hidden" name="customer_id" value={customerId} />
@@ -97,8 +101,8 @@ function MergeRow({ merge, customerId, customerName, canReverse, when }: { merge
             <Dialog id="reverse-impact" title="Reverse this merge?">
               <p className="mt-2 text-sm text-text-secondary">
                 <span className="font-semibold text-white">{merge.source.full_name}</span> ({merge.source.customer_code ?? "no reference"}, {merge.source.phone ?? "no phone"}) becomes a separate profile again.
-                Its {plural(merge.orders, "order", "orders")}, {plural(merge.refunds, "refund", "refunds")} and {merge.points} points go back to it, and <span className="font-semibold text-white">{customerName}</span>&apos;s
-                website account immediately loses access to them (orders, payments, receipts and downloads). Nothing is deleted, no claim code is reused, and the website account stays.
+                Its {plural(merge.orders, "order", "orders")}, {plural(merge.refunds, "refund", "refunds")} and {merge.points} points go back to it, and the website account immediately loses access to them (orders, payments, receipts and downloads): a claim link to this profile is removed, never restored.
+                <span className="font-semibold text-white">{customerName}</span>&apos;s own profile, details and website sign-in are not changed. Nothing is deleted and no claim code is reused.
               </p>
               {blocked ? <p className="mt-2 text-sm text-error" data-testid="reverse-blockers">It cannot be reversed safely: {merge.blockers.join("; ")}.</p> : null}
             </Dialog>

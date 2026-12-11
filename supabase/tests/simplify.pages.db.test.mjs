@@ -262,7 +262,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
 
   it("PLAT-0017: the owner's merge section shows the impact and the refusal reasons; the receipt panel has the kind and the 'Visible to customer' choice, and each file shows whether it is shared", async () => {
     const overview = {
-      duplicates: [{ customer_id: "d1", full_name: "Dup Profile", customer_code: "C2600009", phone: "+97455550009", linked_via: "claim_code", orders: 2, refunds: 1, points: 300, blockers: [] }],
+      duplicates: [{ customer_id: "d1", full_name: "Dup Profile", customer_code: "C2600009", phone: "+97455550009", linked_via: "claim_code", merge_here: true, orders: 2, refunds: 1, points: 300, blockers: [] }],
       merges: [
         { merge_id: "m1", merged_at: "2026-12-10T10:00:00Z", status: "active", via: "claim_code", reversed_at: null, source: { customer_id: "s1", full_name: "Staff Made", customer_code: "C2600008", phone: "+97455550008" }, orders: 3, refunds: 0, points: 500, blockers: ["the points that came with the merge (500) have been partly used since, so they cannot be handed back"] },
         { merge_id: "m2", merged_at: "2026-12-09T10:00:00Z", status: "reversed", via: "owner_reconciliation", reversed_at: "2026-12-10T10:00:00Z", source: { customer_id: "s2", full_name: "Earlier", customer_code: null, phone: null }, orders: 1, refunds: 0, points: 0, blockers: [] },
@@ -274,6 +274,12 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.match(t, /Merge these profiles\?.*Dup Profile.*merged into Primary Person.*2 orders.*archived/);
     assert.match(t, /Reverse this merge\?.*Staff Made.*immediately loses access.*no claim code is reused/);
     assert.match(t, /cannot be reversed safely: the points that came with the merge/);
+    assert.match(t, /claim link to this profile is removed, never restored/);
+    // the other direction (viewing the staff-created profile) offers no merge: profiles always merge INTO the one the customer created
+    const wrongWay = renderToStaticMarkup(createElement((await import("../../src/components/admin/customer-merges.tsx")).CustomerMerges, { overview: { duplicates: [{ ...overview.duplicates[0], merge_here: false, blockers: ["this profile is not the one the customer created"] }], merges: [] }, customerId: "c1", customerName: "Staff Profile", canAct: true, whens: {} }));
+    assert.doesNotMatch(wrongWay, /data-testid="merge-open"|data-testid="merge-dialog"/);
+    assert.match(text(wrongWay), /To merge, open the profile the customer created/);
+    assert.equal([...merges.matchAll(/data-testid="merge-open"/g)].length, 1);
     assert.equal([...merges.matchAll(/data-testid="reverse-open"/g)].length, 1, "only an active merge can be reversed");
     assert.match(merges, /<button[^>]*disabled[^>]*>Reverse merge|disabled=""[^>]*>[^<]*<[^>]*>?Reverse merge/s);
     const receipts = (await import("../../src/components/admin/receipts.tsx")).ReceiptsCell;

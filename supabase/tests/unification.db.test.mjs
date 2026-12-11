@@ -1,10 +1,13 @@
 // PLAT-0017: one customer after a claim (the staff-created profile is merged into the customer's own profile), the owner's reconciliation and reversal, and customer access to
 // shared receipts. A real PostgreSQL with the real migrations and synthetic fixtures (nothing hosted).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { asRole } from "./harness.mjs";
+import { ROOT } from "./support/browser.mjs";
 
 const FRANK = "00000000-0000-4000-8000-0000000000f7";
 const AS_FRANK = asRole({ sub: FRANK });
@@ -195,7 +198,163 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       assert.equal(scalar(`select count(*) from public.customer_accounts where user_id = '${FRANK}' and customer_id = '${dupe}';`), "0", "the archived profile's link is removed");
       one(`select admin.reverse_customer_merge('${r.merge_id}');`);
       assert.equal(scalar(`select customer_id from public.orders where id = '${o}';`), dupe);
-      assert.equal(scalar(`select count(*) from public.customer_accounts where user_id = '${FRANK}' and customer_id = '${dupe}';`), "1", "the original link is restored: existing linked profiles stay as they were");
+      assert.equal(scalar(`select count(*) from public.customer_accounts where user_id = '${FRANK}' and customer_id = '${dupe}';`), "0", "the claim-based link is NOT restored (PLAT-0017 fix): the account no longer sees the returned orders");
+      assert.equal(scalar(`select count(*) from public.customer_accounts where user_id = '${FRANK}' and customer_id = '${own}' and linked_via = 'self_signup';`), "1", "the customer's own self-signup link is untouched");
+    });
+  });
+
+
+  describe("E. reversal returns only what was moved, and never touches the customer's own profile or sign-in link (PLAT-0017 fix)", () => {
+    const GRACE = "00000000-0000-4000-8000-0000000000e1";
+    const HEIDI = "00000000-0000-4000-8000-0000000000e2";
+    const AS_GRACE = asRole({ sub: GRACE });
+    const AS_HEIDI = asRole({ sub: HEIDI });
+    const identity = (id) => scalar(`select md5(jsonb_build_object('n', full_name, 'p', phone, 'e', email, 'c', customer_code, 'l', preferred_language, 'a', delivery_address, 's', source, 'm', marketing_consent)::text) from public.customers where id = '${id}';`);
+    const link = (user, customer) => scalar(`select coalesce(linked_via || '@' || linked_at::text, 'none') from (select 1) x left join public.customer_accounts on user_id = '${user}' and customer_id = '${customer}';`);
+    const files = (who, orderId) => JSON.parse(one(`select public.my_attachments('${orderId}')::text;`, who));
+    const upload = (orderId, name) => one(`select admin.add_order_receipt('${orderId}', gen_random_uuid(), '${name}', ${PDF.replace("0a'::bytea", `0a${Buffer.from(name).toString("hex")}'::bytea`)}, 'deposit_receipt', true);`);
+    const ctx = {};
+
+    it("reconciling an existing duplicate and reversing it keeps both identities, the self-signup link and a profile edit made in between; the claim link is not restored and access ends at once", () => {
+      scalar(`insert into auth.users (id, email) values ('${GRACE}', 'grace.login@example.test');`);
+      ctx.own = one(`select public.create_my_customer_profile('Grace Website', '+97455558001', 'grace.site@example.test');`, AS_GRACE);
+      ctx.staff = staffCustomer("Grace WhatsApp");
+      ctx.o = order(ctx.staff, 80000);
+      pay(ctx.o, scalar(`select deposit_required_minor from public.orders where id='${ctx.o}';`));
+      one(`select admin.adjust_loyalty('${ctx.staff}', 340, 'goodwill', 'grace-points');`);
+      ctx.file = upload(ctx.o, "grace-deposit.pdf");
+      ctx.ownOrder = order(ctx.own, 50000); // an unrelated order of the customer's own profile
+      one(`select admin.link_customer_account('${GRACE}', '${ctx.staff}');`); // the existing claim-style link to the staff profile
+      const staffIdentity = identity(ctx.staff);
+      const ownLink = link(GRACE, ctx.own);
+      assert.match(ownLink, /^self_signup@/);
+      assert.equal(files(AS_GRACE, ctx.o).length, 1, "the account already sees the staff profile's shared file through its link");
+
+      // the owner merges (explicit); the customer then changes their own profile
+      const merge = json(`select admin.merge_customer_profiles('${ctx.own}', '${ctx.staff}')::text;`);
+      one(`update public.customers set full_name = 'Grace Edited', phone = '+97455558009', delivery_address = 'New address 5' where id = '${ctx.own}' returning id;`, AS_GRACE);
+      const editedIdentity = identity(ctx.own);
+      assert.equal(files(AS_GRACE, ctx.o).length, 1, "the merged account sees the moved order's shared file");
+      assert.equal(points(ctx.own) >= 340, true);
+
+      // reversal
+      const rev = json(`select admin.reverse_customer_merge('${merge.merge_id}')::text;`);
+      assert.equal(rev.claim_links_removed, 0);
+      assert.equal(identity(ctx.own), editedIdentity, "the customer's own profile, including the edit made after the merge, is exactly as it was: no snapshot was written back");
+      assert.equal(link(GRACE, ctx.own), ownLink, "the original self-signup link is untouched, with its original date");
+      assert.equal(identity(ctx.staff), staffIdentity, "the staff-created profile has its own original information");
+      assert.equal(scalar(`select merged_into is null and merged_at is null from public.customers where id = '${ctx.staff}';`), "t", "the staff profile is active again");
+      assert.equal(Number(one(`select count(*) from admin.search_customers('Grace WhatsApp');`)), 1, "and is back in staff search");
+      const page = json(`select admin.list_customers_page('Grace', 'newest', 1, 50)::text;`);
+      assert.deepEqual(page.rows.map((r) => r.full_name).sort(), ["Grace Edited", "Grace WhatsApp"]);
+      assert.equal(link(GRACE, ctx.staff), "none", "no claim-based link is restored");
+      // ownership and money
+      assert.equal(scalar(`select customer_id from public.orders where id = '${ctx.o}';`), ctx.staff);
+      assert.equal(scalar(`select customer_id from public.orders where id = '${ctx.ownOrder}';`), ctx.own, "the customer's unrelated order never moved");
+      assert.equal(scalar(`select count(*) || ':' || sum(amount_minor) from public.payments where order_id = '${ctx.o}';`), "1:" + scalar(`select deposit_required_minor from public.orders where id='${ctx.o}';`));
+      assert.equal(points(ctx.staff), 340);
+      assert.equal(points(ctx.own), 0);
+      // access ends immediately: orders, payments, receipts
+      assert.equal(Number(one(`select count(*) from public.orders where id = '${ctx.o}';`, AS_GRACE)), 0, "the account no longer reads the returned order");
+      assert.equal(Number(one(`select count(*) from public.payments where order_id = '${ctx.o}';`, AS_GRACE)), 0);
+      assert.deepEqual(files(AS_GRACE, ctx.o), []);
+      assert.equal(one(`select coalesce(public.my_attachment_download('${ctx.file}')::text, 'null');`, AS_GRACE), "null");
+      assert.equal(Number(one(`select count(*) from public.orders where id = '${ctx.ownOrder}';`, AS_GRACE)), 1, "the customer still sees their own order");
+      // a second reversal is refused
+      denied(`select admin.reverse_customer_merge('${merge.merge_id}');`, AS.olivia, /already reversed/);
+    });
+
+    it("a newly redeemed claim, reversed: no link to the staff profile, the code stays used, the customer's profile and sign-in link are unchanged, access to the moved orders and files ends", () => {
+      scalar(`insert into auth.users (id, email) values ('${HEIDI}', 'heidi.login@example.test');`);
+      const own = one(`select public.create_my_customer_profile('Heidi Website', '+97455558002', 'heidi.site@example.test');`, AS_HEIDI);
+      const staff = staffCustomer("Heidi WhatsApp");
+      const o = order(staff, 90000);
+      one(`select admin.adjust_loyalty('${staff}', 120, 'goodwill', 'heidi-points');`);
+      const f = upload(o, "heidi-final.pdf");
+      const staffIdentity = identity(staff);
+      const ownLink = link(HEIDI, own);
+      const c = code(staff);
+      assert.equal(claim(c, AS_HEIDI), own);
+      assert.equal(files(AS_HEIDI, o).length, 1);
+      const mid = scalar(`select id from private.customer_merges where source_customer_id = '${staff}' and status = 'active';`);
+      const ownBefore = identity(own);
+      const rev = json(`select admin.reverse_customer_merge('${mid}')::text;`);
+      assert.equal(rev.orders_restored, 1);
+      assert.equal(identity(own), ownBefore);
+      assert.equal(identity(staff), staffIdentity);
+      assert.equal(link(HEIDI, own), ownLink);
+      assert.equal(link(HEIDI, staff), "none");
+      assert.equal(scalar(`select customer_id from public.orders where id = '${o}';`), staff);
+      assert.equal(points(staff), 120);
+      assert.equal(points(own), 0);
+      assert.equal(Number(one(`select count(*) from public.orders where id = '${o}';`, AS_HEIDI)), 0);
+      assert.deepEqual(files(AS_HEIDI, o), []);
+      assert.equal(one(`select coalesce(public.my_attachment_download('${f}')::text, 'null');`, AS_HEIDI), "null");
+      // the redeemed code is never reactivated: the same code cannot be used again, by anyone
+      assert.equal(claim(c, AS_HEIDI), "");
+      assert.equal(claim(c, AS.eve), "");
+      assert.equal(scalar(`select count(*) from private.customer_claim_codes where customer_id = '${staff}' and used_at is not null;`), "1");
+      assert.equal(link(HEIDI, staff), "none");
+    });
+
+    it("the claim-based link is removed on reversal even when it was made after the merge; the customer's other links stay; normal unlinking works as before", () => {
+      const staff = staffCustomer("Ivan WhatsApp");
+      const IVAN = "00000000-0000-4000-8000-0000000000e3";
+      scalar(`insert into auth.users (id, email) values ('${IVAN}', 'ivan.login@example.test');`);
+      const own = one(`select public.create_my_customer_profile('Ivan Website', '+97455558003', 'ivan.site@example.test');`, asRole({ sub: IVAN }));
+      one(`select admin.link_customer_account('${IVAN}', '${staff}');`);
+      const merge = json(`select admin.merge_customer_profiles('${own}', '${staff}')::text;`);
+      // a claim-based link to the archived profile appears afterwards (a stale one)
+      scalar(`insert into public.customer_accounts (user_id, customer_id, linked_via) values ('${IVAN}', '${staff}', 'claim_code');`);
+      const rev = json(`select admin.reverse_customer_merge('${merge.merge_id}')::text;`);
+      assert.equal(rev.claim_links_removed, 1);
+      assert.equal(link(IVAN, staff), "none");
+      assert.match(link(IVAN, own), /^self_signup@/);
+      // the normal unlink still works on the customer's own profile, and only on what the owner names
+      one(`select admin.link_customer_account('${IVAN}', '${staff}');`);
+      one(`select admin.unlink_customer_account('${staff}', '${IVAN}');`);
+      assert.equal(link(IVAN, staff), "none");
+      assert.match(link(IVAN, own), /^self_signup@/, "unlinking one profile leaves the other link alone");
+    });
+
+    it("the optional DEV repair script removes a restored claim link and, only when confirmed, re-creates the unlinked self-signup link with its original date; it changes no profile", () => {
+      const REPAIR = readFileSync(join(ROOT, "supabase/release/merge_reversal_repair_dev.sql"), "utf8");
+      const U = "00000000-0000-4000-8000-0000000000e4";
+      scalar(`insert into auth.users (id, email) values ('${U}', 'kate.login@example.test');`);
+      const own = one(`select public.create_my_customer_profile('Kate Website', '+97455558004', 'kate.site@example.test');`, asRole({ sub: U }));
+      const staff = staffCustomer("Kate WhatsApp");
+      one(`select admin.link_customer_account('${U}', '${staff}');`);
+      scalar(`insert into public.customer_accounts (user_id, customer_id, linked_via) values ('${U}', '${staff}', 'claim_code') on conflict do nothing;`);
+      scalar(`delete from public.customer_accounts where user_id = '${U}' and customer_id = '${staff}' and linked_via <> 'claim_code';`);
+      const originalAt = scalar(`select linked_at::text from public.customer_accounts where user_id = '${U}' and customer_id = '${own}';`);
+      one(`select admin.unlink_customer_account('${own}', '${U}');`);
+      scalar("alter table public.customers disable trigger customers_keep_identity; update public.customers set customer_code = 'C9900001' where id = '" + own + "'; update public.customers set customer_code = 'C9900002' where id = '" + staff + "'; alter table public.customers enable trigger customers_keep_identity;");
+      const profiles = scalar(`select md5(string_agg(c::text, ',' order by id)) from public.customers c where id in ('${own}', '${staff}');`);
+      const run = (confirm) => db.cluster.psql(`begin;\nset m1.repair_website_code = 'C9900001';\nset m1.repair_staff_code = 'C9900002';\n${confirm ? "set m1.repair_restore_selfsignup = 'yes';\n" : ""}${REPAIR}\ncommit;`);
+      let r = run(false);
+      assert.ok(r.ok, r.err);
+      assert.equal(link(U, staff), "none", "Part A: the claim link is gone");
+      assert.equal(link(U, own), "none", "without the confirmation the self-signup link is NOT re-created");
+      r = run(true);
+      assert.ok(r.ok, r.err);
+      assert.equal(scalar(`select linked_via || '@' || linked_at::text from public.customer_accounts where user_id = '${U}' and customer_id = '${own}';`), "self_signup@" + originalAt, "Part B: restored with its original date");
+      assert.equal(scalar(`select md5(string_agg(c::text, ',' order by id)) from public.customers c where id in ('${own}', '${staff}');`), profiles, "no profile row was written");
+      r = run(true);
+      assert.ok(!r.ok);
+      assert.match(r.err, /already has a self-signup link/);
+    });
+
+    it("the overview offers a merge only on the profile the customer created", () => {
+      const fromOwn = json(`select admin.customer_merge_overview('${ctx.own}')::text;`);
+      assert.equal(fromOwn.merges.some((m) => m.status === "reversed"), true);
+      const IVAN = "00000000-0000-4000-8000-0000000000e3";
+      const own = scalar(`select customer_id from public.customer_accounts where user_id = '${IVAN}' and linked_via = 'self_signup';`);
+      const staff = staffCustomer("Judy WhatsApp");
+      one(`select admin.link_customer_account('${IVAN}', '${staff}');`);
+      const a = json(`select admin.customer_merge_overview('${own}')::text;`);
+      assert.deepEqual(a.duplicates.filter((d) => d.customer_id === staff).map((d) => d.merge_here), [true]);
+      const b = json(`select admin.customer_merge_overview('${staff}')::text;`);
+      assert.deepEqual(b.duplicates.filter((d) => d.customer_id === own).map((d) => d.merge_here), [false]);
     });
   });
 

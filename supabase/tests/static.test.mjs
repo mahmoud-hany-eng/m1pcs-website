@@ -94,6 +94,8 @@ describe("migrations are well formed", () => {
       "20261211120000_account_unlink_and_tracking_visibility.sql: public.customer_accounts",
       // PLAT-0017: reversing a merge restores the one link the merge dropped (recorded), and nothing else
       "20261212120000_customer_unification_and_receipts.sql: public.customer_accounts",
+      // PLAT-0017 fix: reversing a merge removes a claim-based link to the restored profile (never the customer's own self-signup link)
+      "20261213120000_fix_merge_reversal.sql: public.customer_accounts",
     ]);
   });
 

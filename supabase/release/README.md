@@ -418,3 +418,10 @@ Read-only checks after a deletion: the counts above fall by exactly the preview'
 **Recovery:** `customer_unification_backup.sql` (writes `backup_v5`), `customer_unification_rollback.sql` (restores every earlier function, drops the new objects; refuses while any merge is active, and while receipts are shared unless `set m1.confirm_receipts_rollback = 'discard-receipt-settings'`), rehearsed by `unification.rollback.db.test.mjs`. The independent restore verification is still outstanding: the hosted migration needs its own release approval.
 
 **Existing hosted data is not merged by the release.** Duplicate profiles that are already linked to one account stay as they are until the owner opens that customer and chooses "Merge into this profile".
+
+## PLAT-0017 fix: merge reversal (migration 20261213120000_fix_merge_reversal.sql)
+
+Replaces two functions only (`admin.reverse_customer_merge`, `admin.customer_merge_overview`); no table, column or row changes. A reversal no longer restores a claim-based link (it removes one the account holds to
+the restored profile) and never writes the customer's own profile or self-signup link. Rollback: `merge_reversal_fix_rollback.sql` (restores the two functions from copies the migration kept; rehearsed in tests).
+Optional hosted-DEV data repair, owner approval required: `merge_reversal_repair_dev.sql` (Part A removes the restored claim link; Part B, only with `set m1.repair_restore_selfsignup = 'yes'`, re-creates an
+unlinked self-signup link with its original date from the audit log). Take a fresh snapshot first; hosted migrations still need release-specific approval while independent restore verification is outstanding.

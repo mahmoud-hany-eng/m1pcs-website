@@ -195,6 +195,8 @@ export interface MergeDuplicate {
   customer_code: string | null;
   phone: string | null;
   linked_via: string;
+  /** True only on the profile the customer created: a merge always goes INTO that profile, never the other way. */
+  merge_here?: boolean;
   orders: number;
   refunds: number;
   points: number;
