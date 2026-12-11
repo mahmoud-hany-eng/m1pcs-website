@@ -99,7 +99,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
 
     it("the columns of each customer-facing table are exactly the reviewed contract (a new column needs a deliberate review)", () => {
       const expected = {
-        customers: "created_at,customer_code,delivery_address,email,full_name,id,legacy_code,marketing_consent,phone,preferred_language,source,updated_at",
+        customers: "created_at,customer_code,delivery_address,email,full_name,id,legacy_code,marketing_consent,merged_at,merged_into,phone,preferred_language,source,updated_at",
         customer_accounts: "customer_id,linked_at,linked_via,user_id",
         quotations: "additional_notes,category,created_at,customer_id,guest_email,guest_name,guest_phone,id,product_preference,quantity,quote_ref,quoted_total_minor,requested_budget_minor,requested_specs,source,specific_model,status,updated_at,valid_until",
         quotation_lines: "description,id,line_total_minor,position,quantity,quotation_id,unit_price_minor",
@@ -1122,7 +1122,8 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
 
   // =================================================================================================================
   describe("customer accounts: claim codes and self sign-up", () => {
-    const issue = `${AS.sam}select admin.issue_claim_code(:'custA') as code \\gset\n`;
+    // a code is for a staff-created customer that has no website account (a customer who already has one cannot be claimed by another account)
+    const issue = `${AS.sam}select admin.create_customer('Claim Target') as target \\gset\n${AS.sam}select admin.issue_claim_code(:'target') as code \\gset\n`;
 
     it("issues a code that is shown once and stored only as a hash", () => {
       const out = db.ok(`${issue}select :'code';`);
@@ -1148,8 +1149,8 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
 
     it("lets a signed-in person join the customer record with the code, exactly once", () => {
       const claim = `${issue}${AS.eve}select public.claim_customer_profile(:'code') as got \\gset\n`;
-      assert.equal(db.ok(`${claim}select :'got';`).split("\n").pop(), ID.custA);
-      assert.equal(db.ok(`${claim}select string_agg(id::text, ',') from public.customers;`).split("\n").pop(), ID.custA);
+      assert.equal(db.ok(`${claim}select :'got' = :'target';`).split("\n").pop(), "t");
+      assert.equal(db.ok(`${claim}select string_agg(id::text, ',') = :'target' from public.customers;`).split("\n").pop(), "t");
       assert.equal(db.ok(`${claim}${AS.dana}select coalesce(public.claim_customer_profile(:'code')::text, 'null');`).split("\n").pop(), "null", "a used code is dead");
     });
 
@@ -1173,7 +1174,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
 
     it("an account that already has a customer record can add an older record with a code: linked alongside, never merged", () => {
       const out = db.ok(`${issue}${AS.bob}select public.claim_customer_profile(:'code') as got \\gset
-        select :'got' = :'custA' as same;
+        select :'got' = :'target' as same;
         select (select count(*) from public.customer_accounts where user_id = :'bob') || ':' || (select string_agg(linked_via, ',' order by linked_via) from public.customer_accounts where user_id = :'bob');`);
       assert.deepEqual(out.split("\n").slice(-2), ["t", "2:admin,claim_code"]);
     });
@@ -1181,7 +1182,7 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
     it("the contact details of the two records are never compared, and a second code for the same record is refused for an account that already holds it", () => {
       // Bob's own record has a different name, phone and email from Alice's: nothing of the kind is looked at.
       const out = db.ok(`${issue}${AS.bob}select public.claim_customer_profile(:'code') is not null;
-        ${AS.olivia}select admin.issue_claim_code(:'custA') as second \\gset
+        ${AS.olivia}select admin.issue_claim_code(:'target') as second \\gset
         ${AS.bob}select public.claim_customer_profile(:'second') is null;
         select count(*) from public.customer_accounts where user_id = :'bob';`);
       assert.deepEqual(out.split("\n").slice(-3), ["t", "t", "2"]);

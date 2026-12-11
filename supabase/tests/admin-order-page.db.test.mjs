@@ -63,6 +63,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`),
     claimCodes: async (cid) => q(`select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb)::text from admin.list_claim_codes(${lit(cid)}) t`),
     customerAccounts: async () => [],
+    customerMergeOverview: async () => ({ duplicates: [], merges: [] }),
     listPayments: async (limit, offset) => q(`select admin.list_payments(${limit}, ${offset})::text`),
     audit: async (limit) => q(`select admin.list_audit(${limit})::text`),
     // The finance screens (PLAT-0006): the real owner-only functions, through the same statements the gateway runs.

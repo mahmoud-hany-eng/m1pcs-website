@@ -35,7 +35,7 @@ suite("the account-unlink-and-visibility migration can be rolled back, and the r
 
   before(() => {
     before_ = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    after_ = startDatabase({ schedule: "confirmed" });
+    after_ = startDatabase({ schedule: "confirmed", before: "20261212120000_customer_unification_and_receipts.sql" });
   });
   after(() => {
     before_?.stop();
@@ -51,7 +51,7 @@ suite("the account-unlink-and-visibility migration can be rolled back, and the r
   });
 
   it("the rollback refuses while a package keeps its tracking private (the customer could read it again), changes nothing, and on explicit confirmation restores the earlier behaviour without touching any record", () => {
-    const db = startDatabase({ schedule: "confirmed" });
+    const db = startDatabase({ schedule: "confirmed", before: "20261212120000_customer_unification_and_receipts.sql" });
     try {
       const order = out(db, `select admin.create_simple_order('${ID.custA}', 'component', 'Rehearsal', 1, 100000, 'rollback-v4-order-1', (admin.preview_deposit(100000) ->> 'amount_minor')::bigint);`, AS.olivia).pop();
       out(db, `select admin.transition_order('${order}', 'awaiting_deposit');`, AS.olivia);

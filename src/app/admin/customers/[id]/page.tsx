@@ -4,6 +4,7 @@ import { Badge, DataTable, Empty, KeyValues, LinkButton, Money, Section, StatusB
 import { CustomerOrderHistory } from "@/components/admin/finance";
 import { IssueClaimCodeForm, RevokeClaimCodeForm } from "@/components/admin/forms";
 import { LinkedAccounts } from "@/components/admin/linked-accounts";
+import { CustomerMerges } from "@/components/admin/customer-merges";
 import { Notice } from "@/components/account/ui";
 import { formatDay, formatWhen, orderDateParts, sourceLabel } from "@/lib/staff/format";
 import { effectiveCustomerSince } from "@/lib/platform/customer-since";
@@ -15,7 +16,7 @@ import { RefundStatusBadge } from "@/components/admin/refund-panels";
 import { recoveryAmountText, refundScopeLabel } from "@/lib/staff/refunds";
 import { formatQar } from "@/lib/platform/money";
 import { SYNTHETIC_CLEANUP_PERMISSION, isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
-import type { ClaimCodeRow, CustomerDetail, LinkedAccount } from "@/lib/staff/types";
+import type { ClaimCodeRow, CustomerDetail, CustomerMergeOverview, LinkedAccount } from "@/lib/staff/types";
 
 const CODE_TONE = { active: "progress", used: "done", revoked: "cancelled", expired: "neutral" } as const;
 
@@ -33,6 +34,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   const manage = can("customers.manage");
   const codes: ClaimCodeRow[] = manage ? await api.claimCodes(id) : [];
   const accounts: LinkedAccount[] = manage ? await api.customerAccounts(id) : [];
+  const merges: CustomerMergeOverview | null = manage ? await settle(() => api.customerMergeOverview(id)).then((r) => (r.ok ? r.value : null)) : null;
   const orders = customer.orders ?? [];
   // The same "customer since" the Customers list shows: the first historical purchase for an imported customer, the profile's creation otherwise.
   // (The orders are only sent to a person who may read orders; without them the profile's creation date is shown.)
@@ -90,6 +92,18 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
               customerCode={customer.customer_code}
               canUnlink={can("customers.unlink")}
               formatWhen={Object.fromEntries(accounts.map((a) => [a.user_id, formatWhen(a.linked_at)]))}
+            />
+          </Section>
+        ) : null}
+
+        {manage && merges && (merges.duplicates.length > 0 || merges.merges.length > 0) ? (
+          <Section title="Customer profiles">
+            <CustomerMerges
+              overview={merges}
+              customerId={customer.id}
+              customerName={customer.full_name}
+              canAct={can("customers.unlink")}
+              whens={Object.fromEntries(merges.merges.map((m) => [m.merge_id, formatWhen(m.merged_at)]))}
             />
           </Section>
         ) : null}

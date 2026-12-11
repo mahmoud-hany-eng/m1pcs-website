@@ -36,7 +36,7 @@ import {
   parseTrackingCorrection,
   STALE_FORM_MESSAGE,
 } from "./validation";
-import { parseReceiptReason, parseReceiptUpload } from "./receipts";
+import { parseReceiptReason, parseReceiptUpload, RECEIPT_CATEGORIES } from "./receipts";
 import {
   COMPLETION_VERIFIED,
   COSTS_MARKED_COMPLETE,
@@ -336,9 +336,52 @@ export async function uploadReceiptAction(_previous: StaffFormState, formData: F
     if (!receiptId) return { status: "error", message: STALE_FORM_MESSAGE };
     const upload = await parseReceiptUpload(formData);
     if (!upload.ok) return { status: "error", fieldErrors: { file: upload.message } };
-    const { replayed } = await api.addOrderReceipt(orderId, receiptId, upload.name, Buffer.from(upload.bytes));
+    // The kind of document and whether the customer sees it. Customer-facing kinds are shared unless the box is cleared; everything else is private unless it is ticked.
+    const category = field(formData, "category") || null;
+    if (category !== null && !RECEIPT_CATEGORIES.includes(category)) return { status: "error", fieldErrors: { category: "Choose the kind of document." } };
+    const visible = formData.get("visible_present") === "1" ? formData.get("visible_to_customer") === "yes" : null;
+    const { replayed } = category === null && visible === null
+      ? await api.addOrderReceipt(orderId, receiptId, upload.name, Buffer.from(upload.bytes))
+      : await api.addOrderReceiptKind(orderId, receiptId, upload.name, Buffer.from(upload.bytes), category, visible);
     revalidatePath("/admin/orders");
     return { status: "success", message: receiptAddedMessage(replayed) };
+  });
+}
+
+/** Staff change whether the customer can see one file. Takes effect on the customer's next request; the database audits it. */
+export async function setReceiptVisibilityAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const receiptId = field(formData, "receipt_id");
+  return run("/admin/orders", "payments.record", formData, async ({ api }) => {
+    if (!isUuid(receiptId)) return badId();
+    await api.setReceiptVisibility(receiptId, field(formData, "visible") === "yes");
+    revalidatePath("/admin/orders");
+    return { status: "success", message: field(formData, "visible") === "yes" ? "The customer can now see this file." : "The customer can no longer see this file." };
+  });
+}
+
+/** The owner merges an existing duplicate profile (linked to the same account) into the customer's own profile. Nothing is merged automatically. */
+export async function mergeProfilesAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const primary = field(formData, "customer_id");
+  const source = field(formData, "source_id");
+  return run(`/admin/customers/${isUuid(primary) ? primary : ""}`, "customers.unlink", formData, async ({ api }) => {
+    if (!isUuid(primary) || !isUuid(source)) return badId();
+    await api.mergeCustomerProfiles(primary, source);
+    revalidatePath(`/admin/customers/${primary}`);
+    revalidatePath("/admin/customers");
+    return { status: "success", message: "The profiles were merged. Orders, payments and points are now under this profile; the other one is archived and can be restored." };
+  });
+}
+
+/** The owner reverses a merge. The database refuses it when ownership or points would have to be guessed. */
+export async function reverseMergeAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const primary = field(formData, "customer_id");
+  const mergeId = field(formData, "merge_id");
+  return run(`/admin/customers/${isUuid(primary) ? primary : ""}`, "customers.unlink", formData, async ({ api }) => {
+    if (!isUuid(primary) || !isUuid(mergeId)) return badId();
+    const r = await api.reverseCustomerMerge(mergeId);
+    revalidatePath(`/admin/customers/${primary}`);
+    revalidatePath("/admin/customers");
+    return { status: "success", message: `The merge was reversed: ${r.orders_restored} order(s) and ${r.points_returned} point(s) went back to the original profile. The website account lost access to them.` };
   });
 }
 

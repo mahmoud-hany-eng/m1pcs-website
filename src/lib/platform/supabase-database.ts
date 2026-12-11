@@ -67,6 +67,8 @@ export type Database = {
         Returns: Uuid;
       };
       claim_customer_profile: { Args: CustomerFunctions["claim_customer_profile"]["args"]; Returns: Uuid | null };
+      my_attachments: { Args: CustomerFunctions["my_attachments"]["args"]; Returns: CustomerFunctions["my_attachments"]["returns"] };
+      my_attachment_download: { Args: CustomerFunctions["my_attachment_download"]["args"]; Returns: CustomerFunctions["my_attachment_download"]["returns"] };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

@@ -66,6 +66,7 @@ suite("the Test data pages: drawn with the database's own answers, closed unless
       getCustomer: track("getCustomer", async (id) => q(`select admin.get_customer(${lit(id)})::text`, as)),
       claimCodes: async () => [],
       customerAccounts: async () => [],
+      customerMergeOverview: async () => ({ duplicates: [], merges: [] }),
       customerOrders: async (id) => q(`select admin.customer_orders(${lit(id)}, 25, 0)::text`, as),
       ...refundApi((sql) => q(sql, as)),
     };

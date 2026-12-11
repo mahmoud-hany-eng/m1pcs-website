@@ -4,7 +4,7 @@ import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } fro
 import type {
   AuditRow, OrderCashbackView, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
-  PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount,
+  PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount, CustomerMergeOverview,
 } from "./types";
 import type {
   AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
@@ -244,6 +244,14 @@ export function staffApi(staff: VerifiedStaff) {
         ? call<{ package_id: string; changed: boolean }>("update_order_package_located", [packageId, trackingNumber, carrier, status, message, location])
         : call<{ package_id: string; changed: boolean; shared: boolean }>("update_order_package_shared", [packageId, trackingNumber, carrier, status, message, location, share]),
     // Website accounts linked to a customer, and the owner's removal of one link (owner + second factor; the database decides)
+    customerMergeOverview: (customerId: string) => call<CustomerMergeOverview>("customer_merge_overview", [customerId]),
+    mergeCustomerProfiles: (primaryId: string, sourceId: string) => call<{ merge_id: string }>("merge_customer_profiles", [primaryId, sourceId]),
+    reverseCustomerMerge: (mergeId: string) => call<{ merge_id: string; orders_restored: number; points_returned: number }>("reverse_customer_merge", [mergeId]),
+    addOrderReceiptKind: async (orderId: string, receiptId: string, fileName: string, content: Buffer, category: string | null, visible: boolean | null): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "add_order_receipt_kind", [orderId, receiptId, fileName, content, category, visible]);
+      return { id: value, replayed };
+    },
+    setReceiptVisibility: (receiptId: string, visible: boolean) => call<{ receipt_id: string; visible: boolean }>("set_receipt_visibility", [receiptId, visible]),
     customerAccounts: (customerId: string) => call<LinkedAccount[]>("list_customer_accounts", [customerId]),
     unlinkCustomerAccount: (customerId: string, userId: string) => call<{ customer_id: string; user_id: string; codes_revoked: number }>("unlink_customer_account", [customerId, userId]),
     // After Live Tracking an entry in a package's shipment history is a correction: owner only, with a reason, audited.

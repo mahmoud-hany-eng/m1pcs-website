@@ -404,3 +404,17 @@ Read-only checks after a deletion: the counts above fall by exactly the preview'
 * `admin.set_package_tracking_share`, the 7-argument `admin.update_order_package`, and `admin.order_packages` (also returns the flag).
 
 **Recovery:** `account_unlink_visibility_backup.sql` (writes `backup_v4`), `account_unlink_visibility_rollback.sql` (refuses while a package keeps tracking private unless `set m1.confirm_visibility_rollback = 'expose-private-tracking'`; links removed by an owner are not re-created, the audit log records each), rehearsed by `unlink-visibility.rollback.db.test.mjs`. The independent restore verification is still outstanding: the hosted migration needs its own release approval.
+
+## Customer unification, merge reversal and customer receipts (PLAT-0017): one migration, two operator scripts
+
+**Migration:** `supabase/migrations/20261212120000_customer_unification_and_receipts.sql` (additive; no order, payment, refund, receipt file, loyalty entry or customer row is deleted or has its figures changed). What it does:
+* `customers.merged_into / merged_at` (a merged staff profile is archived, never deleted), `private.customer_merges` / `customer_merge_moves` (what each merge moved), a trigger that refuses a new order or quotation on an archived profile;
+* `private.merge_customers` (atomic, row-locked): orders, refunds and quotations are **re-assigned**, points are **transferred by two ledger entries** (nothing is copied; the ledger total is unchanged), unused claim codes of the archived profile are revoked;
+* `claim_customer_profile`: a code for a staff-created customer, redeemed by an account that has its own website profile, merges it into that profile; a customer already linked to another account is refused (the same silent failure and rate limit as before);
+* `admin.customer_merge_overview` / `merge_customer_profiles` (owner reconciliation of an existing duplicate; nothing is merged automatically) / `reverse_customer_merge` (owner + second factor; refuses when ownership or points would be a guess);
+* five existing functions are patched in place so an archived profile is not listed or counted (customers list, search, dashboard count), the refund guard allows the merge's own customer re-assignment, and the orders overview returns the receipt kind; the originals are kept in `private.customer_merge_function_backups`;
+* receipts: `category` and `visible_to_customer` (every existing file stays private), `admin.add_order_receipt` (6 arguments), `admin.set_receipt_visibility` (audited), and `public.my_attachments` / `public.my_attachment_download` (ownership and visibility checked on every call).
+
+**Recovery:** `customer_unification_backup.sql` (writes `backup_v5`), `customer_unification_rollback.sql` (restores every earlier function, drops the new objects; refuses while any merge is active, and while receipts are shared unless `set m1.confirm_receipts_rollback = 'discard-receipt-settings'`), rehearsed by `unification.rollback.db.test.mjs`. The independent restore verification is still outstanding: the hosted migration needs its own release approval.
+
+**Existing hosted data is not merged by the release.** Duplicate profiles that are already linked to one account stay as they are until the owner opens that customer and chooses "Merge into this profile".

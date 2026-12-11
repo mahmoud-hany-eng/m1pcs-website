@@ -82,6 +82,7 @@ suite("the historical import screens, rendered with the database's own answers (
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, who),
     claimCodes: async (cid) => q(`select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb)::text from admin.list_claim_codes(${lit(cid)}) t`, who),
     customerAccounts: async () => [],
+    customerMergeOverview: async () => ({ duplicates: [], merges: [] }),
     customerOrders: async (cid, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`, who),
   });
   async function render(page, args = {}, { who = AS.olivia, permissions = ownerPerms } = {}) {
@@ -386,11 +387,12 @@ suite("the historical import screens, rendered with the database's own answers (
     it("the orders list says 'Completed', the date and 'Historical WhatsApp order', shows the amount and 'Paid in full', and has no progress steps and no deposit", async () => {
       const html = await renderAccount(accountOrders);
       const t = text(html);
-      assert.match(t, /Completed \d{1,2} \w{3} \d{4} · Historical WhatsApp order/);
-      assert.doesNotMatch(t, /Placed /);
-      assert.match(t, /Paid in full/);
-      assert.match(t, /View order(?! and tracking)/);
-      assert.doesNotMatch(t, /Deposit still to pay|View order and tracking/);
+      // the compact table: the order number links to the order, the completion date is shown, the purchase is marked historical, nothing remains to pay
+      assert.match(t, /Completed \d{1,2} \w{3} \d{4} · Historical WhatsApp order/, "the phone layout says Completed with the date");
+      assert.match(t, /Historical WhatsApp order/);
+      assert.match(t, /QAR 0\.00/, "remaining balance");
+      assert.ok(tag(html, "order-link"));
+      assert.doesNotMatch(t, /Deposit still to pay|View order and tracking|Placed /);
       assert.doesNotMatch(html, /aria-label="Order progress"/);
     });
 

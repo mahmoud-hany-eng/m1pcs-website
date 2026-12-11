@@ -4,7 +4,7 @@ import { AccountShell } from "@/components/account/AccountShell";
 import { ItemsTable, MoneySummary, PaymentList, RefundList, Timeline } from "@/components/account/dashboard";
 import { EmptyState, Panel, ProgressSteps, StatusPill } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
-import { loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
+import { loadAttachments, loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
 import { buildItems, buildOrderSummary, buildPayments, buildRefunds, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
 import { packageStatusLabel } from "@/lib/platform/packages";
@@ -55,43 +55,25 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
   const items = buildItems(detail.items);
   const latest = timeline.length > 0 ? timeline[timeline.length - 1] : null;
 
+  const files = await loadAttachments(supabase, detail.order.id);
+  const description = detail.items[0]?.description ?? "";
+
   return (
     <AccountShell active="orders" email={user.email} title={`Order ${summary.ref}`} description={`${summary.dateLabel} ${summary.placedOn}${summary.isHistorical ? " · Historical WhatsApp order" : ""}`}>
       <Link href="/account/orders" className="text-sm font-semibold text-accent underline-offset-2 hover:underline">
         ← All orders
       </Link>
 
-      {summary.isHistorical ? (
-        <Panel title="Your order" aside={<StatusPill status={summary.status} />}>
-          <p className="text-sm text-text-secondary" data-testid="historical-note">
-            You bought this from M1 on WhatsApp, before our website existed. It was completed on {summary.placedOn}. Tracking updates were not recorded for it, and nothing is outstanding.
-          </p>
-        </Panel>
-      ) : (
-      <Panel title="Where your order is" aside={<StatusPill status={summary.status} />}>
-        <div className="flex flex-col gap-4">
-          {workflow ? null : <ProgressSteps status={summary.status} />}
-          {workflow ? null : <p className="text-sm text-text-secondary">{summary.status.description}</p>}
-          {workflow ? <WorkflowTimeline timeline={workflow} formatTime={formatDateTime} audience="customer" /> : null}
-          {!workflow && latest ? (
-            <div className="glass-subtle rounded-glass-sm p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">Latest update · {latest.when}</p>
-              <p className="mt-1 font-display text-base font-semibold text-white">{latest.title}</p>
-              {latest.message ? <p className="mt-1 text-sm text-text-secondary">{latest.message}</p> : null}
-            </div>
-          ) : null}
+      {/* A. The order itself: a compact heading, the description and what was bought. Not a card. */}
+      <section aria-label="Order details" className="flex flex-col gap-3" data-testid="order-details">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <StatusPill status={summary.status} />
+          {description ? <p className="min-w-0 break-words text-base font-semibold text-white" data-testid="order-description">{description}</p> : null}
         </div>
-      </Panel>
-      )}
+        <ItemsTable items={items} />
+      </section>
 
-      {summary.isHistorical || loosePackages.length === 0 ? null : (
-        <Panel title="Your packages">
-          <div data-testid="customer-packages">
-            <PackageTimelines packages={loosePackages} formatTime={formatDateTime} audience="customer" />
-          </div>
-        </Panel>
-      )}
-
+      {/* B. Payments and balance */}
       <Panel title="Payments and balance">
         <div className="flex flex-col gap-6">
           <MoneySummary order={summary} />
@@ -105,30 +87,72 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
           ) : (
             <p className="text-sm text-text-secondary">No payment has been recorded on this order yet. A payment appears here only after M1 confirms it was received.</p>
           )}
+          {refunds.refunds.length > 0 ? <RefundList summary={refunds} orderRef={summary.ref} /> : null}
         </div>
       </Panel>
 
-      {refunds.refunds.length > 0 ? (
-        <Panel title="Refunds">
-          <RefundList summary={refunds} orderRef={summary.ref} />
-        </Panel>
-      ) : null}
-
-      <Panel title="What is in your order">
-        <ItemsTable items={items} />
-      </Panel>
-
-      {workflow || summary.isHistorical ? null : (
-      <Panel title="Tracking timeline">
-        {timeline.length > 0 ? (
-          <Timeline entries={timeline} />
+      {/* C. Receipts and attachments: only what staff shared, checked again on every download */}
+      <Panel title="Receipts and attachments">
+        {files.length === 0 ? (
+          <p className="text-sm text-text-secondary" data-testid="attachments-empty">No receipts or documents have been shared on this order yet. They appear here as soon as M1 adds them.</p>
         ) : (
-          <EmptyState title="No updates yet">
-            <p>M1 posts an update here at each important step, such as sourcing, arrival and building. The first one will appear soon.</p>
-          </EmptyState>
+          <ul className="flex flex-col divide-y divide-border/60" data-testid="attachments-list">
+            {files.map((f) => (
+              <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm" data-testid="attachment">
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-white" title={f.file_name}>{f.file_name}</span>
+                  <span className="text-xs text-text-muted">{ATTACHMENT_KIND[f.category] ?? "Document"} · {formatDateTime(f.uploaded_at)}</span>
+                </span>
+                <span className="flex shrink-0 gap-2">
+                  <a href={`/account/orders/${encodeURIComponent(summary.ref)}/attachments/${f.id}`} target="_blank" rel="noopener noreferrer" className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-xs font-semibold text-white">View</a>
+                  <a href={`/account/orders/${encodeURIComponent(summary.ref)}/attachments/${f.id}?download=1`} download className="btn-sheen btn-red inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-xs font-semibold">Download</a>
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </Panel>
+
+      {/* D. Order tracking, exactly as it was: the status journey, the nested Live Tracking and the package tabs */}
+      {summary.isHistorical ? (
+        <Panel title="Order tracking" aside={<StatusPill status={summary.status} />}>
+          <p className="text-sm text-text-secondary" data-testid="historical-note">
+            You bought this from M1 on WhatsApp, before our website existed. It was completed on {summary.placedOn}. Tracking updates were not recorded for it, and nothing is outstanding.
+          </p>
+        </Panel>
+      ) : (
+        <Panel title="Order tracking">
+          <div className="flex flex-col gap-4">
+            {workflow ? null : <ProgressSteps status={summary.status} />}
+            {workflow ? null : <p className="text-sm text-text-secondary">{summary.status.description}</p>}
+            {workflow ? <WorkflowTimeline timeline={workflow} formatTime={formatDateTime} audience="customer" /> : null}
+            {!workflow && latest ? (
+              <div className="glass-subtle rounded-glass-sm p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">Latest update · {latest.when}</p>
+                <p className="mt-1 font-display text-base font-semibold text-white">{latest.title}</p>
+                {latest.message ? <p className="mt-1 text-sm text-text-secondary">{latest.message}</p> : null}
+              </div>
+            ) : null}
+            {loosePackages.length > 0 ? (
+              <div data-testid="customer-packages">
+                <PackageTimelines packages={loosePackages} formatTime={formatDateTime} audience="customer" />
+              </div>
+            ) : null}
+            {workflow ? null : timeline.length > 0 ? (
+              <div>
+                <h3 className="mb-3 font-display text-base font-semibold text-white">Tracking timeline</h3>
+                <Timeline entries={timeline} />
+              </div>
+            ) : (
+              <EmptyState title="No updates yet">
+                <p>M1 posts an update here at each important step, such as sourcing, arrival and building. The first one will appear soon.</p>
+              </EmptyState>
+            )}
+          </div>
+        </Panel>
       )}
     </AccountShell>
   );
 }
+
+const ATTACHMENT_KIND: Record<string, string> = { deposit_receipt: "Deposit receipt", final_receipt: "Final receipt", customer_invoice: "Invoice", warranty: "Warranty document", other: "Document" };

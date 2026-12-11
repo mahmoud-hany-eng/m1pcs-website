@@ -35,6 +35,9 @@ export interface CustomerRow {
   delivery_address: string | null;
   source: CustomerSource;
   marketing_consent: boolean;
+  /** Set when a staff-created profile was merged into the customer's own profile (it is archived, never shown in lists). A customer never sees it for their own profile. */
+  merged_into: Uuid | null;
+  merged_at: Timestamp | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 }
@@ -335,6 +338,10 @@ export interface CustomerFunctions {
    * not described.
    */
   claim_customer_profile: { args: { p_code: string }; returns: Uuid | null };
+  /** Shared attachments (receipts, invoices, warranty documents) of the caller's own orders: metadata only, checked on every call. */
+  my_attachments: { args: { p_order_id?: Uuid | null }; returns: { id: Uuid; order_id: Uuid; file_name: string; category: string; size_bytes: number; uploaded_at: Timestamp }[] };
+  /** One shared attachment of the caller's own order, or null. */
+  my_attachment_download: { args: { p_receipt_id: Uuid }; returns: { id: Uuid; order_id: Uuid; file_name: string; size_bytes: number; content_base64: string } | null };
 }
 
 /** Staff-only shapes (schema `admin`). Described for the later admin phase; no customer code may import these. */

@@ -114,6 +114,36 @@ export async function loadOrders(supabase: AppSupabaseClient): Promise<OrderRow[
   return result.data ?? [];
 }
 
+/** A shared file of one of the customer's own orders (metadata only; the database checks ownership and visibility on every call). */
+export interface AttachmentMeta {
+  id: string;
+  order_id: string;
+  file_name: string;
+  category: string;
+  size_bytes: number;
+  uploaded_at: string;
+}
+
+/** The files staff chose to share, for one order or for all of the customer's orders. A database without the attachment function reads as none. */
+export async function loadAttachments(supabase: AppSupabaseClient, orderId: string | null = null): Promise<AttachmentMeta[]> {
+  const result = await supabase.rpc("my_attachments", orderId ? { p_order_id: orderId } : {});
+  if (result.error) {
+    if (!(result.error.code === "42883" || result.error.code === "PGRST202")) fail("attachments", result.error);
+    return [];
+  }
+  return (result.data ?? []) as AttachmentMeta[];
+}
+
+/** The rows the customer's items list needs for the orders table: the first line's description of each order. */
+export async function loadOrderDescriptions(supabase: AppSupabaseClient, orderIds: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (orderIds.length === 0) return map;
+  const result = await supabase.from("order_items").select("order_id, description, position").in("order_id", orderIds).order("position", { ascending: true });
+  if (result.error) fail("order items", result.error);
+  for (const row of result.data ?? []) if (!map.has(row.order_id)) map.set(row.order_id, row.description);
+  return map;
+}
+
 export interface OrderDetail {
   order: OrderRow;
   items: OrderItemRow[];

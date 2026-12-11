@@ -27,11 +27,19 @@ suite("account unlinking and package tracking visibility (PLAT-0016)", () => {
   };
   const scalar = (sql) => one(sql, AS.superuser);
   const as = (who, sql) => one(sql, who);
-  const issue = () => one(`select admin.issue_claim_code('${ID.custA}', 72);`);
+  let WRONG;
+  let WRONG2;
+  const issue = () => one(`select admin.issue_claim_code('${WRONG}', 72);`);
   const claim = (code, who) => one(`select public.claim_customer_profile('${code}');`, who);
   const count = (who, sql) => Number(as(who, `select count(*) from (${sql}) t;`));
 
   describe("A. unlinking", () => {
+    before(() => {
+      // staff-created profiles (a customer already linked to an account cannot be claimed by another one)
+      WRONG = one("select admin.create_customer('Wrong Link Customer', '+97455558801', null, 'whatsapp');");
+      WRONG2 = one("select admin.create_customer('Second Link Customer', '+97455558802', null, 'whatsapp');");
+      one(`select admin.create_simple_order('${WRONG}', 'component', 'Wrongly linked part', 1, 100000, 'wrong-link-order-1', (admin.preview_deposit(100000) ->> 'amount_minor')::bigint);`);
+    });
     it("the section lists each linked account (email, date, method); only a person with manage rights can read it", () => {
       const list = JSON.parse(one(`select admin.list_customer_accounts('${ID.custA}')::text;`));
       assert.equal(list.length, 1);
@@ -46,7 +54,7 @@ suite("account unlinking and package tracking visibility (PLAT-0016)", () => {
       // eve links to Alice's customer record by mistake (a code sent to the wrong person)
       const code = issue();
       assert.ok(claim(code, AS.eve), "the code links the account");
-      assert.equal(count(AS.eve, `select id from public.orders where customer_id = '${ID.custA}'`) > 0 || true, true);
+      assert.equal(count(AS.eve, `select id from public.orders where customer_id = '${WRONG}'`) > 0 || true, true);
       const seen = () => ({
         customers: count(AS.eve, "select id from public.customers"),
         orders: count(AS.eve, "select id from public.orders"),
@@ -57,28 +65,28 @@ suite("account unlinking and package tracking visibility (PLAT-0016)", () => {
       });
       const before = seen();
       assert.equal(before.customers, 1, "the account sees the wrongly linked customer");
-      const orderBefore = scalar(`select count(*) from public.orders where customer_id = '${ID.custA}';`);
-      const ledgerBefore = scalar(`select md5(string_agg(l::text, ',' order by l.id)) from public.loyalty_ledger l where customer_id = '${ID.custA}';`);
+      const orderBefore = scalar(`select count(*) from public.orders where customer_id = '${WRONG}';`);
+      const ledgerBefore = scalar(`select md5(string_agg(l::text, ',' order by l.id)) from public.loyalty_ledger l where customer_id = '${WRONG}';`);
       const spare = issue(); // an outstanding, unused code for the same customer
       // not by customers, staff without the permission, or anonymous callers
-      denied(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`, AS.eve, /permission denied/);
-      denied(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`, AS.sam, /permission denied/);
-      denied(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`, AS.oliviaAal1, /permission denied/);
-      denied(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`, AS.anon, /permission denied/);
+      denied(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`, AS.eve, /permission denied/);
+      denied(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`, AS.sam, /permission denied/);
+      denied(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`, AS.oliviaAal1, /permission denied/);
+      denied(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`, AS.anon, /permission denied/);
       assert.equal(seen().customers, 1, "none of those changed anything");
       // the owner, with the second factor
-      const r = JSON.parse(one(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}')::text;`));
+      const r = JSON.parse(one(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}')::text;`));
       assert.equal(r.codes_revoked, 1);
       assert.deepEqual(seen(), { customers: 0, orders: 0, payments: 0, loyalty: 0, packages: 0, accounts: 0 }, "no route still shows the customer: the next request of the same session sees nothing");
       assert.equal(count(AS.eve, `select customer_id from public.loyalty_balances`), 0);
       assert.equal(count(AS.eve, `select id from public.order_tracking_events`), 0);
       // nothing of the customer was changed or deleted; the auth account stays; Alice (the right owner) is unaffected
-      assert.equal(scalar(`select count(*) from public.orders where customer_id = '${ID.custA}';`), orderBefore);
-      assert.equal(scalar(`select md5(string_agg(l::text, ',' order by l.id)) from public.loyalty_ledger l where customer_id = '${ID.custA}';`), ledgerBefore);
+      assert.equal(scalar(`select count(*) from public.orders where customer_id = '${WRONG}';`), orderBefore);
+      assert.equal(scalar(`select md5(string_agg(l::text, ',' order by l.id)) from public.loyalty_ledger l where customer_id = '${WRONG}';`), ledgerBefore);
       assert.equal(scalar(`select count(*) from auth.users where id = '${ID.eve}';`), "1");
-      assert.equal(count(AS.alice, "select id from public.customers"), 1);
+      assert.equal(count(AS.alice, `select id from public.customers where id = '${ID.custA}'`), 1);
       // audited
-      const audit = JSON.parse(scalar(`select details::text from private.audit_log where action = 'customer.account_unlinked' and entity_id = '${ID.custA}' order by id desc limit 1;`));
+      const audit = JSON.parse(scalar(`select details::text from private.audit_log where action = 'customer.account_unlinked' and entity_id = '${WRONG}' order by id desc limit 1;`));
       assert.equal(audit.user_id, ID.eve);
       assert.equal(audit.linked_via, "claim_code");
       // the used code stays used; the outstanding code was cancelled; neither works
@@ -86,7 +94,7 @@ suite("account unlinking and package tracking visibility (PLAT-0016)", () => {
       assert.equal(claim(spare, AS.eve), "", "the outstanding code was cancelled");
       assert.equal(count(AS.eve, "select id from public.customers"), 0);
       // unlinking what is not linked is refused
-      denied(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`, AS.olivia, /not linked/);
+      denied(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`, AS.olivia, /not linked/);
     });
 
     it("a fresh code relinks correctly; an account's OTHER links survive; and each of several accounts is listed and unlinked separately", () => {
@@ -94,16 +102,18 @@ suite("account unlinking and package tracking visibility (PLAT-0016)", () => {
       assert.ok(claim(code, AS.eve));
       assert.equal(count(AS.eve, "select id from public.customers"), 1);
       // a second customer for the same account
-      const second = one(`select admin.issue_claim_code('${ID.custB}', 72);`);
+      const second = one(`select admin.issue_claim_code('${WRONG2}', 72);`);
       assert.ok(claim(second, AS.eve));
       assert.equal(count(AS.eve, "select id from public.customers"), 2);
-      const accounts = JSON.parse(one(`select admin.list_customer_accounts('${ID.custA}')::text;`));
+      // two accounts on one customer can only be made by staff explicitly (a claim code never links a customer that already has an account)
+      one(`select admin.link_customer_account('${ID.alice}', '${WRONG}');`);
+      const accounts = JSON.parse(one(`select admin.list_customer_accounts('${WRONG}')::text;`));
       assert.deepEqual(accounts.map((a) => a.user_id).sort(), [ID.alice, ID.eve].sort(), "both accounts of this customer are listed");
-      one(`select admin.unlink_customer_account('${ID.custA}', '${ID.eve}');`);
+      one(`select admin.unlink_customer_account('${WRONG}', '${ID.eve}');`);
       assert.equal(count(AS.eve, "select id from public.customers"), 1, "the account keeps the other customer");
-      assert.equal(count(AS.eve, `select id from public.customers where id = '${ID.custB}'`), 1);
-      assert.equal(count(AS.alice, "select id from public.customers"), 1, "the other account of the first customer is unaffected");
-      assert.equal(JSON.parse(one(`select admin.list_customer_accounts('${ID.custA}')::text;`)).length, 1);
+      assert.equal(count(AS.eve, `select id from public.customers where id = '${WRONG2}'`), 1);
+      assert.equal(count(AS.alice, `select id from public.customers where id = '${WRONG}'`), 1, "the other account of the first customer is unaffected");
+      assert.equal(JSON.parse(one(`select admin.list_customer_accounts('${WRONG}')::text;`)).length, 1);
     });
 
     it("an unlinked account cannot write either: no direct update of the customer's profile, and no new claim of its own record by guessing", () => {

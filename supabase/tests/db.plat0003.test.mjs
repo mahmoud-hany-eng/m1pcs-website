@@ -223,8 +223,9 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
 
   // =================================================================================================================
   describe("claim codes: revocation, and an account linked to more than one customer record", () => {
-    const issue = `${AS.sam}select admin.issue_claim_code(:'custA') as code \\gset\n`;
-    const codeId = `(select id from admin.list_claim_codes(:'custA') order by created_at desc limit 1)`;
+    // a code is for a staff-created customer that has no website account yet (a customer already linked to an account cannot be claimed by another one)
+    const issue = `${AS.sam}select admin.create_customer('Claim Target') as target \\gset\n${AS.sam}select admin.issue_claim_code(:'target') as code \\gset\n`;
+    const codeId = `(select id from admin.list_claim_codes(:'target') order by created_at desc limit 1)`;
 
     it("a revoked code can no longer be claimed, and the failure looks like every other failure", () => {
       const out = db.ok(`${issue}${AS.sam}select admin.revoke_claim_code(${codeId}, 'issued to the wrong person');
@@ -241,7 +242,7 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
     });
 
     it("the list shows the state of each code and never the code", () => {
-      const out = db.ok(`${issue}${AS.sam}select string_agg(status, ',') from admin.list_claim_codes(:'custA');`).split("\n").pop();
+      const out = db.ok(`${issue}${AS.sam}select string_agg(status, ',') from admin.list_claim_codes(:'target');`).split("\n").pop();
       assert.equal(out, "active");
       const columns = db.ok(`select string_agg(column_name, ',' order by ordinal_position) from information_schema.columns where table_schema = 'private' and table_name = 'customer_claim_codes';`, AS.superuser);
       assert.ok(!/code(,|$)/.test(columns.replace("code_hash", "")), "no column holds the code itself");
@@ -250,7 +251,7 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
     it("claiming is rate limited at five wrong tries in an hour: the sixth is refused even with the right code, which is not spent", () => {
       const wrong = (n) => Array.from({ length: n }, () => `${AS.eve}select public.claim_customer_profile('AAAAA-AAAAA-AAAAA-AAAAA');`).join("\n");
       // After five wrong tries the right code is refused...
-      const refused = db.ok(`${issue}${wrong(5)}\n${AS.eve}select public.claim_customer_profile(:'code') is null;${AS.superuser}select count(*) from private.customer_claim_codes where customer_id = :'custA' and used_at is null;`).split("\n").slice(-2);
+      const refused = db.ok(`${issue}${wrong(5)}\n${AS.eve}select public.claim_customer_profile(:'code') is null;${AS.superuser}select count(*) from private.customer_claim_codes where customer_id = :'target' and used_at is null;`).split("\n").slice(-2);
       assert.deepEqual(refused, ["t", "1"]);
       // ...and after four it still works: the limit is exactly five.
       const allowed = db.ok(`${issue}${wrong(4)}\n${AS.eve}select public.claim_customer_profile(:'code') is not null;`).split("\n").pop();
@@ -271,8 +272,8 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
 
     it("linking never touches the records: no customer, order or ledger row is moved or rewritten", () => {
       const before = `select (select count(*) from public.customers) || ':' || (select count(*) from public.orders) || ':' || (select count(*) from public.loyalty_ledger) || ':' || (select string_agg(customer_id::text, ',' order by id) from public.orders);`;
-      const out = db.ok(`${AS.superuser}${before}${issue}${AS.bob}select public.claim_customer_profile(:'code') is not null;${AS.superuser}${before}`).split("\n");
-      assert.equal(out[0], out[2]);
+      const out = db.ok(`${issue}${AS.superuser}${before}${AS.bob}select public.claim_customer_profile(:'code') is not null;${AS.superuser}${before}`).split("\n");
+      assert.equal(out[out.length - 3], out[out.length - 1]);
     });
   });
 
@@ -532,9 +533,8 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
     });
 
     it("an account linked to two records sees both records' orders, and no one else's", () => {
-      const out = db.ok(`${newOrder({ into: "iso3" })}${AS.sam}select admin.issue_claim_code(:'custA') as code \\gset
-        ${AS.bob}select public.claim_customer_profile(:'code') is not null;
-        select (select count(*) from public.orders where id = :'iso3') || ':' || (select count(*) from public.orders);
+      const out = db.ok(`${newOrder({ into: "iso3" })}${AS.olivia}select admin.link_customer_account(:'bob', :'custA');
+        ${AS.bob}select (select count(*) from public.orders where id = :'iso3') || ':' || (select count(*) from public.orders);
         ${AS.eve}select count(*) from public.orders;`).split("\n").slice(-2);
       assert.ok(out[0].startsWith("1:"));
       assert.equal(out[1], "0");

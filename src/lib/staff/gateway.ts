@@ -217,6 +217,13 @@ const CALLS = {
   // Owner refinements (PLAT-0014): the simplified order with its pricing, and the cashback received on an order.
   create_simple_order_priced: "with c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::jsonb, $8::bigint, $9::bigint, $10::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   update_order_package_shared: "select admin.update_order_package($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text, $7::boolean) as r",
+  // Customer unification: the owner's overview, explicit reconciliation of an existing duplicate, and reversal of a merge (owner + second factor; the database decides)
+  customer_merge_overview: "select admin.customer_merge_overview($1::uuid) as r",
+  merge_customer_profiles: "select admin.merge_customer_profiles($1::uuid, $2::uuid) as r",
+  reverse_customer_merge: "select admin.reverse_customer_merge($1::uuid) as r",
+  // Receipts with a kind and a customer-visibility choice, and the visibility change itself
+  add_order_receipt_kind: "with c as materialized (select admin.add_order_receipt($1::uuid, $2::uuid, $3::text, $4::bytea, $5::text, $6::boolean) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  set_receipt_visibility: "select admin.set_receipt_visibility($1::uuid, $2::boolean) as r",
   list_customer_accounts: "select admin.list_customer_accounts($1::uuid) as r",
   unlink_customer_account: "select admin.unlink_customer_account($1::uuid, $2::uuid) as r",
   update_order_package_located: "select admin.update_order_package($1::uuid, $2::text, $3::text, $4::text, $5::text, $6::text) as r",
@@ -248,7 +255,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
-  "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account",
+  "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([

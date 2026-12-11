@@ -260,6 +260,33 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     assert.equal([...renderToStaticMarkup(createElement(linkedView.LinkedAccounts, { accounts: [{ user_id: "u1", email: "a@example.test", linked_at: "x", linked_via: "admin" }], customerId: "c1", customerName: "A", customerCode: null, canUnlink: false, formatWhen: {} })).matchAll(/unlink-account/g)].length, 0, "no button without the permission");
   });
 
+  it("PLAT-0017: the owner's merge section shows the impact and the refusal reasons; the receipt panel has the kind and the 'Visible to customer' choice, and each file shows whether it is shared", async () => {
+    const overview = {
+      duplicates: [{ customer_id: "d1", full_name: "Dup Profile", customer_code: "C2600009", phone: "+97455550009", linked_via: "claim_code", orders: 2, refunds: 1, points: 300, blockers: [] }],
+      merges: [
+        { merge_id: "m1", merged_at: "2026-12-10T10:00:00Z", status: "active", via: "claim_code", reversed_at: null, source: { customer_id: "s1", full_name: "Staff Made", customer_code: "C2600008", phone: "+97455550008" }, orders: 3, refunds: 0, points: 500, blockers: ["the points that came with the merge (500) have been partly used since, so they cannot be handed back"] },
+        { merge_id: "m2", merged_at: "2026-12-09T10:00:00Z", status: "reversed", via: "owner_reconciliation", reversed_at: "2026-12-10T10:00:00Z", source: { customer_id: "s2", full_name: "Earlier", customer_code: null, phone: null }, orders: 1, refunds: 0, points: 0, blockers: [] },
+      ],
+    };
+    const merges = renderToStaticMarkup(createElement((await import("../../src/components/admin/customer-merges.tsx")).CustomerMerges, { overview, customerId: "c1", customerName: "Primary Person", canAct: true, whens: {} }));
+    const t = text(merges);
+    assert.match(t, /Dup Profile.*2 orders.*1 refund.*300 points/);
+    assert.match(t, /Merge these profiles\?.*Dup Profile.*merged into Primary Person.*2 orders.*archived/);
+    assert.match(t, /Reverse this merge\?.*Staff Made.*immediately loses access.*no claim code is reused/);
+    assert.match(t, /cannot be reversed safely: the points that came with the merge/);
+    assert.equal([...merges.matchAll(/data-testid="reverse-open"/g)].length, 1, "only an active merge can be reversed");
+    assert.match(merges, /<button[^>]*disabled[^>]*>Reverse merge|disabled=""[^>]*>[^<]*<[^>]*>?Reverse merge/s);
+    const receipts = (await import("../../src/components/admin/receipts.tsx")).ReceiptsCell;
+    const cell = renderToStaticMarkup(createElement(receipts, { orderId: "o1", orderRef: "261001", canManage: true, uploadKey: "k", view: "table", receipts: [{ id: "r1", file_name: "deposit.pdf", size_bytes: 1000, uploaded_at: "2026-12-10T10:00:00Z", category: "deposit_receipt", visible_to_customer: true }, { id: "r2", file_name: "supplier.pdf", size_bytes: 1000, uploaded_at: "2026-12-10T10:00:00Z", category: "supplier_invoice", visible_to_customer: false }] }));
+    assert.match(cell, /data-testid="receipt-category"/);
+    assert.match(cell, /data-testid="receipt-visible"/);
+    assert.match(text(cell), /Visible to customer/);
+    const shared = [...cell.matchAll(/data-testid="receipt-visibility" data-shared="(true|false)"/g)].map((m) => m[1]);
+    assert.deepEqual(shared, ["true", "false"], "each file shows whether the customer can see it");
+    assert.match(text(cell), /Deposit receipt · Visible to customer Make private/);
+    assert.match(text(cell), /Supplier invoice \(private\) · Private Share with customer/);
+  });
+
   it("the cost form has exactly a vendor (the seven), a description and an amount; the payment form a type, a method and an amount", async () => {
     const html = await orderHtml(ids.pc);
     const cost = block(html, "simple-cost-form");

@@ -90,6 +90,7 @@ suite("the refund screens, rendered with the database's own answers (real functi
     getOrder: async (id) => qj(`select admin.get_order(${lit(id)})::text`, who),
     claimCodes: async () => [],
     customerAccounts: async () => [],
+    customerMergeOverview: async () => ({ duplicates: [], merges: [] }),
     getCustomer: async (cid) => qj(`select admin.get_customer(${lit(cid)})::text`, who),
     customerOrders: async (cid, limit = 25, offset = 0) => qj(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`, who),
     listPayments: async (limit, offset) => qj(`select admin.list_payments(${limit}, ${offset})::text`, who),

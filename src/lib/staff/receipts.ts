@@ -18,6 +18,12 @@ export const FILE_NOT_A_PDF = "That file is not a PDF. Attach the receipt as a P
 export const FILE_TOO_BIG = "That file is larger than 4 MB. Attach a smaller PDF.";
 
 /** The address of a receipt's file: opens in the browser, or downloads. Served only to staff with payments.read. */
+/** The kinds of document an order can hold; the first four are customer-facing (shared by default), the rest are private unless staff share them. */
+export const RECEIPT_CATEGORIES: readonly string[] = ["deposit_receipt", "final_receipt", "customer_invoice", "warranty", "supplier_invoice", "internal", "other"];
+export const RECEIPT_CATEGORY_LABEL: Record<string, string> = {
+  deposit_receipt: "Deposit receipt", final_receipt: "Final receipt", customer_invoice: "Customer invoice", warranty: "Warranty document", supplier_invoice: "Supplier invoice (private)", internal: "Internal document (private)", other: "Other",
+};
+export const CUSTOMER_FACING_CATEGORIES: readonly string[] = ["deposit_receipt", "final_receipt", "customer_invoice", "warranty"];
 export const receiptHref = (id: string, opts: { download?: boolean } = {}): string => `/admin/receipts/${id}${opts.download ? "?download=1" : ""}`;
 
 /** "812 B", "182 KB", "1.2 MB". */

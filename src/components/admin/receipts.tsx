@@ -11,10 +11,10 @@
  * decided on the server and again in the database. Nothing here holds a session, a role or a secret.
  */
 import { useActionState, useEffect, useRef, useState } from "react";
-import { removeReceiptAction, uploadReceiptAction } from "@/lib/staff/actions";
+import { removeReceiptAction, setReceiptVisibilityAction, uploadReceiptAction } from "@/lib/staff/actions";
 import { staffIdleState, type StaffFormState } from "@/lib/staff/form-state";
 import { formatDay } from "@/lib/staff/format";
-import { checkReceiptChoice, formatFileSize, MAX_RECEIPTS_PER_ORDER, receiptHref } from "@/lib/staff/receipts";
+import { checkReceiptChoice, CUSTOMER_FACING_CATEGORIES, formatFileSize, MAX_RECEIPTS_PER_ORDER, RECEIPT_CATEGORIES, RECEIPT_CATEGORY_LABEL, receiptHref } from "@/lib/staff/receipts";
 import type { ReceiptMeta } from "@/lib/staff/types";
 import { useIdempotencyKey } from "./use-idempotency-key";
 
@@ -60,6 +60,24 @@ function ReceiptRemoveForm({ receiptId }: { receiptId: string }) {
   );
 }
 
+/** One file's customer visibility: a compact switch-button; the change reaches the customer on their next request. */
+function VisibilityForm({ receipt }: { receipt: ReceiptMeta }) {
+  const [state, action, pending] = useActionState(setReceiptVisibilityAction, staffIdleState);
+  const shared = receipt.visible_to_customer === true;
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2 text-xs" data-testid="receipt-visibility" data-shared={shared ? "true" : "false"}>
+      <input type="hidden" name="receipt_id" value={receipt.id} />
+      <input type="hidden" name="visible" value={shared ? "no" : "yes"} />
+      <span className="text-text-muted">{RECEIPT_CATEGORY_LABEL[receipt.category ?? "other"] ?? "Other"} ·</span>
+      <span className={shared ? "font-semibold text-success" : "text-text-muted"}>{shared ? "Visible to customer" : "Private"}</span>
+      <button type="submit" disabled={pending} className="font-semibold text-accent hover:underline" data-testid="receipt-visibility-toggle">
+        {pending ? "Saving…" : shared ? "Make private" : "Share with customer"}
+      </button>
+      {state.status === "error" && state.message ? <span role="alert" className="text-error">{state.message}</span> : null}
+    </form>
+  );
+}
+
 function ReceiptUploader({ orderId, uploadKey, count }: { orderId: string; uploadKey: string; count: number }) {
   const [state, action, pending] = useActionState(uploadReceiptAction, staffIdleState);
   // The receipt id is chosen once per intended upload (the server page chooses the first, so the form is complete before the script runs) and replaced once it is spent.
@@ -67,6 +85,8 @@ function ReceiptUploader({ orderId, uploadKey, count }: { orderId: string; uploa
   const [picked, setPicked] = useState<{ name: string; size: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [over, setOver] = useState(false);
+  const [category, setCategory] = useState<string>("other");
+  const [shared, setShared] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state.status === "success") {
@@ -81,6 +101,32 @@ function ReceiptUploader({ orderId, uploadKey, count }: { orderId: string; uploa
     <form ref={formRef} action={action} noValidate className="mt-3 flex flex-col gap-2" data-testid="receipt-upload-form">
       <input type="hidden" name="order_id" value={orderId} />
       <input type="hidden" name="idempotency_key" value={key} />
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs text-text-muted">
+          Kind of document
+          <select
+            name="category"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setShared(CUSTOMER_FACING_CATEGORIES.includes(e.target.value));
+            }}
+            className="glass-input min-h-[2.25rem] w-full px-2 py-1.5 text-sm text-white"
+            data-testid="receipt-category"
+          >
+            {RECEIPT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {RECEIPT_CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 pt-5 text-sm text-text-secondary">
+          <input type="hidden" name="visible_present" value="1" />
+          <input type="checkbox" name="visible_to_customer" value="yes" checked={shared} onChange={(e) => setShared(e.target.checked)} className="h-4 w-4 accent-primary" data-testid="receipt-visible" />
+          Visible to customer
+        </label>
+      </div>
       <label
         className={`relative flex min-h-[5.5rem] cursor-pointer flex-col items-center justify-center gap-1 rounded-glass-sm border border-dashed px-4 py-4 text-center transition-colors focus-within:border-accent hover:border-accent ${over ? "border-accent bg-accent/10" : "border-border-strong bg-white/[0.02]"}`}
         onDragEnter={() => setOver(true)}
@@ -204,6 +250,7 @@ export function ReceiptsCell({
                       </a>
                     </div>
                   </div>
+                  {canManage ? <VisibilityForm receipt={receipt} /> : null}
                   {canManage ? <ReceiptRemoveForm receiptId={receipt.id} /> : null}
                 </li>
               ))}

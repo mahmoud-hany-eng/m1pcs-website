@@ -31,3 +31,11 @@ export async function loadPayments() {
 export async function loadLoyalty() {
   return account().loyalty ?? { balances: [], ledger: [] };
 }
+// Shared files and the first line of each order (the orders table); a test that renders them installs `account.attachments` and `account.descriptions` (order id -> text).
+export async function loadAttachments(_supabase, orderId = null) {
+  const all = account().attachments ?? [];
+  return orderId ? all.filter((f) => f.order_id === orderId) : all;
+}
+export async function loadOrderDescriptions() {
+  return new Map(Object.entries(account().descriptions ?? {}));
+}

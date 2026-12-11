@@ -183,6 +183,38 @@ export interface ReceiptMeta {
   file_name: string;
   size_bytes: number;
   uploaded_at: string;
+  /** What kind of document it is (deposit_receipt, final_receipt, customer_invoice, warranty, supplier_invoice, internal, other). */
+  category?: string;
+  /** Whether the customer can see and download it. Private unless staff chose otherwise. */
+  visible_to_customer?: boolean;
+}
+/** Another profile linked to the same website account (an existing duplicate), with what merging it would move. */
+export interface MergeDuplicate {
+  customer_id: string;
+  full_name: string;
+  customer_code: string | null;
+  phone: string | null;
+  linked_via: string;
+  orders: number;
+  refunds: number;
+  points: number;
+  blockers: string[];
+}
+export interface CustomerMergeRow {
+  merge_id: string;
+  merged_at: string;
+  status: "active" | "reversed";
+  via: "claim_code" | "owner_reconciliation";
+  reversed_at: string | null;
+  source: { customer_id: string; full_name: string; customer_code: string | null; phone: string | null };
+  orders: number;
+  refunds: number;
+  points: number;
+  blockers: string[];
+}
+export interface CustomerMergeOverview {
+  duplicates: MergeDuplicate[];
+  merges: CustomerMergeRow[];
 }
 /** What admin.my_staff_profile() answers for an active staff member: their own display name (null while none is set). The caller who is not staff gets null instead. */
 export interface StaffHeaderProfile {
