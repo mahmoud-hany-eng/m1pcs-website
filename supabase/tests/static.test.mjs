@@ -92,6 +92,8 @@ describe("migrations are well formed", () => {
       "20261203130000_admin_record_deletion.sql: auth.users",
       // PLAT-0016: the owner's "Unlink account" removes exactly one account-to-customer link (nothing else), audited
       "20261211120000_account_unlink_and_tracking_visibility.sql: public.customer_accounts",
+      // PLAT-0017: reversing a merge restores the one link the merge dropped (recorded), and nothing else
+      "20261212120000_customer_unification_and_receipts.sql: public.customer_accounts",
     ]);
   });
 

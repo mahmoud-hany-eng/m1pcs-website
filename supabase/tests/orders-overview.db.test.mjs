@@ -272,7 +272,7 @@ suite("the simplified Orders page: overview figures and PDF receipts, in the dat
       assert.equal(row.receipts[0].id, r.receiptId);
       assert.equal(row.receipts[0].file_name, "Fawran receipt.pdf");
       assert.equal(row.receipts[0].size_bytes, file.length);
-      assert.deepEqual(Object.keys(row.receipts[0]).sort(), ["file_name", "id", "size_bytes", "uploaded_at"], "the list carries no file content");
+      assert.deepEqual(Object.keys(row.receipts[0]).sort(), ["category", "file_name", "id", "size_bytes", "uploaded_at", "visible_to_customer"], "the list carries no file content");
       const got = fetchFile(h.OLIVIA, r.receiptId);
       assert.equal(got.ok, true, got.err);
       const bytes = Buffer.from(got.value.content_base64, "base64");
@@ -474,9 +474,9 @@ suite("the simplified Orders page: overview figures and PDF receipts, in the dat
       assert.equal(scalar(`select status from private.order_receipts where id = '${ids.firstReceipt}'`), "active");
     });
 
-    it("nothing the customer can read mentions receipts, costs or profit: no public view or function body, and the customer's own orders carry no such column", () => {
+    it("nothing the customer can read mentions costs or profit, and only the two PLAT-0017 attachment functions read receipts (shared files only): no public view or function body, and the customer's own orders carry no such column", () => {
       assert.equal(Number(scalar(`select count(*) from pg_views where schemaname = 'public' and (definition ilike '%order_receipts%' or definition ilike '%order_costs%' or definition ilike '%order_cost_rollup%')`)), 0);
-      assert.equal(Number(scalar(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.prosrc ilike '%order_receipts%' or p.prosrc ilike '%order_costs%' or p.prosrc ilike '%order_cost_rollup%')`)), 0);
+      assert.equal(Number(scalar(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname not in ('my_attachments', 'my_attachment_download') and (p.prosrc ilike '%order_receipts%' or p.prosrc ilike '%order_costs%' or p.prosrc ilike '%order_cost_rollup%')`)), 0);
       const columns = scalar(`select string_agg(column_name, ',') from information_schema.columns where table_schema = 'public' and table_name = 'orders' and (column_name ilike '%receipt%' or column_name ilike '%cost%' or column_name ilike '%profit%')`);
       assert.equal(columns, "", "public.orders has no receipt, cost or profit column");
       // What a signed-in customer reads of their own order is a plain row of public.orders: it cannot reach the private tables.
@@ -546,7 +546,7 @@ suite("the simplified Orders page: overview figures and PDF receipts, in the dat
       const sql = readFileSync(join(ROOT, "supabase/migrations", MIGRATION), "utf8");
       // The historical-orders import (a later migration) re-states this function with two more plain keys on each order. Re-running THIS migration puts its own
       // definition back, so the comparison is on what this migration produces: those two later keys are left out of the "before" answer.
-      const withoutLaterKeys = (page) => JSON.stringify(page, (key, value) => (key === "order_date" || key === "origin" ? undefined : value));
+      const withoutLaterKeys = (page) => JSON.stringify(page, (key, value) => (key === "order_date" || key === "origin" || key === "category" || key === "visible_to_customer" ? undefined : value));
       const before = withoutLaterKeys(overview({ sort: "profit_desc", size: 100 }));
       const receipts = scalar("select count(*) from private.order_receipts");
       const result = db.cluster.psql(sql);

@@ -92,7 +92,7 @@ describe("the import is owner-only wherever it can be reached", () => {
 
   it("no customer-facing file mentions a cost, a profit or a supplier in connection with a historical order (the customer sees the date, the amount and 'Historical WhatsApp order' only)", () => {
     for (const p of ["src/app/account/orders/[ref]/page.tsx", "src/components/account/dashboard.tsx", "src/lib/accounts/shared/view-models.ts"]) {
-      assert.doesNotMatch(strip(read(p)), /profit|supplier|margin|\bcost(s|_)|invoice/i, p);
+      assert.doesNotMatch(strip(read(p)), /profit|supplier|margin|\bcost(s|_)/i, p);
     }
     assert.match(read("src/lib/accounts/shared/view-models.ts"), /\[OH\]-\[0-9\]\{4\}-\[0-9\]\{5\}\|H-\[0-9\]\{2\}\[0-9\]\{3,\}\|\[0-9\]\{2\}1\[0-9\]\{3,\}/, "a historical order's reference (H-YY001, or the earlier H-YYMM-NNNNN) and an official number open their page");
   });

@@ -87,7 +87,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
           ) : (
             <p className="text-sm text-text-secondary">No payment has been recorded on this order yet. A payment appears here only after M1 confirms it was received.</p>
           )}
-          {refunds.refunds.length > 0 ? <RefundList summary={refunds} orderRef={summary.ref} /> : null}
+          {refunds.refunds.length > 0 ? (
+            <div className="flex flex-col gap-3 border-t border-border pt-4">
+              <h3 className="font-display text-base font-semibold text-white">Refunds</h3>
+              <RefundList summary={refunds} orderRef={summary.ref} />
+            </div>
+          ) : null}
         </div>
       </Panel>
 

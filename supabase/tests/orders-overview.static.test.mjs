@@ -38,7 +38,7 @@ describe("admin-only money data stays out of every customer-facing and public fi
   it("the customer's own pages and account code have no cost, profit, margin or supplier word and no mention of the PDF receipts (a customer's payment still has its own receipt NUMBER)", () => {
     const files = sourceFiles().filter((p) => p.startsWith("src/app/account/") || p.startsWith("src/lib/accounts/") || p.startsWith("src/components/account/"));
     assert.ok(files.length > 15);
-    for (const p of files) assert.doesNotMatch(strip(read(p)), /pdf receipt|receipts\b|profit|supplier|margin|\bcost(s|_)/i, `${p}: nothing admin-only is drawn for a customer`);
+    for (const p of files) assert.doesNotMatch(strip(read(p)), /pdf receipt|order_receipts|profit|supplier|margin|\bcost(s|_)/i, `${p}: nothing admin-only is drawn for a customer`);
   });
 
   it("the new database objects are in schema private or admin: nothing in the migration is created in schema public or granted to the customer API", () => {

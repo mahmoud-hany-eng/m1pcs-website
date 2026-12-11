@@ -417,7 +417,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
     it("the Arabic file name reads correctly; an order with no receipts says so in its panel", async () => {
       const html = await render();
       assert.ok(html.includes("إيصال الدفع.pdf"));
-      assert.match(text(html.slice(html.indexOf(`<div id="receipts-table-${ids.n1}"`))), /^Receipts [0-9A-Z-]+ No receipts attached yet\. Drop a PDF here/);
+      assert.match(text(html.slice(html.indexOf(`<div id="receipts-table-${ids.n1}"`))), /^Receipts [0-9A-Z-]+ No receipts attached yet\. Kind of document [\s\S]*Drop a PDF here/);
     });
 
     it("every order's upload form starts with its own receipt id, so two uploads are never the same request", async () => {
