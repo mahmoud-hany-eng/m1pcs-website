@@ -18,6 +18,24 @@ function Paperclip() {
   );
 }
 
+function FilterIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 5h14M5.5 10h9M8.5 15h3" />
+    </svg>
+  );
+}
+
+/** What is filtering the list right now (the page number is not a filter). */
+function activeFilters(query: OrdersQuery, statuses: { code: string; label: string }[]): string[] {
+  const out: string[] = [];
+  if (query.q) out.push(`Search “${query.q}”`);
+  if (query.status) out.push(`Status: ${statuses.find((x) => x.code === query.status)?.label ?? query.status}`);
+  if (query.sort !== "date_desc") out.push(`Sort: ${SORT_LABEL[query.sort]}`);
+  if (query.size !== 10) out.push(`${query.size} per page`);
+  return out;
+}
+
 /** The files of one order: a button (the number of files) that opens a small popover; no file means a dash. */
 export function AttachmentsButton({ row, view }: { row: OrderRowView; view: "table" | "card" }) {
   const count = row.attachments.length;
@@ -67,9 +85,24 @@ function pageHref(query: OrdersQuery, page: number): string {
 }
 
 export function OrdersTable({ rows, total, pages, page, query, statuses }: { rows: OrderRowView[]; total: number; pages: number; page: number; query: OrdersQuery; statuses: { code: string; label: string }[] }) {
+  const active = activeFilters(query, statuses);
   return (
     <div className="flex flex-col gap-4" data-testid="orders-table-block">
-      <form method="get" action="/account/orders" className="glass glass-flat grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_1fr_1fr_auto_auto] lg:items-end" role="search" data-testid="orders-filters">
+      {/* The filters are collapsed: the orders are the first thing on the page. Applying loads the page again, which collapses the panel; no script, no state to lose. */}
+      <details className="group" data-testid="orders-filter-details">
+        <summary
+          className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-glass-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden"
+          aria-label="Filter orders"
+          data-testid="orders-filter-toggle"
+        >
+          <span className="text-sm text-text-secondary" data-testid="orders-count">{total === 0 ? "No orders" : `${total} ${total === 1 ? "order" : "orders"}`}</span>
+          <span className="btn-glass inline-flex min-h-[2.5rem] items-center gap-2 rounded-full px-4 text-sm font-semibold text-white group-open:border-accent">
+            <FilterIcon />
+            Filter
+            {active.length > 0 ? <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1.5 text-xs font-bold text-black" data-testid="orders-filter-count">{active.length}</span> : null}
+          </span>
+        </summary>
+      <form method="get" action="/account/orders" className="glass glass-flat mt-3 grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_1fr_1fr_auto_auto] lg:items-end" role="search" data-testid="orders-filters">
         <label className="flex flex-col gap-1 text-xs text-text-muted">
           Search
           <input name="q" defaultValue={query.q} placeholder="Order number or description" maxLength={80} className="glass-input min-h-[2.5rem] px-3 py-2 text-sm text-white" data-testid="orders-search" />
@@ -99,8 +132,21 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
             ))}
           </select>
         </label>
-        <button type="submit" className="btn-sheen btn-red inline-flex min-h-[2.5rem] items-center justify-center rounded-full px-5 text-sm font-semibold">Apply</button>
+        <span className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
+          <button type="submit" className="btn-sheen btn-red inline-flex min-h-[2.5rem] flex-1 items-center justify-center rounded-full px-5 text-sm font-semibold">Apply</button>
+          <Link href="/account/orders" className="btn-glass inline-flex min-h-[2.5rem] items-center justify-center rounded-full px-4 text-sm font-semibold" data-testid="orders-reset">Reset filters</Link>
+        </span>
       </form>
+      </details>
+      {active.length > 0 ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary" data-testid="orders-active-filters">
+          <span className="font-semibold text-white">Filters on:</span>
+          {active.map((a) => (
+            <span key={a} className="rounded-full border border-border px-2.5 py-0.5">{a}</span>
+          ))}
+          <Link href="/account/orders" className="font-semibold text-accent hover:underline" data-testid="orders-reset-inline">Reset filters</Link>
+        </p>
+      ) : null}
 
       {rows.length === 0 ? (
         <div className="glass glass-flat px-5 py-8 text-center text-sm text-text-secondary" data-testid="orders-none">
@@ -125,9 +171,9 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.summary.ref} className="border-b border-border/60 last:border-0 hover:bg-white/[0.03]" data-testid="order-row">
+                  <tr key={r.summary.ref} className="relative cursor-pointer border-b border-border/60 transition-colors last:border-0 hover:bg-white/[0.05] focus-within:bg-white/[0.05]" data-testid="order-row">
                     <td className="px-4 py-3 font-mono">
-                      <Link href={r.summary.href} className="font-semibold text-accent hover:underline" data-testid="order-link">{r.summary.ref}</Link>
+                      <Link href={r.summary.href} aria-label={`Open order ${r.summary.ref}`} className="font-semibold text-accent after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent" data-testid="order-link">{r.summary.ref}</Link>
                     </td>
                     <td className="max-w-[16rem] px-3 py-3 text-text-secondary">
                       <span className="block truncate" title={r.description}>{r.description || "—"}</span>
@@ -147,7 +193,7 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                       <StatusPill status={r.summary.status} />
                       {!r.summary.isHistorical && r.summary.status.step ? <span className="mt-1 block text-xs text-text-muted">Stage {r.summary.status.step} of {r.summary.status.steps}</span> : null}
                     </td>
-                    <td className="px-4 py-3 text-right"><AttachmentsButton row={r} view="table" /></td>
+                    <td className="px-4 py-3 text-right"><span className="relative z-10 inline-flex"><AttachmentsButton row={r} view="table" /></span></td>
                   </tr>
                 ))}
               </tbody>
@@ -156,9 +202,9 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
           {/* Phone: one compact card per order, no sideways scrolling */}
           <ul className="flex flex-col gap-3 md:hidden" data-testid="orders-cards">
             {rows.map((r) => (
-              <li key={r.summary.ref} className="glass glass-flat flex flex-col gap-2 p-4 text-sm" data-testid="order-card">
+              <li key={r.summary.ref} className="glass glass-flat glass-interactive relative flex cursor-pointer flex-col gap-2 p-4 text-sm focus-within:ring-2 focus-within:ring-accent" data-testid="order-card">
                 <div className="flex items-start justify-between gap-3">
-                  <Link href={r.summary.href} className="font-mono text-base font-semibold text-accent hover:underline">{r.summary.ref}</Link>
+                  <Link href={r.summary.href} aria-label={`Open order ${r.summary.ref}`} className="font-mono text-base font-semibold text-accent after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none" data-testid="order-card-link">{r.summary.ref}</Link>
                   <StatusPill status={r.summary.status} />
                 </div>
                 <p className="text-text-secondary">{r.description || "—"}</p>
@@ -170,7 +216,7 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                   <div><dt className="text-text-muted">Remaining</dt><dd className="tabular-nums text-text-secondary">{r.summary.balanceDue}</dd></div>
                 </dl>
                 {r.summary.depositOutstanding ? <p className="text-xs text-warning">Deposit still to pay: {r.summary.depositOutstanding}</p> : null}
-                <div className="flex justify-end"><AttachmentsButton row={r} view="card" /></div>
+                <div className="relative z-10 flex justify-end"><AttachmentsButton row={r} view="card" /></div>
               </li>
             ))}
           </ul>

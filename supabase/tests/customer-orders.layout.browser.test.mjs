@@ -88,6 +88,8 @@ suite("the customer's orders table and order page (PLAT-0017)", { skip }, () => 
         const cardsVisible = await page.locator('[data-testid="orders-cards"]').isVisible();
         assert.equal(tableVisible, viewport.width >= 768);
         assert.equal(cardsVisible, viewport.width < 768);
+        assert.ok(!(await page.locator('[data-testid="orders-filters"]').isVisible()), "the filters start collapsed");
+        await page.locator('[data-testid="orders-filter-toggle"]').click();
         const filters = await page.locator('[data-testid="orders-filters"]').boundingBox();
         assert.ok(filters && filters.x >= 0 && filters.x + filters.width <= viewport.width + 1, "the filters fit");
         const button = page.locator('[data-testid="attachments-button"]:visible').first();
@@ -104,6 +106,204 @@ suite("the customer's orders table and order page (PLAT-0017)", { skip }, () => 
       }
     });
   }
+
+  // ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+  // The collapsible filters and the clickable cards and rows (PLAT-0017 UI refinements): a tiny local server that draws the REAL component for every request, so Apply, Reset, paging and
+  // opening an order are exercised as a browser really does them (a GET form, a link), with the website's own compiled stylesheet.
+  describe("collapsible filters and clickable orders", () => {
+    const BASE = "http://m1.test";
+    const STATUSES = [{ code: "live_tracking", label: "Live Tracking" }, { code: "delivered", label: "Delivered / Collected" }];
+    const shell = (body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><main style="padding:16px">${body}</main></body></html>`;
+    const open = async (viewport, path = "/account/orders") => {
+      const context = await browser.newContext({ viewport });
+      await context.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== BASE) return route.abort();
+        if (url.pathname === "/account/orders") {
+          const query = lib.parseOrdersQuery(Object.fromEntries(url.searchParams));
+          const r = lib.applyOrdersQuery(rows, query);
+          return route.fulfill({ contentType: "text/html", body: shell(renderToStaticMarkup(createElement(table.OrdersTable, { rows: r.rows, total: r.total, pages: r.pages, page: r.page, query, statuses: STATUSES }))) });
+        }
+        if (url.pathname === "/account") {
+          return route.fulfill({ contentType: "text/html", body: shell(renderToStaticMarkup(createElement(dashboard.OrderCard, { order: rows[22].summary }))) });
+        }
+        return route.fulfill({ contentType: "text/html", body: shell(`<h1 data-testid="order-page">Order page ${url.pathname}</h1>`) });
+      });
+      const page = await context.newPage();
+      await page.goto(`${BASE}${path}`);
+      return { context, page };
+    };
+    let dashboard;
+    before(async () => {
+      dashboard = await import("../../src/components/account/dashboard.tsx");
+    });
+    const SIZES = [["desktop", { width: 1280, height: 900 }], ["tablet", { width: 768, height: 1024 }], ["phone", { width: 390, height: 844 }]];
+
+    for (const [name, viewport] of SIZES) {
+      it(`${name}: the filters are collapsed by default, the first orders are on screen without scrolling, and the Filter button (with its icon) is at the right`, async () => {
+        const { context, page } = await open(viewport);
+        try {
+          assert.equal(await page.locator('[data-testid="orders-filter-details"]').evaluate((d) => d.open), false);
+          assert.ok(!(await page.locator('[data-testid="orders-filters"]').isVisible()));
+          const first = await page.locator(viewport.width >= 768 ? '[data-testid="order-row"]' : '[data-testid="order-card"]').first().boundingBox();
+          assert.ok(first && first.y + Math.min(first.height, 60) <= viewport.height, `the first order starts on the screen (y=${first?.y})`);
+          const toggle = page.locator('[data-testid="orders-filter-toggle"]');
+          assert.match((await toggle.innerText()).trim(), /Filter/);
+          assert.equal(await toggle.locator("svg").count(), 1, "a filter icon");
+          const t = await toggle.locator("span").last().boundingBox();
+          assert.ok(t && t.x + t.width >= viewport.width - 40, "the button sits at the right");
+          assert.equal(await page.locator('[data-testid="orders-active-filters"]').count(), 0, "no filter is on");
+          const s = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+          assert.ok(s.scroll <= s.inner, "no sideways scrolling");
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`${name}: Filter expands the panel with Search, Status, Sort by and Per page; Apply filters and collapses it; the filter stays visible as active; Reset filters clears it`, async () => {
+        const { context, page } = await open(viewport);
+        try {
+          await page.locator('[data-testid="orders-filter-toggle"]').click();
+          const form = page.locator('[data-testid="orders-filters"]');
+          assert.ok(await form.isVisible());
+          const text = await form.innerText();
+          for (const label of ["Search", "Status", "Sort by", "Per page", "Apply", "Reset filters"]) assert.match(text, new RegExp(label));
+          await form.locator('[data-testid="orders-search"]').fill("number 12");
+          await form.getByRole("button", { name: "Apply" }).click();
+          await page.waitForURL(/q=number\+12|q=number%2012/);
+          assert.equal(await page.locator('[data-testid="orders-filter-details"]').evaluate((d) => d.open), false, "Apply collapses the panel");
+          assert.equal((await page.locator('[data-testid="orders-count"]').innerText()).trim(), "1 order");
+          assert.equal(await page.locator('[data-testid="order-link"], [data-testid="order-card-link"]').evaluateAll((a) => a.filter((x) => x.offsetParent).length), 1);
+          assert.equal((await page.locator('[data-testid="orders-filter-count"]').innerText()).trim(), "1", "the badge counts the active filters");
+          assert.match(await page.locator('[data-testid="orders-active-filters"]').innerText(), /Search “number 12”/);
+          await page.locator('[data-testid="orders-reset-inline"]').click();
+          await page.waitForURL(`${BASE}/account/orders`);
+          assert.equal((await page.locator('[data-testid="orders-count"]').innerText()).trim(), "23 orders");
+          assert.equal(await page.locator('[data-testid="orders-active-filters"]').count(), 0);
+          // the reset inside the open panel works too
+          await page.locator('[data-testid="orders-filter-toggle"]').click();
+          await page.locator('[data-testid="orders-status"]').selectOption("delivered");
+          await page.getByRole("button", { name: "Apply" }).click();
+          await page.waitForURL(/status=delivered/);
+          assert.equal((await page.locator('[data-testid="orders-count"]').innerText()).trim(), "1 order");
+          await page.locator('[data-testid="orders-filter-toggle"]').click();
+          await page.locator('[data-testid="orders-reset"]').click();
+          await page.waitForURL(`${BASE}/account/orders`);
+          assert.equal((await page.locator('[data-testid="orders-count"]').innerText()).trim(), "23 orders");
+          const s = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+          assert.ok(s.scroll <= s.inner);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
+    it("paging keeps the filters: the next page of a sorted list comes from the same query", async () => {
+      const { context, page } = await open({ width: 1280, height: 900 }, "/account/orders?sort=total_asc");
+      try {
+        assert.equal((await page.locator('[data-testid="order-link"]').first().innerText()).trim(), "261001");
+        await page.getByRole("link", { name: "Next" }).click();
+        await page.waitForURL(/sort=total_asc.*page=2/);
+        assert.equal((await page.locator('[data-testid="order-link"]').first().innerText()).trim(), "261011");
+        assert.match(await page.locator('[data-testid="orders-active-filters"]').innerText(), /Sort: Lowest total/);
+      } finally {
+        await context.close();
+      }
+    });
+
+    for (const [name, viewport, sel] of [["desktop", { width: 1280, height: 900 }, "order-row"], ["phone", { width: 390, height: 844 }, "order-card"]]) {
+      it(`${name}: clicking anywhere on the ${sel === "order-row" ? "row" : "card"} opens that order; the pointer shows it is clickable`, async () => {
+        const { context, page } = await open(viewport);
+        try {
+          const target = page.locator(`[data-testid="${sel}"]`).filter({ hasText: "261022" }).first();
+          assert.equal(await target.evaluate((e) => getComputedStyle(e).cursor), "pointer");
+          // a spot far from the order number: the description, the date, the payment figures
+          const spots = sel === "order-row" ? ["td:nth-child(2)", "td:nth-child(3)", "td:nth-child(5)", "td:nth-child(7)"] : ["p:nth-of-type(1)", "dl", "dd >> nth=1"];
+          for (const spot of spots) {
+            await page.goto(`${BASE}/account/orders`);
+            await page.locator(`[data-testid="${sel}"]`).filter({ hasText: "261022" }).first().locator(spot).first().click({ force: true }); // a real mouse click at that spot (the stretched link is what receives it)
+            await page.waitForURL(`${BASE}/account/orders/261022`, { timeout: 5000 }).catch((e) => { throw new Error(`clicking ${spot} did not open the order: ${e.message.split("\n")[0]}`); });
+            assert.equal(await page.locator('[data-testid="order-page"]').count(), 1);
+          }
+          await page.goto(`${BASE}/account/orders`);
+          await page.locator(`[data-testid="${sel}"]`).filter({ hasText: "261022" }).first().click({ position: { x: 20, y: 12 }, force: true });
+          await page.waitForURL(`${BASE}/account/orders/261022`);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`${name}: Receipts and attachments is its own action: it opens the files and does not open the order`, async () => {
+        const { context, page } = await open(viewport);
+        try {
+          const target = page.locator(`[data-testid="${sel}"]`).filter({ hasText: "261023" }).first();
+          await target.locator('[data-testid="attachments-button"]').click();
+          assert.ok(await page.locator('[data-testid="attachments-panel"]:visible').first().isVisible());
+          assert.equal(page.url(), `${BASE}/account/orders`, "still on the list");
+          await page.keyboard.press("Escape");
+          assert.ok(!(await page.locator('[data-testid="attachments-panel"]:visible').count()));
+          assert.equal(page.url(), `${BASE}/account/orders`);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
+    it("keyboard: the Filter control opens with Enter or Space, an order is reached with Tab and opened with Enter, and a visible focus shows where you are", async () => {
+      const { context, page } = await open({ width: 1280, height: 900 });
+      try {
+        await page.locator('[data-testid="orders-filter-toggle"]').focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await page.locator('[data-testid="orders-filter-details"]').evaluate((d) => d.open), true);
+        await page.keyboard.press("Enter");
+        assert.equal(await page.locator('[data-testid="orders-filter-details"]').evaluate((d) => d.open), false);
+        await page.keyboard.press("Space");
+        assert.equal(await page.locator('[data-testid="orders-filter-details"]').evaluate((d) => d.open), true);
+        await page.keyboard.press("Space");
+        const link = page.locator('[data-testid="order-link"]').first();
+        assert.equal(await link.getAttribute("aria-label"), "Open order 261023", "a screen reader hears where the row goes");
+        await link.focus();
+        assert.equal(await link.evaluate((e) => document.activeElement === e), true);
+        await page.keyboard.press("Enter");
+        await page.waitForURL(`${BASE}/account/orders/261023`);
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("no interactive element is nested in another: a row or card holds exactly one link and its files button is a separate sibling", async () => {
+      const { context, page } = await open({ width: 1280, height: 900 });
+      try {
+        const bad = await page.evaluate(() => [...document.querySelectorAll("a a, a button, button a, button button, a [tabindex]")].length);
+        assert.equal(bad, 0);
+        const perRow = await page.locator('[data-testid="order-row"]').evaluateAll((rs) => rs.map((r) => r.querySelectorAll("a[data-testid='order-link']").length));
+        assert.ok(perRow.length === 10 && perRow.every((n) => n === 1), "one order link per row");
+      } finally {
+        await context.close();
+      }
+    });
+
+    it("the Overview order card is clickable all over, has no separate View order button, and keeps one link", async () => {
+      const { context, page } = await open({ width: 390, height: 844 }, "/account");
+      try {
+        const card = page.locator('[data-testid="order-card"]');
+        assert.equal(await card.evaluate((e) => getComputedStyle(e).cursor), "pointer");
+        assert.doesNotMatch(await card.innerText(), /View order/);
+        assert.equal(await card.locator("a").count(), 1);
+        await card.locator("dl").click({ force: true });
+        await page.waitForURL(`${BASE}/account/orders/261023`);
+        await page.goBack();
+        await card.locator("h3").click({ position: { x: 2, y: 2 }, force: true });
+        await page.waitForURL(`${BASE}/account/orders/261023`);
+        await page.goBack();
+        await card.locator("a").focus();
+        await page.keyboard.press("Enter");
+        await page.waitForURL(`${BASE}/account/orders/261023`);
+      } finally {
+        await context.close();
+      }
+    });
+  });
 
   it("the order page is in the owner's order: details, payments and balance, receipts and attachments, then tracking; tracking logic is the same components as before", () => {
     const src = readFileSync(join(ROOT, "src/app/account/orders/[ref]/page.tsx"), "utf8");

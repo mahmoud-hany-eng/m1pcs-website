@@ -432,7 +432,7 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.equal(view.isHistorical, false);
       const html = renderToStaticMarkup(dashboard.OrderCard({ order: view }));
       assert.match(text(html), /Placed /);
-      assert.match(text(html), /View order and tracking/);
+      assert.ok(html.includes(`data-testid="order-card-link"`), "the card is one link to the order (no separate View order button)");
     });
   });
 });

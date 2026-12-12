@@ -15,10 +15,13 @@ import { ProgressSteps, StatusPill } from "./ui";
 
 export function OrderCard({ order }: { order: OrderSummaryView }) {
   return (
-    <article className="glass glass-flat glass-interactive flex flex-col gap-4 p-5 sm:p-6">
+    <article className="glass glass-flat glass-interactive relative flex cursor-pointer flex-col gap-4 p-5 focus-within:ring-2 focus-within:ring-accent sm:p-6" data-testid="order-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="font-display text-lg font-semibold text-white">Order {order.ref}</h3>
+          {/* The order's link covers the whole card (a stretched link): one link, so nothing is nested inside another link or button. */}
+          <h3 className="font-display text-lg font-semibold text-white">
+            <Link href={order.href} aria-label={`Open order ${order.ref}`} className="after:absolute after:inset-0 after:content-[''] focus-visible:outline-none" data-testid="order-card-link">Order {order.ref}</Link>
+          </h3>
           <p className="text-sm text-text-muted">
             {order.dateLabel} {order.placedOn}
             {order.isHistorical ? " · Historical WhatsApp order" : ""}
@@ -43,9 +46,6 @@ export function OrderCard({ order }: { order: OrderSummaryView }) {
         </div>
       </dl>
       {order.depositOutstanding ? <p className="text-sm text-warning">Deposit still to pay: {order.depositOutstanding}</p> : null}
-      <Link href={order.href} className="btn-sheen btn-glass inline-flex items-center justify-center self-start rounded-full px-5 py-2.5 text-sm font-semibold">
-        {order.isHistorical ? "View order" : "View order and tracking"}
-      </Link>
     </article>
   );
 }
