@@ -185,11 +185,10 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       assert.ok(row.deposit_fixed_at);
       assert.equal(row.status, "awaiting_deposit");
       assert.match(row.deposit_rule, /tier 4 of 5: 50\.00% of the whole order total/);
-      // 599,999 is not enough to leave "awaiting deposit"; 600,000 is
+      // PLAT-0018: the recommendation is 600,000; 599,999 recorded is kept exactly as received and staff may confirm it
       pay(o, 599999);
-      assert.match(h.attempt(AS.sam, `select admin.transition_order('${o}', 'deposit_received')`), /deposit has not been fully paid/);
-      pay(o, 1);
       db.commit(`${AS.sam}select admin.transition_order('${o}', 'deposit_received');`);
+      assert.equal(orderRow(o).amount_paid_minor, 599999, "the payment is not rounded up to the recommendation");
       assert.equal(orderRow(o).status, "deposit_received");
     });
   });
@@ -970,9 +969,8 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       }
       confirm(id);
       pay(id, 99999);
-      assert.match(h.attempt(AS.sam, `select admin.transition_order('${id}', 'deposit_received')`), /deposit has not been fully paid/);
+      db.commit(`${AS.sam}select admin.transition_order('${id}', 'deposit_received');`); // PLAT-0018: one short, confirmed by staff
       pay(id, 1);
-      db.commit(`${AS.sam}select admin.transition_order('${id}', 'deposit_received');`);
       assert.equal(orderRow(id).status, "deposit_received");
       assert.equal(orderRow(id).net_payable_minor, 350000);
       assert.equal(orderRow(id).balance_due_minor, 250000);

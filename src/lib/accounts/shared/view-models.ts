@@ -6,7 +6,7 @@
  */
 import { formatQar } from "@/lib/platform/money";
 import { orderStatement } from "@/lib/platform/pricing";
-import { UNSTAGED_STATUSES } from "@/lib/workflow/journey";
+import { DEPOSIT_PENDING_STATUSES, UNSTAGED_STATUSES } from "@/lib/workflow/journey";
 import { stagesForOrder, type StageRowInput } from "@/lib/workflow/timeline";
 import type {
   CustomerRow,
@@ -117,7 +117,7 @@ export interface OrderSummaryView {
   depositRequired: string;
   paid: string;
   balanceDue: string;
-  /** What is still needed to reach the required deposit, or null when no deposit is outstanding. */
+  /** What is still to pay to reach the RECOMMENDED deposit while the deposit has not been confirmed yet; null once staff have confirmed it (the recommendation never holds an order back) or when it is met. */
   depositOutstanding: string | null;
   fullyPaid: boolean;
   href: string;
@@ -150,7 +150,7 @@ export function buildOrderSummary(order: OrderRow, statuses: readonly OrderStatu
     depositRequired: formatQar(order.deposit_required_minor),
     paid: formatQar(order.amount_paid_minor),
     balanceDue: formatQar(order.balance_due_minor),
-    depositOutstanding: outstanding > 0 && order.total_minor > 0 ? formatQar(outstanding) : null,
+    depositOutstanding: outstanding > 0 && order.total_minor > 0 && DEPOSIT_PENDING_STATUSES.includes(order.status) ? formatQar(outstanding) : null,
     fullyPaid: order.total_minor > 0 && order.balance_due_minor === 0,
     href: `/account/orders/${encodeURIComponent(order.order_ref)}`,
   };

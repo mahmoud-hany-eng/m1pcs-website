@@ -267,27 +267,28 @@ suite("order workflow v2: database layer (real PostgreSQL 16, real migrations, r
       }
     });
 
-    it("Deposit confirmed needs the whole recorded deposit: one minor unit short is refused, the exact deposit is accepted", () => {
-      const id = make(200000);
-      move(id, "awaiting_deposit");
+    it("PLAT-0018: Deposit confirmed is the staff's decision whatever the recommended deposit: one minor unit short, nothing paid, exact and above are all accepted, and the amount paid is never adjusted", () => {
       const need = Number(deposit(200000n));
-      refused(tryMove(id, "deposit_received"), /the deposit has not been fully paid \(0 of 30000/, "nothing paid");
-      pay(id, need - 1);
-      refused(tryMove(id, "deposit_received"), /the deposit has not been fully paid \(29999 of 30000/, "one short");
-      pay(id, 1);
-      move(id, "deposit_received");
-      assert.equal(status(id), "deposit_received");
+      for (const [paid, label] of [[0, "nothing paid"], [need - 1, "one short"], [need, "exact"], [need + 500, "above"]]) {
+        const id = make(200000);
+        move(id, "awaiting_deposit");
+        if (paid > 0) pay(id, paid);
+        assert.equal(nexts(id).find((n) => n.code === "deposit_received").blocked_reason, null, `${label}: not offered as blocked`);
+        move(id, "deposit_received");
+        assert.equal(status(id), "deposit_received", label);
+        assert.equal(read(`select amount_paid_minor || ',' || balance_due_minor from public.orders where id = '${id}'`), `${paid},${200000 - paid}`, `${label}: the balance follows the real payments`);
+        assert.equal(read(`select count(*) from public.payments where order_id = '${id}'`), paid > 0 ? "1" : "0", `${label}: no payment was invented`);
+        move(id, "order_confirmed");
+        assert.equal(status(id), "order_confirmed", `${label}: the order moves on`);
+      }
     });
 
-    it("the dropdown says why a move is not available yet, and the same words come back from the database", () => {
+    it("the dropdown says why a move is not available yet, and the same words come back from the database (an order with no priced items; the deposit is never a reason)", () => {
       const id = make(200000);
       move(id, "awaiting_deposit");
-      const blocked = nexts(id).find((n) => n.code === "deposit_received");
-      assert.match(blocked.blocked_reason, /the deposit has not been fully paid \(0 of 30000/);
+      assert.equal(nexts(id).find((n) => n.code === "deposit_received").blocked_reason, null, "no deposit-shortfall reason is offered");
       assert.equal(nexts(id).find((n) => n.code === "cancelled").blocked_reason, null);
-      refused(tryMove(id, "deposit_received"), new RegExp(blocked.blocked_reason.replace(/[()]/g, ".")), "same words");
-      pay(id, 30000);
-      assert.equal(nexts(id).find((n) => n.code === "deposit_received").blocked_reason, null);
+      refused(attempt(AS.alice, `select admin.transition_order('${id}', 'deposit_received')`), /permission denied: orders\.transition/, "authorization is unchanged");
     });
 
     it("the status is never a way around the payment: no direct status write, a customer cannot move an order, staff cannot record money", () => {
@@ -300,24 +301,24 @@ suite("order workflow v2: database layer (real PostgreSQL 16, real migrations, r
       assert.equal(status(id), "awaiting_deposit");
     });
 
-    it("a deposit policy gate set LATER than Deposit confirmed cannot be used to confirm the deposit unpaid on workflow 2 (the same gate does let workflow 1 through)", () => {
+    it("a deposit policy gate set LATER than Deposit confirmed no longer matters on either workflow (the deposit is a recommendation)", () => {
       act(AS.superuser, `update private.business_policies set value = jsonb_set(value, '{required_before_status}', '"building"'), version = version + 1 where key = 'orders.deposit';`);
       try {
         const v2 = make(200000);
         move(v2, "awaiting_deposit");
         assert.equal(read(`select deposit_gate_status from public.orders where id = '${v2}'`), "building");
-        refused(tryMove(v2, "deposit_received"), /the deposit has not been fully paid/, "workflow 2 is held to the deposit from Deposit confirmed onward");
+        assert.equal(tryMove(v2, "deposit_received"), "OK", "workflow 2: the staff decide");
         setSwitch(1);
         const v1 = make(200000);
         move(v1, "awaiting_deposit");
-        assert.equal(tryMove(v1, "deposit_received"), "OK", "workflow 1 keeps its policy-defined gate");
+        assert.equal(tryMove(v1, "deposit_received"), "OK", "workflow 1 too");
       } finally {
         setSwitch(2);
         act(AS.superuser, `update private.business_policies set value = jsonb_set(value, '{required_before_status}', '"deposit_received"'), version = version + 1 where key = 'orders.deposit';`);
       }
     });
 
-    it("a payment reversed below the deposit stops the order advancing (and resuming) until the deposit is whole again", () => {
+    it("a payment reversed below the recommended deposit does not stop the order advancing or resuming; the balance simply follows the real payments", () => {
       const id = make(200000);
       move(id, "awaiting_deposit");
       pay(id, 30000);
@@ -325,12 +326,11 @@ suite("order workflow v2: database layer (real PostgreSQL 16, real migrations, r
       move(id, "order_confirmed");
       const payment = read(`select id from public.payments where order_id = '${id}' and entry_type = 'payment'`);
       act(AS.olivia, `select admin.reverse_payment('${payment}', 'test reversal');`);
-      refused(tryMove(id, "live_tracking"), /the deposit has not been fully paid/, "advance");
+      assert.equal(read(`select amount_paid_minor from public.orders where id = '${id}'`), "0");
       move(id, "on_hold");
-      refused(tryMove(id, "order_confirmed"), /the deposit has not been fully paid/, "resume");
-      pay(id, 30000);
       move(id, "order_confirmed");
       assert.equal(status(id), "order_confirmed");
+      assert.equal(read(`select amount_paid_minor from public.orders where id = '${id}'`), "0", "nothing was invented");
     });
 
     it("Order confirmed is a separate acknowledgment: it needs Deposit confirmed first and is a staff step (no payment is recorded by it)", () => {
@@ -746,9 +746,7 @@ suite("order workflow v2: database layer (real PostgreSQL 16, real migrations, r
         move(id, "deposit_received");
         move(id, "sourcing");
         setSwitch(2);
-        refused(attempt(AS.olivia, `select admin.adopt_new_workflow('${id}', 'because')`), /the deposit has not been fully paid/, "unpaid");
-        pay(id, 30000);
-        assert.equal(attempt(AS.olivia, `select admin.adopt_new_workflow('${id}', 'because')`), "OK");
+        assert.equal(attempt(AS.olivia, `select admin.adopt_new_workflow('${id}', 'because')`), "OK", "the deposit does not hold the move");
       } finally {
         setSwitch(2);
         act(AS.superuser, `update private.business_policies set value = jsonb_set(value, '{required_before_status}', '"deposit_received"'), version = version + 1 where key = 'orders.deposit';`);

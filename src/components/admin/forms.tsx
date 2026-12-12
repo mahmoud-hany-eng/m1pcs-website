@@ -307,7 +307,7 @@ function SummaryRow({ label, value, note, testId, emphasis = false }: { label: s
 
 /**
  * The money of an order, in the order the owner described it: the original total, the discount, the loyalty points, then the final amount
- * payable, the required deposit and what is left to pay after it. Everything is worked out as it is typed; the database works it out again
+ * payable, the recommended deposit and what is left to pay after it. Everything is worked out as it is typed; the database works it out again
  * and refuses the order if it disagrees with what is shown here.
  */
 export function PricingRewardsSection({
@@ -462,7 +462,7 @@ export function PricingRewardsSection({
             <SummaryRow testId="pricing-net" label="Final payable" value={fmt(figures.netPayableMinor)} emphasis />
             <SummaryRow
               testId="pricing-deposit"
-              label="Required deposit"
+              label="Recommended deposit"
               value={fmt(figures.depositMinor)}
               note={`${figures.depositRateBps !== null ? percentLabel(figures.depositRateBps) : "A fixed amount"} of the original order total${figures.depositTier ? ` (tier ${figures.depositTier})` : ""}. Not reduced by the discount or by points.`}
             />

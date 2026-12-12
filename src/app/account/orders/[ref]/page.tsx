@@ -75,7 +75,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
         <div className="flex flex-col gap-6">
           <MoneySummary order={summary} />
           {summary.depositOutstanding ? (
-            <p className="text-sm text-warning">The deposit is not fully paid yet: {summary.depositOutstanding} to go. M1 confirms each payment by hand once it is received.</p>
+            <p className="text-sm text-warning">The recommended deposit is not fully paid yet: {summary.depositOutstanding} to go. M1 confirms each payment by hand once it is received.</p>
           ) : null}
           {refunds.refunds.length > 0 ? (
             <div className="flex flex-col gap-3 border-t border-border pt-4">

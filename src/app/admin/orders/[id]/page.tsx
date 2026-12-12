@@ -330,9 +330,15 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {historical ? null : (
             <Section title="Deposit">
               <p className="text-sm text-text-secondary">
-                {fixed ? <>Fixed at <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>{order.deposit_rate_bps !== null ? ` (${percentLabel(order.deposit_rate_bps)} of the original total)` : ""}.</> : <>Provisional: <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>, fixed when the order is confirmed.</>}{" "}
-                {order.deposit_received ? <Badge tone="done">Deposit received</Badge> : <Badge tone="paused">Deposit not received yet</Badge>}
+                {fixed ? <>Recommended deposit <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>{order.deposit_rate_bps !== null ? ` (${percentLabel(order.deposit_rate_bps)} of the original total)` : ""}.</> : <>Recommended deposit (provisional): <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>, fixed when the order is confirmed.</>}{" "}
+                {order.deposit_received ? <Badge tone="done">Deposit received</Badge> : order.amount_paid_minor > 0 ? <Badge tone="paused">Deposit partly received</Badge> : <Badge tone="paused">Deposit not received yet</Badge>}
               </p>
+              {order.amount_paid_minor > 0 && order.amount_paid_minor < order.deposit_required_minor && order.status !== "cancelled" ? (
+                <p className="mt-1.5 text-xs text-text-muted" data-testid="deposit-shortfall-note">
+                  Received <Money minor={order.amount_paid_minor} />, <Money minor={order.deposit_required_minor - order.amount_paid_minor} /> below the recommended deposit. This does not stop you confirming the deposit and moving the order on;
+                  the remaining balance follows what was actually received.
+                </p>
+              ) : null}
             </Section>
           )}
           <Section title="Delivery">

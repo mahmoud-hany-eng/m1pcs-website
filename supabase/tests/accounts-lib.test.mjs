@@ -421,6 +421,19 @@ describe("dashboard view models", { skip }, () => {
     assert.equal(summary.href, "/account/orders/O-2611-00001");
   });
 
+  test("PLAT-0018: the customer's summary follows the real payments: a deposit below, equal to or above the recommendation; no warning once staff confirm the deposit", () => {
+    for (const [paid, balance] of [[84000, 255000], [84750, 254250], [90000, 249000]]) {
+      const waiting = views.buildOrderSummary(order({ total_minor: 339000, deposit_required_minor: 84750, amount_paid_minor: paid, balance_due_minor: balance }), STATUSES);
+      assert.deepEqual([waiting.paid, waiting.balanceDue, waiting.depositRequired], [`QAR ${(paid / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`, `QAR ${(balance / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`, "QAR 847.50"]);
+      assert.equal(waiting.depositOutstanding, paid < 84750 ? "QAR 7.50" : null, "only the part still below the recommendation, and only while the deposit is unconfirmed");
+      // once staff confirm the deposit the shortfall is just part of the balance: no deposit warning, same figures
+      const confirmed = views.buildOrderSummary(order({ status: "deposit_received", total_minor: 339000, deposit_required_minor: 84750, amount_paid_minor: paid, balance_due_minor: balance }), STATUSES);
+      assert.equal(confirmed.depositOutstanding, null);
+      assert.deepEqual([confirmed.paid, confirmed.balanceDue], [waiting.paid, waiting.balanceDue]);
+      assert.equal(confirmed.fullyPaid, false);
+    }
+  });
+
   test("no deposit is outstanding once it is paid, and an order is paid in full when nothing is left", () => {
     const paidDeposit = views.buildOrderSummary(order({ amount_paid_minor: 200000, balance_due_minor: 200000 }), STATUSES);
     assert.equal(paidDeposit.depositOutstanding, null);

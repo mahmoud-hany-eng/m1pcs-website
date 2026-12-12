@@ -181,14 +181,14 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
       const detail = await both(`/account/orders/${S.ref}`);
       each(detail, (body) => {
         assert.match(body, new RegExp(label("awaiting_deposit")));
-        assert.match(body, /Deposit required\s+QAR 1,087\.64/);
+        assert.match(body, /Recommended deposit\s+QAR 1,087\.64/);
         assert.match(body, /Paid so far\s+QAR 500\.00/);
         assert.match(body, /Remaining balance\s+QAR 3,850\.55/);
         assert.doesNotMatch(body, new RegExp(receiptsOf(S.id)[0]), "payment rows (and their receipt numbers) are not listed under Payments and balance; the Payments page has them");
       });
       noPrivateData(detail);
       const orders = await both("/account/orders");
-      each(orders, (body) => assert.match(body, /Deposit still to pay:\s+QAR 587\.64/));
+      each(orders, (body) => assert.match(body, /Recommended deposit still to pay:\s+QAR 587\.64/));
       const payments = await both("/account/payments");
       each(payments, (body) => assert.match(body, /Still to pay/));
       noPrivateData(payments);
@@ -210,7 +210,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
         assert.doesNotMatch(body, /Paid in full/);
       });
       const orders = await both("/account/orders");
-      each(orders, (body) => assert.doesNotMatch(body, /Deposit still to pay/));
+      each(orders, (body) => assert.doesNotMatch(body, /Recommended deposit still to pay/));
       // The timeline lists the published updates, oldest first.
       for (const [name, page] of Object.entries(pages)) {
         await page.goto(`${site.base}/account/orders/${S.ref}`);
@@ -291,7 +291,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
       for (const status of ["deposit_received", "sourcing", "in_transit", "building", "quality_check", "ready_for_delivery", "delivered"]) move(T.id, status);
       const detail = await both(`/account/orders/${T.ref}`);
       each(detail, (body) => {
-        assert.match(body, /Deposit required\s+QAR 300\.00/);
+        assert.match(body, /Recommended deposit\s+QAR 300\.00/);
         assert.match(body, /Paid so far\s+QAR 300\.00/);
         assert.match(body, /Remaining balance\s+QAR 1,700\.00/);
         assert.doesNotMatch(body, /Paid in full/);

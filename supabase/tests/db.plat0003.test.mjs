@@ -138,10 +138,10 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
       assert.match(out, /^12345\|-\|\d+\|true$/);
     });
 
-    it("the gate an order is held to is the one recorded at confirmation, even if the policy's gate moves later", () => {
-      db.denied(`${CONFIRMED}${newOrder({ items: item(400000), into: "p5" })}${AS.olivia}select admin.transition_order(:'p5', 'awaiting_deposit');
+    it("the deposit recorded at confirmation is the order's own, even if the policy moves later; it is a recommendation, so the move to Deposit confirmed is the staff's call (PLAT-0018)", () => {
+      db.ok(`${CONFIRMED}${newOrder({ items: item(400000), into: "p5" })}${AS.olivia}select admin.transition_order(:'p5', 'awaiting_deposit');
         select admin.set_policy('orders.deposit', '{"mode":"tiered","minimum_minor":0,"required_before_status":"delivered","tiers":[{"percent_bps":100}]}'::jsonb, 'unconfirmed_default', 'move the gate later');
-        select admin.transition_order(:'p5', 'deposit_received');`, "", /deposit has not been fully paid \(0 of 100000/);
+        select admin.transition_order(:'p5', 'deposit_received');`);
     });
 
     it("once fixed, nothing that defines the deposit can be changed, by any role", () => {
@@ -157,8 +157,8 @@ suite("PLAT-0003 database (real PostgreSQL)", () => {
 
     it("a deposit counts as paid only after an authorised person records the receipt; nobody else can", () => {
       const setup = `${CONFIRMED}${newOrder({ items: item(400000), into: "q1" })}${AS.olivia}select admin.transition_order(:'q1', 'awaiting_deposit');\n`;
-      // The order is not "deposit received" until the ledger says so.
-      db.denied(`${setup}select admin.transition_order(:'q1', 'deposit_received');`, "", /deposit has not been fully paid/);
+      // PLAT-0018: the ledger still decides what was PAID (nothing here is invented); moving the order on is the staff's decision.
+      assert.equal(db.ok(`${setup}select admin.transition_order(:'q1', 'deposit_received');${AS.superuser}select amount_paid_minor from public.orders where id = :'q1';`).split("\n").pop(), "0");
       // A customer cannot record a payment, nor write the ledger or the order directly.
       db.denied(`${setup}${AS.alice}select admin.record_payment(:'q1', 'deposit', 100000, 'cash');`, "", /permission denied: payments.record/);
       db.denied(`${setup}${AS.alice}insert into public.payments (order_id, entry_type, purpose, amount_minor, method) values (:'q1', 'payment', 'deposit', 100000, 'cash');`, "", /permission denied/);

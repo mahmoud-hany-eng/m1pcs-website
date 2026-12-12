@@ -350,7 +350,7 @@ suite("the historical import screens in a real browser: desktop and phone widths
           const text = await page.locator("body").innerText();
           assert.ok(/Completed \d{1,2} \w{3} \d{4}/.test(text));
           assert.ok(/before our website existed/.test(text));
-          for (const absent of ["Deposit required", "Tracking timeline", "Where your order is", "cost", "profit", "supplier"]) assert.ok(!text.toLowerCase().includes(absent.toLowerCase()), `${absent} is not shown to a customer`);
+          for (const absent of ["Deposit required", "Recommended deposit", "Tracking timeline", "Where your order is", "cost", "profit", "supplier"]) assert.ok(!text.toLowerCase().includes(absent.toLowerCase()), `${absent} is not shown to a customer`);
           const { scroll, inner } = await overflow(page);
           assert.ok(scroll <= inner);
         } finally {

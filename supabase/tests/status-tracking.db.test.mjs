@@ -102,13 +102,12 @@ suite("order status journey, nested Live Tracking and test-record deletion (PLAT
       assert.deepEqual(nexts(id), ["arrived_in_qatar"]);
     });
 
-    it("the deposit rule is unchanged: Deposit confirmed needs the whole deposit; a customer cannot move an order", () => {
+    it("PLAT-0018: Deposit confirmed no longer needs the whole recommended deposit; a customer still cannot move an order", () => {
       const id = create("whole_pc", "A PC", 1, 300000);
       move(id, "awaiting_deposit");
       one(`select admin.record_payment('${id}', 'deposit', ${Number(deposit(id)) - 1}, 'cash');`);
-      denied(`select admin.transition_order('${id}', 'deposit_received');`, AS.olivia, /deposit has not been fully paid/);
-      one(`select admin.record_payment('${id}', 'deposit', 1, 'cash');`);
       move(id, "deposit_received");
+      assert.equal(one(`select amount_paid_minor from public.orders where id = '${id}';`), String(Number(deposit(id)) - 1), "the payment is exactly what was received");
       denied(`select admin.transition_order('${id}', 'order_confirmed');`, AS.alice, /ERROR|permission/);
     });
   });

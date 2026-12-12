@@ -187,7 +187,7 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                     <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-text-secondary">{r.summary.paid}</td>
                     <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-text-secondary">
                       {r.summary.balanceDue}
-                      {r.summary.depositOutstanding ? <span className="block text-xs text-warning">Deposit still to pay: {r.summary.depositOutstanding}</span> : null}
+                      {r.summary.depositOutstanding ? <span className="block text-xs text-warning">Recommended deposit still to pay: {r.summary.depositOutstanding}</span> : null}
                     </td>
                     <td className="px-3 py-3">
                       <StatusPill status={r.summary.status} />
@@ -215,7 +215,7 @@ export function OrdersTable({ rows, total, pages, page, query, statuses }: { row
                   <div><dt className="text-text-muted">Paid</dt><dd className="tabular-nums text-text-secondary">{r.summary.paid}</dd></div>
                   <div><dt className="text-text-muted">Remaining</dt><dd className="tabular-nums text-text-secondary">{r.summary.balanceDue}</dd></div>
                 </dl>
-                {r.summary.depositOutstanding ? <p className="text-xs text-warning">Deposit still to pay: {r.summary.depositOutstanding}</p> : null}
+                {r.summary.depositOutstanding ? <p className="text-xs text-warning">Recommended deposit still to pay: {r.summary.depositOutstanding}</p> : null}
                 <div className="relative z-10 flex justify-end"><AttachmentsButton row={r} view="card" /></div>
               </li>
             ))}

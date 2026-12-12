@@ -425,3 +425,9 @@ Replaces two functions only (`admin.reverse_customer_merge`, `admin.customer_mer
 the restored profile) and never writes the customer's own profile or self-signup link. Rollback: `merge_reversal_fix_rollback.sql` (restores the two functions from copies the migration kept; rehearsed in tests).
 Optional hosted-DEV data repair, owner approval required: `merge_reversal_repair_dev.sql` (Part A removes the restored claim link; Part B, only with `set m1.repair_restore_selfsignup = 'yes'`, re-creates an
 unlinked self-signup link with its original date from the audit log). Take a fresh snapshot first; hosted migrations still need release-specific approval while independent restore verification is outstanding.
+
+## PLAT-0018 flexible deposit confirmation (migration 20261214120000_flexible_deposit_confirmation.sql)
+
+Replaces ONE function (`private.transition_block_reason`): the check that refused a move to Deposit confirmed (or later) while the recorded payments were below the recommended deposit is removed. Nothing else
+changes in the database (payments, balances, statuses, permissions, the other transition rules and the optional "paid in full before ..." rule are untouched). The website wording becomes "Recommended deposit".
+Snapshot first: `flexible_deposit_backup.sql` (backup_v7). Rollback: `flexible_deposit_rollback.sql` (restores the earlier function from the copy the migration kept in `private.release_function_backups`).

@@ -306,7 +306,7 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.match(t, /Loyalty points awarded [\d,]+ \(once, when it was imported\)/);
       assert.match(t, /Describe what was bought/);
       assert.ok(tag(html, "historical-items-form") || /Describe what was bought…/.test(t));
-      for (const absent of ["Deposit required", "Deposit (provisional)", "Record a payment", "Order progress", "Tracking updates shown to the customer", "Status history", "Move to the current workflow", "Order type"]) {
+      for (const absent of ["Deposit required", "Recommended deposit", "Deposit (provisional)", "Record a payment", "Order progress", "Tracking updates shown to the customer", "Status history", "Move to the current workflow", "Order type"]) {
         assert.doesNotMatch(t, new RegExp(absent), `${absent} is not shown for a purchase made before the website`);
       }
       assert.equal(tag(html, "tracking-closed"), null);
@@ -392,7 +392,7 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.match(t, /Historical WhatsApp order/);
       assert.match(t, /QAR 0\.00/, "remaining balance");
       assert.ok(tag(html, "order-link"));
-      assert.doesNotMatch(t, /Deposit still to pay|View order and tracking|Placed /);
+      assert.doesNotMatch(t, /Deposit still to pay|Recommended deposit|View order and tracking|Placed /);
       assert.doesNotMatch(html, /aria-label="Order progress"/);
     });
 
@@ -405,7 +405,7 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.match(t, /nothing is outstanding/);
       assert.ok(tag(html, "historical-money"));
       assert.match(t, /You bought this from M1 on WhatsApp, before our website existed/); // the one sentence (in Order tracking); no payment rows are listed on the customer page any more
-      assert.doesNotMatch(t, /Deposit required|Where your order is|Tracking timeline|No payment has been recorded|Paid so far/);
+      assert.doesNotMatch(t, /Deposit required|Recommended deposit|Where your order is|Tracking timeline|No payment has been recorded|Paid so far/);
       assert.doesNotMatch(t, /cost|profit|margin|supplier|invoice|airtable|batch|attest/i);
       assert.doesNotMatch(html, /attachments\.example\.test|https?:\/\/[^"]*airtable/i);
     });

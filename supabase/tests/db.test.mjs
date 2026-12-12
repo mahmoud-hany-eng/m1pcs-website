@@ -650,24 +650,24 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
       db.denied(`${newOrder({ into: "o1" })}${AS.olivia}select admin.transition_order(:'o1', 'not_a_status');`, "", /cannot move/);
     });
 
-    it("the deposit is not paid merely because the order or the quotation exists: the gate blocks until the ledger says so", () => {
-      db.denied(`${newOrder({ into: "o1" })}${AS.olivia}
+    it("PLAT-0018: the deposit is a recommendation: staff may confirm it whatever was received, and the confirmation invents no payment", () => {
+      assert.equal(db.ok(`${newOrder({ into: "o1" })}${AS.olivia}
         select admin.transition_order(:'o1', 'awaiting_deposit');
-        select admin.transition_order(:'o1', 'deposit_received');`, "", /deposit has not been fully paid \(0 of 200000/);
+        select admin.transition_order(:'o1', 'deposit_received');${state("o1")}`).split("\n").pop(), "400000,200000,0,deposit_received", "nothing was paid and nothing was added: the recommendation is 200000, the amount paid stays 0");
     });
 
-    it("a partial deposit is not enough, the full deposit is", () => {
-      db.denied(`${newOrder({ into: "o1" })}${AS.olivia}
+    it("PLAT-0018: a deposit below the recommendation is recorded as received and may be confirmed; the balance follows the actual payment; the full deposit works as before", () => {
+      assert.equal(db.ok(`${newOrder({ into: "o1" })}${AS.olivia}
         select admin.transition_order(:'o1', 'awaiting_deposit');
         select admin.record_payment(:'o1', 'deposit', 199999, 'cash');
-        select admin.transition_order(:'o1', 'deposit_received');`, "", /deposit has not been fully paid \(199999 of 200000/);
+        select admin.transition_order(:'o1', 'deposit_received');${state("o1")}`).split("\n").pop(), "400000,200000,199999,deposit_received", "the actual amount is recorded as received (never rounded up to the recommendation)");
       assert.equal(db.ok(`${newOrder({ into: "o1" })}${AS.olivia}
         select admin.transition_order(:'o1', 'awaiting_deposit');
         select admin.record_payment(:'o1', 'deposit', 200000, 'cash');
         select admin.transition_order(:'o1', 'deposit_received');${state("o1")}`).split("\n").pop(), "400000,200000,200000,deposit_received");
     });
 
-    it("an order converted from an accepted quotation is not paid and still needs its deposit", () => {
+    it("an order converted from an accepted quotation is not paid (the deposit stays a recommendation: staff confirm it)", () => {
       const prepare = `insert into public.quotations (id, customer_id, category, product_preference) values ('00000000-0000-4000-8000-0000000000e2', :'custA', 'Complete Custom PC', 'Not sure');
         update public.quotations set status = 'in_review' where id = '00000000-0000-4000-8000-0000000000e2';
         update public.quotations set status = 'quoted', quoted_total_minor = 400000 where id = '00000000-0000-4000-8000-0000000000e2';
@@ -675,9 +675,9 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
       const out = db.ok(`${AS.superuser}${prepare}${newOrder({ extra: ", '00000000-0000-4000-8000-0000000000e2'", into: "q1" })}
         ${AS.superuser}select status || ',' || (select amount_paid_minor from public.orders where id = :'q1') from public.quotations where id = '00000000-0000-4000-8000-0000000000e2';`);
       assert.equal(out.split("\n").pop(), "converted,0");
-      db.denied(`${AS.superuser}${prepare}${newOrder({ extra: ", '00000000-0000-4000-8000-0000000000e2'", into: "q1" })}${AS.olivia}
+      assert.equal(db.ok(`${AS.superuser}${prepare}${newOrder({ extra: ", '00000000-0000-4000-8000-0000000000e2'", into: "q1" })}${AS.olivia}
         select admin.transition_order(:'q1', 'awaiting_deposit');
-        select admin.transition_order(:'q1', 'deposit_received');`, "", /deposit has not been fully paid/);
+        select admin.transition_order(:'q1', 'deposit_received');${AS.superuser}select amount_paid_minor || ',' || status from public.orders where id = :'q1';`).split("\n").pop(), "0,deposit_received", "confirming invents no payment");
     });
 
     it("a quotation that is not accepted, or belongs to someone else, cannot become an order", () => {
@@ -708,10 +708,10 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
       assert.equal(db.ok(`${toSourcing}select admin.transition_order(:'h1', 'cancelled');${state("h1")}`).split("\n").pop(), "400000,200000,400000,cancelled");
     });
 
-    it("the deposit gate also applies when resuming from hold", () => {
+    it("a held order still resumes only where it was held from (the deposit plays no part)", () => {
       db.denied(`${newOrder({ into: "h2" })}${AS.olivia}
         select admin.transition_order(:'h2', 'awaiting_deposit'); select admin.transition_order(:'h2', 'on_hold');
-        select admin.transition_order(:'h2', 'deposit_received');`, "", /deposit has not been fully paid|can only resume/);
+        select admin.transition_order(:'h2', 'deposit_received');`, "", /can only resume/);
     });
 
     it("nothing can write an order's status, total or paid amount directly: not a customer, not staff, not the service role, not even the database owner", () => {
@@ -793,12 +793,12 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
         select admin.reverse_payment(:'rid', 'undo the undo');`, "", /payment not found/);
     });
 
-    it("after a reversal the deposit gate blocks again", () => {
-      db.denied(`${newOrder({ into: "p1" })}${AS.olivia}
+    it("after a reversal the paid amount is back to what was really received (nothing is invented); moving on stays the staff's decision", () => {
+      assert.equal(db.ok(`${newOrder({ into: "p1" })}${AS.olivia}
         select admin.transition_order(:'p1', 'awaiting_deposit');
         select admin.record_payment(:'p1', 'deposit', 200000, 'cash') as pid \\gset
         select admin.reverse_payment(:'pid', 'bounced');
-        select admin.transition_order(:'p1', 'deposit_received');`, "", /deposit has not been fully paid \(0 of 200000/);
+        select admin.transition_order(:'p1', 'deposit_received');${AS.superuser}select total_minor || ',' || amount_paid_minor || ',' || balance_due_minor || ',' || status from public.orders where id = :'p1';`).split("\n").pop(), "400000,0,400000,deposit_received");
     });
 
     it("nobody can insert, change or remove a payment directly", () => {
@@ -920,9 +920,10 @@ suite("database (real PostgreSQL, Supabase-compatible roles)", () => {
         select deposit_required_minor from public.orders where id = :'g1';`).split("\n");
       // 200 000 falls in tier 2: 30 % = 60 000. A later change of schedule does not rewrite the order.
       assert.deepEqual([out[out.length - 3], out[out.length - 1]], ["60000", "60000"]);
-      db.denied(`${AS.olivia}${setPolicy(tiered)}${newOrder({ items: oneItem(200000), into: "g1" })}${AS.olivia}
+      // (PLAT-0018: the recommended deposit does not hold the order back; the payment is exactly what was recorded)
+      assert.equal(db.ok(`${AS.olivia}${setPolicy(tiered)}${newOrder({ items: oneItem(200000), into: "g1" })}${AS.olivia}
         select admin.record_payment(:'g1', 'deposit', 59999, 'cash');
-        select admin.transition_order(:'g1', 'awaiting_deposit'); select admin.transition_order(:'g1', 'deposit_received');`, "", /deposit has not been fully paid \(59999 of 60000/);
+        select admin.transition_order(:'g1', 'awaiting_deposit'); select admin.transition_order(:'g1', 'deposit_received');${AS.superuser}select amount_paid_minor || ',' || deposit_required_minor from public.orders where id = :'g1';`).split("\n").pop(), "59999,60000");
     });
 
     it("rejects malformed tiered schedules", () => {

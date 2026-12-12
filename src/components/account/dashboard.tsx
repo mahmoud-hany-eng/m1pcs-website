@@ -45,7 +45,7 @@ export function OrderCard({ order }: { order: OrderSummaryView }) {
           <dd className={`font-semibold ${order.fullyPaid ? "text-success" : "text-white"}`}>{order.fullyPaid ? "Paid in full" : order.balanceDue}</dd>
         </div>
       </dl>
-      {order.depositOutstanding ? <p className="text-sm text-warning">Deposit still to pay: {order.depositOutstanding}</p> : null}
+      {order.depositOutstanding ? <p className="text-sm text-warning">Recommended deposit still to pay: {order.depositOutstanding}</p> : null}
     </article>
   );
 }
@@ -70,7 +70,7 @@ export function MoneySummary({ order }: { order: OrderSummaryView }) {
           ))}
         </dl>
         <p className="text-sm text-text-secondary" data-testid="statement-deposit">
-          Deposit required: <span className="font-semibold text-white">{order.depositRequired}</span>. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it.
+          Recommended deposit: <span className="font-semibold text-white">{order.depositRequired}</span>. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it. It is a guide: M1 confirms your deposit by hand, and the remaining balance always follows what you have actually paid.
         </p>
       </div>
     );
@@ -101,7 +101,7 @@ export function MoneySummary({ order }: { order: OrderSummaryView }) {
         <dd className="mt-0.5 font-display text-lg font-semibold text-white">{order.total}</dd>
       </div>
       <div>
-        <dt className="text-text-muted">Deposit required</dt>
+        <dt className="text-text-muted">Recommended deposit</dt>
         <dd className="mt-0.5 font-display text-lg font-semibold text-white">{order.depositRequired}</dd>
       </div>
       <div>

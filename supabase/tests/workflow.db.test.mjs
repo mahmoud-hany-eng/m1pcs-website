@@ -147,11 +147,9 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
       // [ASSUMPTION OQ-0005] the status vocabulary is a placeholder; the transition names are pinned as they are today.
     });
 
-    it("4. the deposit gate refuses with nothing paid; a PART payment is not enough", () => {
-      refused(attempt(AS.sam, `select admin.transition_order('${S.id}', 'deposit_received')`), /the deposit has not been fully paid \(0 of 108764 QAR minor units\)/, "nothing paid");
+    it("4. PLAT-0018: the recommended deposit does not gate the move (the first payment is recorded as it is, and the balance follows it)", () => {
       pay(S.id, 50000, { extra: `, now(), null, '${SENTINEL.reference}', 'internal payment note'` }); // QAR 500.00 cash
       assert.equal(orderRow(S.id), "435055|108764|2500|4|t|50000|385055|awaiting_deposit");
-      refused(attempt(AS.sam, `select admin.transition_order('${S.id}', 'deposit_received')`), /\(50000 of 108764 QAR minor units\)/, "part paid");
     });
 
     it("5. an over-payment is refused and records nothing", () => {
@@ -160,7 +158,7 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
       assert.equal(orderRow(S.id), "435055|108764|2500|4|t|50000|385055|awaiting_deposit");
     });
 
-    it("6. the rest of the deposit by Fawran (58 764) completes it exactly; the gate now opens", () => {
+    it("6. the rest of the deposit by Fawran (58 764) completes it exactly; the deposit is confirmed", () => {
       pay(S.id, 58764, { method: "fawran" });
       assert.equal(50000n + 58764n, 108764n);
       assert.equal(orderRow(S.id), "435055|108764|2500|4|t|108764|326291|awaiting_deposit");
@@ -323,15 +321,15 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
       refused(attempt(AS.olivia, `select admin.record_payment('${c}', 'deposit', 100, 'cash')`), /a cancelled order cannot receive a payment/);
     });
 
-    it("a reversal closes the deposit gate again", () => {
+    it("a reversal brings the paid amount back to what was really received; the move itself is still the staff's decision (PLAT-0018)", () => {
       const out = read(`${AS.olivia}select admin.record_payment('${id}', 'deposit', 15000, 'cash') as pid \\gset
         select admin.transition_order('${id}', 'deposit_received');
         select 'moved|' || status from public.orders where id = '${id}';`);
-      assert.match(out, /moved\|deposit_received/, "deposit 15 000 = 15 % of 100 000 opens the gate");
+      assert.match(out, /moved\|deposit_received/, "deposit 15 000 = 15 % of 100 000");
       const out2 = read(`${AS.olivia}select admin.record_payment('${id}', 'deposit', 15000, 'cash') as pid \\gset
         select admin.reverse_payment(:'pid', 'wrong amount entered');
         select public.zz_attempt(format('select admin.transition_order(%L, %L)', '${id}', 'deposit_received'));`);
-      refused(lines(out2).pop(), /the deposit has not been fully paid \(0 of 15000/, "after the reversal");
+      assert.equal(lines(out2).pop(), "OK", "after the reversal the staff may still move the order");
     });
 
     it("the staff functions refuse a payment for an unknown order and a reversal of an unknown payment", () => {
@@ -393,12 +391,12 @@ suite("M1 order workflow: database layer (real PostgreSQL 16, real migrations, r
         assert.equal(read(`select deposit_required_minor from public.orders where id = '${id}'`), String(deposit), "provisional figure at creation");
         move(id, "awaiting_deposit");
         assert.equal(orderRow(id), `${total}|${deposit}|${bps}|4|t|0|${total}|awaiting_deposit`, "fixed at confirmation, with its rate and version");
-        // The gate is exactly the deposit: one dirham short is refused, the full amount opens it.
+        // PLAT-0018: the recommended deposit is only a guide. One dirham short and the full amount are both confirmed by staff; the paid amount is what was recorded, the balance follows it.
         pay(id, deposit - 1);
-        refused(attempt(AS.sam, `select admin.transition_order('${id}', 'deposit_received')`), new RegExp(`\\(${deposit - 1} of ${deposit} QAR minor units\\)`), "one dirham short");
-        pay(id, 1);
         move(id, "deposit_received");
-        assert.match(orderRow(id), /deposit_received$/);
+        assert.equal(orderRow(id), `${total}|${deposit}|${bps}|4|t|${deposit - 1}|${total - deposit + 1}|deposit_received`, "one short: recorded exactly, never rounded up");
+        pay(id, 1);
+        assert.equal(orderRow(id), `${total}|${deposit}|${bps}|4|t|${deposit}|${total - deposit}|deposit_received`, "topped up to the recommendation");
       });
     }
 

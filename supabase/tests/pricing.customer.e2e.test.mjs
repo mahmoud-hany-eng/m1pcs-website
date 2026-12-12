@@ -111,7 +111,7 @@ describe("pricing and rewards: the customer's statement (production build, real 
       assert.match(text, /Order value \(before discount\)/);
       assert.match(text, /Loyalty credit \(435 points\)/);
       assert.match(text, /Points used as a credit on this order\. Not a payment\./);
-      assert.match(text, /Deposit required: QAR 1,087\.64\. It is worked out from the order value before the discount/);
+      assert.match(text, /Recommended deposit: QAR 1,087\.64\. It is worked out from the order value before the discount/);
     });
   });
 

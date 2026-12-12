@@ -570,7 +570,7 @@ export function CustomerOrderHistory({ orders, total, canSeePayments }: { orders
                   </div>
                 ) : null}
 
-                <KeyValues items={[{ label: "Delivery", value: o.delivery_method ?? "Not decided" }, { label: "Deposit required", value: <Money minor={o.deposit_required_minor} /> }]} />
+                <KeyValues items={[{ label: "Delivery", value: o.delivery_method ?? "Not decided" }, { label: "Recommended deposit", value: <Money minor={o.deposit_required_minor} /> }]} />
               </div>
             </details>
           </li>

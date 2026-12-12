@@ -33,7 +33,7 @@ export default async function PaymentsPage() {
                   <p className="text-text-muted">
                     {view.status.label} · {view.adjusted ? `Total payable ${view.netPayable}` : `Total ${view.total}`} · Paid {view.paid}
                   </p>
-                  {view.depositOutstanding ? <p className="text-warning">Deposit still to pay: {view.depositOutstanding}</p> : null}
+                  {view.depositOutstanding ? <p className="text-warning">Recommended deposit still to pay: {view.depositOutstanding}</p> : null}
                 </div>
                 <p className="font-display text-lg font-semibold text-accent">{view.balanceDue}</p>
               </li>

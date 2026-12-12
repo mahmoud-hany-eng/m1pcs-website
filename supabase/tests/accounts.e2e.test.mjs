@@ -536,10 +536,10 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       const detail = await text(page);
       assert.match(detail, /Order total\s+QAR 4,000\.00/);
       // The demonstration data follows the owner-confirmed schedule (25 percent of a QAR 4,000.00 order), not a flat half.
-      assert.match(detail, /Deposit required\s+QAR 1,000\.00/);
+      assert.match(detail, /Recommended deposit\s+QAR 1,000\.00/);
       assert.match(detail, /Paid so far\s+QAR 1,000\.00/);
       assert.match(detail, /Remaining balance\s+QAR 3,000\.00/);
-      assert.doesNotMatch(detail, /deposit is not fully paid yet/);
+      assert.doesNotMatch(detail, /recommended deposit is not fully paid yet/);
       assert.doesNotMatch(detail, /50\s*%|QAR 2,000\.00/, "no demonstration figure implies the withdrawn flat 50 percent");
       // PLAT-0017: the summary only: no payment rows or their receipt numbers, and no repeated item table
       assert.doesNotMatch(detail, /RCPT-TEST-1|\bQty\b|Unit price/);

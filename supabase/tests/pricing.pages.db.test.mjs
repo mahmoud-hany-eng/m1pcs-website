@@ -181,7 +181,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       assert.match(t, /Loyalty credit \(435 points\)/);
       assert.match(t, /Points used as a credit on this order\. Not a payment\./);
       assert.match(t, /Paid so far Cash or Fawran received\./);
-      assert.match(t, /Deposit required: QAR 1,087\.64\s*\. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it/);
+      assert.match(t, /Recommended deposit: QAR 1,087\.64\s*\. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it/);
       assert.equal(JSON.stringify(mine).includes("private reason text"), false, "the discount's reason never reaches the customer's row");
       // the order list's card shows what is payable
       const card = text(renderToStaticMarkup(dashboard.OrderCard({ order: summary })));
@@ -192,7 +192,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       const o = row(`select to_jsonb(o)::text from public.orders o where id = '${plainId}'`);
       const html = renderToStaticMarkup(dashboard.MoneySummary({ order: vm.buildOrderSummary(o, statuses()) }));
       assert.equal(tag(html, "order-statement"), null);
-      assert.match(text(html), /Order total QAR 4,350\.55 Deposit required QAR 1,087\.64 Paid so far QAR 0\.00 Remaining balance QAR 4,350\.55/);
+      assert.match(text(html), /Order total QAR 4,350\.55 Recommended deposit QAR 1,087.64 Paid so far QAR 0\.00 Remaining balance QAR 4,350\.55/);
     });
 
     it("the points history lists the redemption and the return, and the balance is the database's", async () => {
