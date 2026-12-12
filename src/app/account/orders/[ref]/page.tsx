@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AccountShell } from "@/components/account/AccountShell";
-import { ItemsTable, MoneySummary, PaymentList, RefundList, Timeline } from "@/components/account/dashboard";
+import { MoneySummary, RefundList, Timeline } from "@/components/account/dashboard";
 import { EmptyState, Panel, ProgressSteps, StatusPill } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
 import { loadAttachments, loadOrderDetail, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireLinkedCustomer } from "@/lib/accounts/server/guard";
-import { buildItems, buildOrderSummary, buildPayments, buildRefunds, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
+import { buildOrderSummary, buildRefunds, buildTimeline, formatDateTime, isOrderRef } from "@/lib/accounts/shared/view-models";
 import { packageStatusLabel } from "@/lib/platform/packages";
 import { UNSTAGED_STATUSES } from "@/lib/workflow/journey";
 import { buildPackageNodes, buildWorkflowTimeline, stagesForOrder, type PackageInput } from "@/lib/workflow/timeline";
@@ -50,9 +50,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
       : null;
   // An order on the earlier workflow that has packages (created before this journey existed) has no nested stage: its packages are shown as their own section, never hidden.
   const loosePackages = workflow ? [] : packageInputs.map(buildPackageNodes);
-  const payments = buildPayments(detail.payments);
   const refunds = buildRefunds(detail.refunds, detail.order.net_payable_minor ?? null);
-  const items = buildItems(detail.items);
   const latest = timeline.length > 0 ? timeline[timeline.length - 1] : null;
 
   const files = await loadAttachments(supabase, detail.order.id);
@@ -64,13 +62,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
         ← All orders
       </Link>
 
-      {/* A. The order itself: a compact heading, the description and what was bought. Not a card. */}
+      {/* A. The order itself: the status and the description. The items are not repeated as a table, and the payments are summarised below (the receipts are the record). */}
       <section aria-label="Order details" className="flex flex-col gap-3" data-testid="order-details">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <StatusPill status={summary.status} />
           {description ? <p className="min-w-0 break-words text-base font-semibold text-white" data-testid="order-description">{description}</p> : null}
         </div>
-        <ItemsTable items={items} />
       </section>
 
       {/* B. Payments and balance */}
@@ -80,13 +77,6 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
           {summary.depositOutstanding ? (
             <p className="text-sm text-warning">The deposit is not fully paid yet: {summary.depositOutstanding} to go. M1 confirms each payment by hand once it is received.</p>
           ) : null}
-          {payments.length > 0 ? (
-            <PaymentList payments={payments} />
-          ) : summary.isHistorical ? (
-            <p className="text-sm text-text-secondary">This purchase was settled before the website existed, so there are no individual payment records to list here.</p>
-          ) : (
-            <p className="text-sm text-text-secondary">No payment has been recorded on this order yet. A payment appears here only after M1 confirms it was received.</p>
-          )}
           {refunds.refunds.length > 0 ? (
             <div className="flex flex-col gap-3 border-t border-border pt-4">
               <h3 className="font-display text-base font-semibold text-white">Refunds</h3>

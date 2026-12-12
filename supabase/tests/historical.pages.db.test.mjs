@@ -404,7 +404,7 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.match(t, /You bought this from M1 on WhatsApp, before our website existed\. It was completed on/);
       assert.match(t, /nothing is outstanding/);
       assert.ok(tag(html, "historical-money"));
-      assert.match(t, /This purchase was settled before the website existed, so there are no individual payment records to list here/);
+      assert.match(t, /You bought this from M1 on WhatsApp, before our website existed/); // the one sentence (in Order tracking); no payment rows are listed on the customer page any more
       assert.doesNotMatch(t, /Deposit required|Where your order is|Tracking timeline|No payment has been recorded|Paid so far/);
       assert.doesNotMatch(t, /cost|profit|margin|supplier|invoice|airtable|batch|attest/i);
       assert.doesNotMatch(html, /attachments\.example\.test|https?:\/\/[^"]*airtable/i);

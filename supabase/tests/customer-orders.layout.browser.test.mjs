@@ -314,6 +314,9 @@ suite("the customer's orders table and order page (PLAT-0017)", { skip }, () => 
     assert.ok(at('title="Receipts and attachments"') < at('title="Order tracking"'));
     for (const reused of ["WorkflowTimeline", "PackageTimelines", "buildWorkflowTimeline", "stagesForOrder"]) assert.ok(src.includes(reused), `${reused} is still used`);
     assert.ok(src.includes("attachments-empty"), "an empty state");
+    // the cleanup: no repeated item table and no payment rows on the customer's order page; the summary, refunds, receipts and tracking stay
+    for (const gone of ["ItemsTable", "PaymentList", "buildItems", "buildPayments", "No payment has been recorded", "individual payment records"]) assert.ok(!src.includes(gone), `${gone} is no longer on the customer order page`);
+    for (const kept of ["MoneySummary", "RefundList", "WorkflowTimeline", "PackageTimelines", 'title="Receipts and attachments"', 'title="Order tracking"']) assert.ok(src.includes(kept), `${kept} stays`);
     // the route checks ownership and visibility in the database on every request, and is never cached
     const route = readFileSync(join(ROOT, "src/app/account/orders/[ref]/attachments/[id]/route.ts"), "utf8");
     assert.match(route, /my_attachment_download/);

@@ -531,7 +531,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await withoutPrivateData("orders");
     });
 
-    it("an order with a deposit still to pay shows the figures, the receipt and the tracking timeline", async () => {
+    it("an order with a deposit still to pay shows the summary figures, the receipts section and the tracking timeline", async () => {
       await page.goto(`${on.base}/account/orders/${aliceOpen()}`);
       const detail = await text(page);
       assert.match(detail, /Order total\s+QAR 4,000\.00/);
@@ -541,9 +541,11 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       assert.match(detail, /Remaining balance\s+QAR 3,000\.00/);
       assert.doesNotMatch(detail, /deposit is not fully paid yet/);
       assert.doesNotMatch(detail, /50\s*%|QAR 2,000\.00/, "no demonstration figure implies the withdrawn flat 50 percent");
-      assert.match(detail, /RCPT-TEST-1/);
+      // PLAT-0017: the summary only: no payment rows or their receipt numbers, and no repeated item table
+      assert.doesNotMatch(detail, /RCPT-TEST-1|\bQty\b|Unit price/);
+      assert.match(detail, /Receipts and attachments/);
       assert.match(detail, /Order confirmed/);
-      assert.match(detail, /Graphics card|Test graphics card/);
+      assert.match(detail, /Graphics card|Test graphics card/, "the order description is still at the top");
       await withoutPrivateData("order detail");
     });
 
@@ -764,7 +766,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await page.goto(`${on.base}/account/orders/${refs["Wendy Demo:sourcing"]}`);
       const detail = await text(page);
       assert.match(detail, /Gaming monitor/);
-      assert.match(detail, /DEMO-RCPT-0201/);
+      assert.doesNotMatch(detail, /DEMO-RCPT-0201/, "payment rows are not listed on the order page");
       assert.match(detail, /Parts ordered/);
       const content = (await page.content()) + detail;
       for (const secret of PRIVATE_STRINGS) assert.ok(!content.includes(secret), `the claimed customer's order must not contain "${secret}"`);

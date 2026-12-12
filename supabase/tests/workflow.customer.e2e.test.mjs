@@ -154,7 +154,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
 
   // =================================================================================================================
   describe("S1 as the customer sees it: one order of QAR 4,350.55, from the quote to the delivery", () => {
-    it("1. created by staff: the customer sees the order, its four items summing to the exact total, and a pending status", async () => {
+    it("1. created by staff: the customer sees the order, its exact total (no repeated item table) and a pending status", async () => {
       S.id = create(S1_ITEMS);
       S.ref = refOf(S.id);
       sam(`select admin.add_order_note('${S.id}', 'an internal order note');`);
@@ -162,8 +162,9 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
       each(detail, (body) => {
         assert.match(body, money(435055), "order total");
         assert.match(body, new RegExp(label("pending_confirmation")), "the pending status label");
-        for (const item of S1_ITEMS) assert.match(body, new RegExp(item.description), item.description);
-        for (const line of [215000, 130055, 80000, 10000]) assert.match(body, money(line), `line ${line}`);
+        // the items are not repeated as a table on the customer's order page: no line amounts, no item columns
+        for (const line of [215000, 130055, 80000, 10000]) assert.doesNotMatch(body, money(line), `line ${line} is not repeated`);
+        assert.doesNotMatch(body, /\bQty\b|Unit price/i);
         assert.match(body, /Paid so far\s+QAR 0\.00/);
         assert.match(body, /Remaining balance\s+QAR 4,350\.55/);
         assert.doesNotMatch(body, /Paid in full/);
@@ -183,7 +184,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
         assert.match(body, /Deposit required\s+QAR 1,087\.64/);
         assert.match(body, /Paid so far\s+QAR 500\.00/);
         assert.match(body, /Remaining balance\s+QAR 3,850\.55/);
-        assert.match(body, new RegExp(receiptsOf(S.id)[0]), "the generated receipt number");
+        assert.doesNotMatch(body, new RegExp(receiptsOf(S.id)[0]), "payment rows (and their receipt numbers) are not listed under Payments and balance; the Payments page has them");
       });
       noPrivateData(detail);
       const orders = await both("/account/orders");
@@ -276,7 +277,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
         assert.doesNotMatch(body, /Other method/, "no payment in this scenario uses an unknown method");
       });
       const detail = await both(`/account/orders/${S.ref}`);
-      each(detail, (body) => assert.match(body, /Fawran/i, "the order page labels it too"));
+      each(detail, (body) => assert.doesNotMatch(body, /Fawran|Deposit Received|Balance Received/i, "the order page shows the summary only: the payment rows live on the Payments page and the receipts"));
     });
   });
 
@@ -358,7 +359,7 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
       for (const path of ["/account", "/account/orders", `/account/orders/${S.ref}`, `/account/orders/${T.ref}`, "/account/payments", "/account/loyalty"]) await noSideScroll(path);
     });
 
-    it("on the phone, the line totals and amounts of an order are inside the visible screen", async () => {
+    it("on the phone, the amounts of an order are inside the visible screen (the order total, no repeated item lines)", async () => {
       const page = pages.phone;
       await page.goto(`${site.base}/account/orders/${S.ref}`);
       await text(page);
@@ -372,7 +373,8 @@ describe("M1 order workflow: the customer website at desktop and phone widths (p
       });
       assert.deepEqual(hidden, [], "nothing in the order is pushed off the right edge");
       const body = await text(page);
-      for (const amount of [435055, 215000, 130055, 80000, 10000]) assert.match(body, money(amount));
+      assert.match(body, money(435055), "the order total is on the screen");
+      for (const amount of [215000, 130055, 80000, 10000]) assert.doesNotMatch(body, money(amount), "the item lines are not repeated");
     });
   });
 
