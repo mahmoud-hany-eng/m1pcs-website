@@ -552,16 +552,16 @@ suite("idempotency (PLAT-0004): a repeated or retried request never creates a se
       assert.equal(paymentsOf(order), 0);
     });
 
-    it("the confirmed deposit tiers, the gate and exact integer arithmetic are unchanged by the new overloads: QAR 4,350.55 confirms at 108 764 (25 %) and the gate wants exactly that", () => {
+    it("the confirmed deposit tiers and exact integer arithmetic are unchanged by the new overloads: QAR 4,350.55 confirms at 108 764 (25 %); the deposit is a recommendation (PLAT-0018), so one unit short is recorded exactly and may be confirmed", () => {
       const key = newKey("tier");
       const created = createOrder(SAM, ID.custA, [{ kind: "component", description: "A", quantity: 1, unit_price_minor: 215000 }, { kind: "component", description: "B", quantity: 1, unit_price_minor: 130055 }, { kind: "build_service", description: "C", quantity: 1, unit_price_minor: 80000 }, { kind: "delivery", description: "D", quantity: 1, unit_price_minor: 10000 }], key);
       assert.ok(created.ok, created.err);
       db.commit(`${AS.sam}select admin.transition_order('${created.id}', 'awaiting_deposit');`);
       assert.equal(scalar(`select total_minor || '|' || deposit_required_minor || '|' || deposit_rate_bps || '|' || deposit_policy_version from public.orders where id = '${created.id}'`), "435055|108764|2500|4");
       assert.ok(pay(OLIVIA, created.id, 108763, newKey("tier")).ok);
-      refused(attempt(AS.sam, `select admin.transition_order('${created.id}', 'deposit_received')`), /\(108763 of 108764 QAR minor units\)/);
-      assert.ok(pay(OLIVIA, created.id, 1, newKey("tier")).ok);
       db.commit(`${AS.sam}select admin.transition_order('${created.id}', 'deposit_received');`);
+      assert.equal(scalar(`select amount_paid_minor from public.orders where id = '${created.id}'`), "108763", "the amount received is recorded as it is");
+      assert.ok(pay(OLIVIA, created.id, 1, newKey("tier")).ok);
     });
 
     it("the three ORIGINAL signatures still behave exactly as before for direct callers, and the payments, orders and ledgers stay append-only", () => {

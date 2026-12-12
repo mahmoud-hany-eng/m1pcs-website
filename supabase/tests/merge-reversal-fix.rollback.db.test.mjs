@@ -25,7 +25,7 @@ suite("the merge-reversal fix is additive and its rollback is rehearsed (PLAT-00
     lines(db, "select n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||'):'||md5(pg_get_functiondef(p.oid)) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('admin','private','public') and p.prokind='f' and p.proname not like 'pg\\_%' order by 1;").filter((l) => !l.includes("customer_merge_function_backups"));
   before(() => {
     without = startDatabase({ schedule: "confirmed", before: FIX });
-    withFix = startDatabase({ schedule: "confirmed" });
+    withFix = startDatabase({ schedule: "confirmed", before: "20261214120000_flexible_deposit_confirmation.sql" }); // the fix, and nothing later
   });
   after(() => {
     without?.stop();

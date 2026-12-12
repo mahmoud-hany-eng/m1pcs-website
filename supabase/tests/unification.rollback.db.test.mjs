@@ -34,7 +34,8 @@ suite("the account-unlink-and-visibility migration can be rolled back, and the r
 
   before(() => {
     before_ = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    after_ = startDatabase({ schedule: "confirmed" });
+    // up to the customer-unification migration and nothing later (the merge-reversal fix and the flexible-deposit migration have their own rollback tests)
+    after_ = startDatabase({ schedule: "confirmed", before: "20261213120000_fix_merge_reversal.sql" });
   });
   after(() => {
     before_?.stop();
