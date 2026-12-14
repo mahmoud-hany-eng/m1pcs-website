@@ -31,6 +31,7 @@ import {
   parseDiscardReason,
   parseFlagResolution,
   parseItemLines,
+  parsePaymentLines,
   parseRefundCorrection,
   parseRefundLink,
   parseRefundRecovery,
@@ -381,5 +382,23 @@ export async function setOrderItemsAction(_previous: StaffFormState, formData: F
     revalidatePath(`/admin/orders/${orderId}`);
     revalidatePath("/admin/orders");
     return { status: "success", message: "The description was saved. The previous lines are kept in the history, and the order's money did not change." };
+  });
+}
+
+/** Records the ACTUAL payments of a settled historical order. History only: the paid amount, balance, status, points and reports' totals never change. */
+export async function recordHistoricalPaymentsAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = idField(formData, "order_id");
+  return run(`/admin/orders/${orderId ?? ""}`, formData, async ({ api }) => {
+    if (!orderId) return { status: "error", message: "That record could not be found." };
+    // The recorded paid amount comes from the database, never from the form.
+    const view = await api.histPayments(orderId);
+    if (!view || !view.can_record) return { status: "error", message: "The actual payments of this order cannot be recorded (they are already recorded, or the order is not a settled imported order)." };
+    const parsed = parsePaymentLines(formData, view.paid_minor, ((t) => `${t.y}-${String(t.m).padStart(2, "0")}-${String(t.d).padStart(2, "0")}`)(qatarToday()));
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    await api.recordHistoricalPayments(orderId, parsed.payments, parsed.reason);
+    revalidatePath(`/admin/orders/${orderId}`);
+    revalidatePath("/admin/orders");
+    revalidatePath("/admin/finance");
+    return { status: "success", message: "The payments were recorded with their real dates. The order's paid amount, balance, points and revenue did not change." };
   });
 }

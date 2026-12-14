@@ -70,6 +70,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const payLater = payLaterResult?.ok ? payLaterResult.value : [];
   const cashback = cashbackResult?.ok ? cashbackResult.value : null;
   const historicalInfo = historical && can("import.manage") ? await settle(() => api.histOrderInfo(id)) : null;
+  const historicalPayments = historical && can("import.manage") ? await settle(() => api.histPayments(id)) : null;
   const fixed = order.deposit_fixed_at !== null;
   const payments = order.payments;
   // A discount or redeemed points make the amount payable differ from the order total (the gross value, which never changes).
@@ -273,7 +274,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {can("references.manage") && !/^\d{2}1\d{3,}$/.test(order.order_ref) ? <AssignReferenceForm orderId={order.id} currentRef={order.order_ref} /> : null}
           {completion.ok ? <CompletionBanner completion={completion.value} orderId={order.id} /> : <Notice tone="error">{completion.error} The completion date could not be loaded.</Notice>}
           {historical && origin.ok ? (
-            historicalInfo?.ok && historicalInfo.value ? <HistoricalOrderPanel info={historicalInfo.value} orderId={order.id} netMinor={order.net_payable_minor ?? order.total_minor} /> : <HistoricalOrderNote completedIso={origin.value.order_date} />
+            historicalInfo?.ok && historicalInfo.value ? <HistoricalOrderPanel info={historicalInfo.value} orderId={order.id} netMinor={order.net_payable_minor ?? order.total_minor} payments={historicalPayments?.ok ? historicalPayments.value : null} /> : <HistoricalOrderNote completedIso={origin.value.order_date} />
           ) : null}
           {historicalInfo && !historicalInfo.ok ? <Notice tone="error">{historicalInfo.error} The import details could not be loaded.</Notice> : null}
           {refunds?.ok ? <OrderRefundsSection data={refunds.value} orderId={order.id} canManage={can("refunds.manage")} /> : refunds ? <Notice tone="error">{refunds.error} The refunds could not be loaded.</Notice> : null}

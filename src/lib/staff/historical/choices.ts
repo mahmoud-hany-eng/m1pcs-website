@@ -20,3 +20,6 @@ export const ATTACHMENT_CLASSES: readonly { value: AttachmentClass; label: strin
 
 /** Item lines the owner may type when describing an imported order later. */
 export const MAX_ITEM_LINES = 6;
+
+/** Payment rows the owner may type when recording the actual payments of a settled imported order. */
+export const MAX_PAYMENT_LINES = 6;

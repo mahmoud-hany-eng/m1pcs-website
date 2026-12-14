@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { Badge, DataTable, KeyValues, Money, Section, Stat } from "@/components/admin/ui";
 import {
   SetOrderItemsForm,
+  HistoricalPaymentsForm,
   AddAttachmentForm,
   ClassifyAttachmentForm,
   CommitImportForm,
@@ -33,7 +34,7 @@ import { formatWhen } from "@/lib/staff/format";
 import { formatFileSize } from "@/lib/staff/receipts";
 import { attachmentHref } from "@/lib/staff/historical/attachments";
 import type { Issue } from "@/lib/staff/historical/parse";
-import type { HistoricalOrderInfo, ImportAttachment, ImportBatch, ImportFlag, ImportGroup, ImportReport, ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
+import type { HistoricalOrderInfo, HistoricalPaymentsView, ImportAttachment, ImportBatch, ImportFlag, ImportGroup, ImportReport, ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dash = <span className="text-text-muted">—</span>;
@@ -820,7 +821,7 @@ export function HistoricalOrderNote({ completedIso }: { completedIso: string }) 
 }
 
 /** The owner's view of a historical order: where it came from, what was confirmed, its files, and the later description of what was bought. */
-export function HistoricalOrderPanel({ info, orderId, netMinor }: { info: HistoricalOrderInfo; orderId: string; netMinor: number }) {
+export function HistoricalOrderPanel({ info, orderId, netMinor, payments }: { info: HistoricalOrderInfo; orderId: string; netMinor: number; payments?: HistoricalPaymentsView | null }) {
   const files: ImportAttachment[] = info.attachments.map((a) => ({ ...a, row_id: info.row_id, source_ref: null }));
   return (
     <Section title="Historical WhatsApp order" id="historical">
@@ -829,7 +830,7 @@ export function HistoricalOrderPanel({ info, orderId, netMinor }: { info: Histor
           { label: "Completion date", value: `${dayLabel(info.historical_date)} (the date you confirmed as the completion date)` },
           { label: "Placement date", value: info.placement_date_known ? "Known" : "Not known: never guessed" },
           { label: "Imported", value: `${formatWhen(info.imported_at)}${info.imported_by_name ? ` by ${info.imported_by_name}` : ""}` },
-          { label: "Payment", value: "Paid in full, as you confirmed when importing it. No payment records exist for this order." },
+          { label: "Payment", value: payments?.recorded ? "Paid in full, as you confirmed when importing it. The actual payments are recorded below." : "Paid in full, as you confirmed when importing it. The actual payment dates are not recorded yet." },
           { label: "Loyalty points awarded", value: `${info.points_awarded.toLocaleString("en-US")} (once, when it was imported)` },
           { label: "Source", value: <Link href={`/admin/import/${info.batch_id}`} className="text-accent hover:underline">Import, row {info.source_row_number}</Link> },
         ]}
@@ -844,6 +845,14 @@ export function HistoricalOrderPanel({ info, orderId, netMinor }: { info: Histor
       <div className="mt-3">
         <AddAttachmentForm batchId={info.batch_id} rowId={info.row_id} orderId={orderId} view="order" />
       </div>
+      {payments ? (
+        <details className="mt-6" data-testid="historical-payments">
+          <summary className="cursor-pointer text-sm font-semibold text-accent hover:underline">{payments.recorded ? "Actual payments" : "Record the actual payments…"}</summary>
+          <div className="mt-3">
+            <HistoricalPaymentsForm view={payments} />
+          </div>
+        </details>
+      ) : null}
       <details className="mt-6">
         <summary className="cursor-pointer text-sm font-semibold text-accent hover:underline">Describe what was bought…</summary>
         <div className="mt-3">

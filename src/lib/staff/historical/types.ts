@@ -298,3 +298,24 @@ export interface HistoricalItem {
   quantity: number;
   unit_price_minor: number;
 }
+
+/** One actual payment of a settled historical order, as the owner enters it. */
+export interface HistoricalPaymentInput {
+  amount_minor: number;
+  received_on: string;
+  method: "cash" | "fawran" | "bank_transfer" | "card" | "other";
+  purpose: "deposit" | "balance" | "other";
+  receipt_number?: string;
+}
+
+/** What `admin.hist_payments` returns: the recorded paid amount and the actual payments recorded for it, if any. */
+export interface HistoricalPaymentsView {
+  order_id: string;
+  order_ref: string;
+  paid_minor: number;
+  balance_minor: number;
+  recorded: boolean;
+  recorded_at: string | null;
+  can_record: boolean;
+  payments: { received_at: string; amount_minor: number; method: string; purpose: string; receipt_number: string | null }[];
+}

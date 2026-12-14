@@ -1,7 +1,7 @@
 // PLAT-0019: builds supabase/release/import_order_261008.sql from the owner's verified figures, using the website's OWN historical CSV reader (the same code the Import page runs),
 // so the staged row, its fingerprint and every check are exactly what the Import page would produce.
 // The customer's name and phone number are PERSONAL DATA and are never committed: the release operator supplies them in a local file that is not in the repository.
-//   node supabase/release/build_import_261008.mjs --customer-file <path to a JSON file {"customer": "...", "phone": "..."}> [--with-payments] [--out <file>]
+//   node supabase/release/build_import_261008.mjs --customer-file <path to a JSON file {"customer": "...", "phone": "..."}> [--out <file>]
 // (Without --customer-file it builds a script for a SYNTHETIC customer, which is what the tests use.)
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,14 +29,10 @@ export const ORDER = {
     { on: "2026-12-11", amountMinor: 679_000, purpose: "balance" },
   ],
 };
-export function buildSql({ customer, phone, withPayments }) {
-  const WITH_PAYMENTS = Boolean(withPayments);
+export function buildSql({ customer, phone }) {
   if (!/^\+974 ?[0-9 ]{8,12}$/.test(phone)) throw new Error("the phone number must be a Qatar number");
   const tail = phone.replace(/[^0-9]/g, "").slice(-8);
   const nameToken = customer.trim().split(/\s+/).pop().toLowerCase().replaceAll("'", "''");
-// WITH_PAYMENTS (node build_import_261008.mjs --with-payments) is the variant that ALSO writes the two actual payments. The existing historical mechanism refuses a payment on a historical order on purpose
-// (private.refuse_on_historical_order: the settlement was attested at import), so that variant fails safely until the owner decides how actual payment dates may be attached. The default variant
-// imports the order exactly as the mechanism holds it: settled in full at the completion date, no payment ledger.
 const header = "Customer,Phone Number,Date,Revenue,Cost,Profit,Month,Receipt,Refund,Order Ref,Notes,Recoverable Product Cost,Official Order Ref\n";
 const row = [customer, phone, ORDER.completedOn, ORDER.revenue, ORDER.cost, ORDER.profit, "Dec", "", "", "", "", "", ORDER.officialRef].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
 const analysis = p.analyzeHistoricalCsv(header + row + "\n", { today: { year: 2026, month: 12, day: 31 }, ratePerPointMinor: 1000, dateFormat: "iso" });
@@ -45,32 +41,14 @@ const payload = pl.stagePayload(analysis, "PLAT-0019 owner-verified completed or
 const json = JSON.stringify(payload).replaceAll("$", "\\$");
 if (/\$\w*\$/.test(JSON.stringify(payload))) throw new Error("the payload would break the SQL quoting");
 
-const PAYMENTS_SQL = ORDER.payments
-  .map(
-    (pay) => `  insert into public.payments (order_id, entry_type, purpose, amount_minor, method, receipt_number, received_at)
-  values (v_oid, 'payment', '${pay.purpose}', ${pay.amountMinor}, 'fawran', null, timestamptz '${pay.on} 12:00:00+03');
-  insert into private.payment_details (payment_id, recorded_by, internal_reference, internal_notes)
-  select p.id, v_owner, null, 'Actual payment of the historical order ${ORDER.officialRef} (PLAT-0019 release); the receipt is attached separately' from public.payments p
-   where p.order_id = v_oid and p.received_at = timestamptz '${pay.on} 12:00:00+03' and p.amount_minor = ${pay.amountMinor};`,
-  )
-  .join("\n");
-const CASH_CHECK = WITH_PAYMENTS
-  ? `or coalesce((select sum((m ->> 'cash_received_minor')::bigint) from jsonb_array_elements(private.financial_report_data(2026, 11) -> 'months') m where (m ->> 'month')::int = 11), 0) - v_nov_before <> ${ORDER.payments[0].amountMinor}
+const PAYMENTS_JSON = JSON.stringify(ORDER.payments.map((x) => ({ received_on: x.on, amount_minor: x.amountMinor, method: "fawran", purpose: x.purpose })));
+const PAYMENTS_SQL = `  -- the two actual payments, through the owner-only historical payment recording (they must add up exactly to the amount the import recorded as paid; nothing else changes)
+  perform admin.record_historical_payments(v_oid, '${PAYMENTS_JSON}'::jsonb, 'Actual payments of the completed order ${ORDER.officialRef}, as verified by the owner (PLAT-0019 release)');`;
+const CASH_CHECK = `or coalesce((select sum((m ->> 'cash_received_minor')::bigint) from jsonb_array_elements(private.financial_report_data(2026, 11) -> 'months') m where (m ->> 'month')::int = 11), 0) - v_nov_before <> ${ORDER.payments[0].amountMinor}
      or coalesce((select sum((m ->> 'cash_received_minor')::bigint) from jsonb_array_elements(v_rep -> 'months') m where (m ->> 'month')::int = 12), 0) - v_dec_before <> ${ORDER.payments[1].amountMinor}
-     or (select coalesce(sum(amount_minor), 0) from public.payments) - v_pay_before <> ${ORDER.revenue * 100}`
-  : `or coalesce((select sum((m ->> 'cash_received_minor')::bigint) from jsonb_array_elements(private.financial_report_data(2026, 11) -> 'months') m where (m ->> 'month')::int = 11), 0) <> v_nov_before
-     or coalesce((select sum((m ->> 'cash_received_minor')::bigint) from jsonb_array_elements(v_rep -> 'months') m where (m ->> 'month')::int = 12), 0) <> v_dec_before
-     or (select coalesce(sum(amount_minor), 0) from public.payments) <> v_pay_before`;
-const PAID_CHECK = WITH_PAYMENTS
-  ? `  v_paid := private.recompute_order_paid(v_oid);
-  if v_paid <> ${ORDER.revenue * 100} then
-    raise exception 'the payments add up to % but the order was recorded as paid ${ORDER.revenue * 100}: the whole run is undone', v_paid using errcode = '55000';
-  end if;`
-  : "";
-const HEADER_NOTE = WITH_PAYMENTS
-  ? `--   * the two ACTUAL payments (QAR 10,000 on 23 November 2026 and QAR 6,790 on 11 December 2026, both Fawran). NOT RUNNABLE TODAY: the existing mechanism refuses a payment on a historical order on purpose.`
-  : `--   * NO payment ledger: the existing mechanism records a historical order as settled in full at its completion date (attested by the owner) and refuses payments on it. The order's cash is therefore
---     not attributed to November and December by this script.`;
+     or (select coalesce(sum(amount_minor), 0) from public.payments) - v_pay_before <> ${ORDER.revenue * 100}`;
+const HEADER_NOTE = `--   * the two ACTUAL payments (QAR 10,000 on 23 November 2026 and QAR 6,790 on 11 December 2026, both Fawran) through admin.record_historical_payments, which requires them to add up exactly to the
+--     amount the import recorded as paid (so nothing is counted twice) and changes no revenue, cost, profit, balance, status or point.`;
 
 const sql = `-- PLAT-0019: imports the completed genuine order ${ORDER.officialRef} (an OPERATOR script, generated by build_import_261008.mjs from the owner's verified figures; run in ONE transaction, after the
 -- flexible-numbering migration and the eight-order reconciliation, and after a verified snapshot). It uses the EXISTING completed-historical-order mechanism (stage, review, commit, with the
@@ -156,10 +134,9 @@ begin
   perform set_config('session_replication_role', 'replica', true);
   update public.orders set fulfillment_type = 'custom_pc_build', created_at = timestamptz '${ORDER.placedOn} 09:00:00+03' where id = v_oid;
   perform set_config('session_replication_role', 'origin', true);
-${PAYMENTS_SQL && WITH_PAYMENTS ? PAYMENTS_SQL : ""}
-${PAID_CHECK}
+${PAYMENTS_SQL}
   perform private.audit('historical_import.release_note', 'order', v_oid::text, jsonb_build_object('release', 'PLAT-0019', 'official_ref', '${ORDER.officialRef}',
-    'payments', ${WITH_PAYMENTS ? 2 : 0}, 'note', 'run by the release operator on the owner''s written approval; the actor is the owner'));
+    'payments', 2, 'note', 'run by the release operator on the owner''s written approval; the actor is the owner'));
   perform private.set_write_ctx(false);
 
   -- 4. the exact financial effect: December revenue and cost, cash as stated, and no outstanding balance
@@ -181,8 +158,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const arg = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
   const file = arg("--customer-file");
   const who = file ? JSON.parse(readFileSync(file, "utf8")) : { customer: "Quentin Mareval", phone: "+974 5555 0261" };
-  const withPayments = process.argv.includes("--with-payments");
   const out = arg("--out") ?? join(here, "import_order_261008.generated.sql");
-  writeFileSync(out, buildSql({ ...who, withPayments }));
+  writeFileSync(out, buildSql(who));
   console.log("written", out);
 }

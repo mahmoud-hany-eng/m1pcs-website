@@ -54,6 +54,7 @@ suite("the historical import screens in a real browser: desktop and phone widths
     histListBatches: async () => q("select admin.hist_list_batches()::text", AS.olivia),
     histGetBatch: async (id) => JSON.parse(lines(db.commit(`${AS.olivia}select admin.hist_get_batch(${lit(id)})::text;`)).pop()),
     histOrderInfo: async (id) => q(`select coalesce(admin.hist_order_info(${lit(id)})::text, 'null')`, AS.olivia),
+    histPayments: async (id) => q(`select coalesce(admin.hist_payments(${lit(id)})::text, 'null')`, AS.olivia),
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`, AS.olivia),
     orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`, AS.olivia),
     orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`, AS.olivia),

@@ -186,6 +186,7 @@ suite("historical orders import: real PostgreSQL 16, real migrations, real RLS, 
       hist_mark_attachment_unavailable: "'00000000-0000-4000-8000-000000000001', 'a reason'",
       hist_get_attachment: "'00000000-0000-4000-8000-000000000001'",
       hist_order_info: "'00000000-0000-4000-8000-000000000001'",
+      hist_payments: "'00000000-0000-4000-8000-000000000001'",
       hist_set_order_items: "'00000000-0000-4000-8000-000000000001', '[]'::jsonb, 'a reason'",
       hist_set_refund_link: "'00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'unallocated', null, null",
       hist_set_refund_recovery: "'00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'not_stated', null",
@@ -221,7 +222,7 @@ suite("historical orders import: real PostgreSQL 16, real migrations, real RLS, 
         const sql = `select admin.${name}(${args})`;
         const owner = stateOf(sql, AS.olivia);
         // listing and describing a record that is not there answer empty for the owner; everything else says what it could not find
-        assert.ok(["hist_list_batches", "hist_order_info"].includes(name) ? owner === "OK" : ["P0002", "22023", "55000"].includes(owner), `${name} as the owner: ${owner}`);
+        assert.ok(["hist_list_batches", "hist_order_info", "hist_payments"].includes(name) ? owner === "OK" : ["P0002", "22023", "55000"].includes(owner), `${name} as the owner: ${owner}`);
         for (const [label, who] of [["staff", AS.sam], ["customer", AS.alice], ["anonymous", AS.anon], ["forged admin claims", AS.forgedAdmin], ["owner without the second factor", AS.oliviaAal1], ["deactivated staff", AS.dana]]) {
           assert.equal(stateOf(sql, who), "42501", `${name} as ${label} must be refused with a permission error, not "not found"`);
         }

@@ -165,6 +165,9 @@ const CALLS = {
   hist_get_attachment: "select admin.hist_get_attachment($1::uuid) as r",
   hist_order_info: "select admin.hist_order_info($1::uuid) as r",
   hist_set_order_items: "select admin.hist_set_order_items($1::uuid, $2::jsonb, $3::text) as r",
+  // The ACTUAL payments of a settled historical order (PLAT-0019, owner only). Records history only: the paid amount, balance, status and points never change.
+  hist_payments: "select admin.hist_payments($1::uuid) as r",
+  record_historical_payments: "select admin.record_historical_payments($1::uuid, $2::jsonb, $3::text) as r",
   // What an order is (platform, or a historical import) and the date it is listed by: for any staff member who may read orders.
   order_origin: "select admin.order_origin($1::uuid) as r",
   // Refunds (PLAT-0011; owner only: refunds.read / refunds.manage, decided by the database). A refund is a RECORD: nothing here moves money. The five keyed writes carry
@@ -255,7 +258,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   // Reading a STAGED batch brings it up to date first (a purchase another batch imported meanwhile is skipped), so it is a write call.
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
-  "hist_mark_attachment_unavailable", "hist_set_order_items",
+  "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",

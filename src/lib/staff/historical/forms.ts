@@ -12,8 +12,8 @@ import { isUuid } from "../validation";
 import { CSV_LIMITS, decodeCsvBytes } from "./csv";
 import { inspectAttachment, MAX_ATTACHMENT_BYTES } from "./attachments";
 import { parseMoney, type DateFormat, type YearMonthDay } from "./normalize";
-import { MAX_ITEM_LINES } from "./choices";
-import type { AttachmentClass, CommitConfirmation, HistoricalItem } from "./types";
+import { MAX_ITEM_LINES, MAX_PAYMENT_LINES } from "./choices";
+import type { AttachmentClass, CommitConfirmation, HistoricalItem, HistoricalPaymentInput } from "./types";
 
 /** Today's calendar date in Asia/Qatar (UTC+3, no daylight saving). */
 export function qatarToday(now: Date = new Date()): YearMonthDay {
@@ -315,6 +315,62 @@ export function parseItemLines(form: FormData): { ok: true; items: HistoricalIte
   if (reason.length < 3) errors.reason = "Say what this description is based on (3 to 500 characters).";
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true, items, reason };
+}
+
+export const PAYMENT_METHODS = ["cash", "fawran", "bank_transfer", "card", "other"] as const;
+export const PAYMENT_PURPOSES = ["deposit", "balance", "other"] as const;
+
+/**
+ * The actual payments of a settled historical order. Each row needs an amount and a date (never in the future); the rows must add up to exactly the
+ * amount the order is recorded as paid, which is checked here for a clear message and again by the database.
+ */
+export function parsePaymentLines(
+  form: FormData,
+  paidMinor: number,
+  today: string,
+): { ok: true; payments: HistoricalPaymentInput[]; reason: string } | { ok: false; errors: StaffFieldErrors } {
+  const errors: StaffFieldErrors = {};
+  const payments: HistoricalPaymentInput[] = [];
+  let total = 0;
+  for (let i = 1; i <= MAX_PAYMENT_LINES; i += 1) {
+    const amountRaw = text(form, `amount_${i}`, 20);
+    const date = text(form, `date_${i}`, 10);
+    const method = text(form, `method_${i}`, 20);
+    const purpose = text(form, `purpose_${i}`, 20);
+    const receipt = text(form, `receipt_${i}`, 60);
+    if (amountRaw === "" && date === "") continue;
+    const amount = parseMoney(amountRaw);
+    if (!amount.ok || amount.minor <= 0 || amount.minor > 99_999_999_999) {
+      errors[`amount_${i}`] = "Enter the amount of this payment in QAR (for example 10,000).";
+      continue;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date || date < "2020-01-01" || date > today) {
+      errors[`date_${i}`] = "Enter the date this payment was received (not in the future).";
+      continue;
+    }
+    if (!(PAYMENT_METHODS as readonly string[]).includes(method)) {
+      errors[`method_${i}`] = "Choose how it was paid.";
+      continue;
+    }
+    if (!(PAYMENT_PURPOSES as readonly string[]).includes(purpose)) {
+      errors[`purpose_${i}`] = "Choose what it was for.";
+      continue;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(receipt)) {
+      errors[`receipt_${i}`] = "That reference has characters that cannot be saved.";
+      continue;
+    }
+    total += amount.minor;
+    payments.push({ amount_minor: amount.minor, received_on: date, method: method as HistoricalPaymentInput["method"], purpose: purpose as HistoricalPaymentInput["purpose"], ...(receipt ? { receipt_number: receipt } : {}) });
+  }
+  if (payments.length === 0 && Object.keys(errors).length === 0) errors.amount_1 = "Enter at least one payment.";
+  if (Object.keys(errors).length === 0 && total !== paidMinor) {
+    errors.amount_1 = `The payments add up to ${(total / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} QAR, but the order is recorded as paid ${(paidMinor / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} QAR. They must add up exactly.`;
+  }
+  const reason = text(form, "reason", 500);
+  if (reason.length < 3) errors.reason = "Say what these payments are based on (3 to 500 characters).";
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  return { ok: true, payments, reason };
 }
 
 /** A path parameter or hidden field that must be a record id. */

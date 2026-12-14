@@ -7,7 +7,7 @@ import type {
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount, CustomerMergeOverview,
 } from "./types";
 import type {
-  AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
+  AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, HistoricalPaymentInput, HistoricalPaymentsView, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
 } from "./historical/types";
 import type { StagePayload, DbRow } from "./historical/payload";
 import type { CleanupPreview, CleanupResult, CleanupStatus } from "./synthetic-cleanup";
@@ -107,6 +107,10 @@ export function staffApi(staff: VerifiedStaff) {
     histOrderInfo: (orderId: string) => call<HistoricalOrderInfo | null>("hist_order_info", [orderId]),
     histSetOrderItems: (orderId: string, items: readonly HistoricalItem[], reason: string) =>
       call<{ order_id: string; lines: number }>("hist_set_order_items", [orderId, JSON.stringify(items), reason]),
+    // The actual payments of a settled historical order: what is recorded (read) and recording them (owner only; history, never a new amount).
+    histPayments: (orderId: string) => call<HistoricalPaymentsView | null>("hist_payments", [orderId]),
+    recordHistoricalPayments: (orderId: string, payments: readonly HistoricalPaymentInput[], reason: string) =>
+      call<{ order_id: string; payments: number; total_minor: number; replayed: boolean }>("record_historical_payments", [orderId, JSON.stringify(payments), reason]),
     // What an order is and the date it is listed by: for any staff member who may read orders.
     orderOrigin: (orderId: string) => call<OrderOrigin>("order_origin", [orderId]),
     // SYNTHETIC DEV ONLY: preview (read only) and permanent deletion of synthetic test records. The database refuses everything unless the owner holds synthetic.cleanup

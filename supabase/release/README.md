@@ -440,9 +440,16 @@ reserved number at or below it; a deleted unissued or test order's number is fre
 Release order: `flexible_order_numbering_backup.sql` (backup_v8) -> the migration -> verify -> `order_reference_reconciliation.sql` (idempotent; renumbers the eight confirmed imported orders by internal id and refuses
 if any financial figure or monthly report would change) -> verify. Rollback: `flexible_order_numbering_rollback.sql` (restores the earlier functions, drops the new objects, keeps the counter at or past every issued number).
 
-### PLAT-0019: completed order 261008 (operator import) and the open decision on its payment dates
+### PLAT-0019 (Option A): historical payments and the completed order 261008
 
-`build_import_261008.mjs` builds the one-order import from the owner's verified figures with the website's own CSV reader (stage, review, commit with the owner's attestations); the customer's name and phone number are
-personal data and are given in a local file that is never committed (`--customer-file`). The default variant imports the order exactly as the existing mechanism holds a completed historical order: settled in full at the
-completion date, no payment ledger (December revenue, cost and profit, no outstanding balance, 1 point per QAR 10). The variant that also writes the two ACTUAL payments (23 November and 11 December) is refused by the
-database on purpose (`private.refuse_on_historical_order`), so cash flow for November and December cannot be attributed by this mechanism without a decision from the owner.
+Migration `20261216120000_historical_payments.sql` adds `admin.record_historical_payments` (owner only: `import.manage` + second factor), `admin.hist_payments` (read) and the marker table
+`private.historical_payment_records`. It records the ACTUAL payments (amount, date received, method, purpose) of a settled imported order: 1 to 12 rows that must add up EXACTLY to the order's recorded paid amount, in
+one transaction, replay-safe (same payments again = no-op; different or pre-existing payment rows are refused), audited. It never changes the paid amount, balance, status, completion, costs or points, so
+revenue, cost, profit, loyalty and outstanding balances are unchanged and only the cash-by-date reporting follows the real dates. The historical guard `private.refuse_on_historical_order` is NOT disabled: its single
+exception is a `payments` row for exactly that order written inside that function's own transaction (tracking events and every other write are still refused). The staff interface is the owner's "Record the actual
+payments" form on a historical order's page. No other historical order is touched.
+`build_import_261008.mjs` builds the one-order import from the owner's verified figures with the website's own CSV reader (stage, review, commit with the owner's attestations) and then records the two actual
+payments (QAR 10,000 on 23 November 2026 and QAR 6,790 on 11 December 2026, both Fawran); the customer's name and phone number are personal data given in a local file that is never committed (`--customer-file`).
+Release order: backup_v8 -> `20261215120000` -> `20261216120000` -> `order_reference_reconciliation.sql` -> the generated import. Rollbacks (each rehearsed by a test): `rollback_order_261008_import.sql` (removes only what the
+import created, restores the reservation of 261008), `rollback_order_reference_reconciliation.sql` (H- references back, numbers re-reserved), `historical_payments_rollback.sql` (earlier guard restored; payments already
+recorded stay as data), `flexible_order_numbering_rollback.sql`. Roll back in the reverse order. Sequences (customer codes, audit ids) are not restored.

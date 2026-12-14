@@ -66,6 +66,7 @@ suite("the historical import screens, rendered with the database's own answers (
       return JSON.parse(lines(r.out).pop());
     },
     histOrderInfo: async (id) => q(`select coalesce(admin.hist_order_info(${lit(id)})::text, 'null')`, who),
+    histPayments: async (id) => q(`select coalesce(admin.hist_payments(${lit(id)})::text, 'null')`, who),
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`, who),
     orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`, who),
     orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`, who),
@@ -302,7 +303,8 @@ suite("the historical import screens, rendered with the database's own answers (
       assert.doesNotMatch(t, /· placed /);
       assert.match(t, /Completion date .* \(the date you confirmed as the completion date\)/);
       assert.match(t, /Placement date Not known: never guessed/);
-      assert.match(t, /Paid in full, as you confirmed when importing it\. No payment records exist for this order\./);
+      assert.match(t, /Paid in full, as you confirmed when importing it\. The actual payment dates are not recorded yet\./);
+      assert.match(t, /Record the actual payments/, "the owner can record the real payments of a settled imported order");
       assert.match(t, /Loyalty points awarded [\d,]+ \(once, when it was imported\)/);
       assert.match(t, /Describe what was bought/);
       assert.ok(tag(html, "historical-items-form") || /Describe what was bought…/.test(t));
@@ -316,6 +318,7 @@ suite("the historical import screens, rendered with the database's own answers (
       const html = await render(orderPage, params({ id: ids.orders[0] }), { who: AS.sam, permissions: staffPerms });
       const t = text(html);
       assert.ok(tag(html, "historical-note"));
+      assert.doesNotMatch(t, /actual payments/i, "recording the real payments is the owner's alone");
       assert.match(t, /Its placement date is not known, so it is listed by the day it was completed/);
       assert.doesNotMatch(t, /Receipts and files|Describe what was bought|Loyalty points awarded|confirmed as the completion date/);
       assert.doesNotMatch(t, /Order costs and profit|Direct historical cost/);

@@ -1,5 +1,5 @@
 // PLAT-0019: the completed genuine order 261008 (the owner's verified figures) through the EXISTING completed-historical-order mechanism. A real PostgreSQL with the real migrations and
-// synthetic fixtures (nothing hosted). The two actual payments cannot be written by that mechanism (it refuses payments on a historical order on purpose): the test pins that.
+// synthetic fixtures (nothing hosted). The two actual payments are recorded through admin.record_historical_payments (PLAT-0019, Option A).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -57,10 +57,14 @@ suite("importing the completed order 261008 (PLAT-0019)", () => {
     assert.deepEqual([dec.net_revenue_minor - before.dec.net_revenue_minor, dec.actual_cost_minor - before.dec.actual_cost_minor, dec.profit_minor - (before.dec.profit_minor ?? 0), dec.completed_orders - before.dec.completed_orders], [1679000, 1409500, 269500, 1]);
     assert.equal(month(2026, 11).net_revenue_minor, before.nov.net_revenue_minor, "November revenue is untouched");
     assert.equal(dec.outstanding_balance_minor - before.dec.outstanding_balance_minor, 0);
-    // the historical mechanism recorded the settlement without a payment ledger: no payment was created, so nothing is counted twice
-    assert.equal(val("select coalesce(sum(amount_minor), 0) || ':' || count(*) from public.payments;"), before.payments);
-    assert.equal(dec.cash_received_minor, before.dec.cash_received_minor);
-    assert.equal(month(2026, 11).cash_received_minor, before.nov.cash_received_minor);
+    // the two actual payments: November +10,000 and December +6,790 of CASH, which add up to the amount the import recorded as paid (nothing counted twice)
+    assert.equal(val(`select string_agg(to_char(received_at at time zone 'Asia/Qatar', 'YYYY-MM-DD') || ':' || amount_minor || ':' || method || ':' || purpose || ':' || coalesce(receipt_number, '-'), ',' order by received_at) from public.payments where order_id = '${o.id}';`),
+      "2026-11-23:1000000:fawran:deposit:-,2026-12-11:679000:fawran:balance:-");
+    assert.equal(val(`select amount_paid_minor || ':' || balance_due_minor from public.orders where id = '${o.id}';`), "1679000:0", "the paid amount is what the import recorded, not doubled");
+    assert.equal(dec.cash_received_minor - before.dec.cash_received_minor, 679000);
+    assert.equal(month(2026, 11).cash_received_minor - before.nov.cash_received_minor, 1000000);
+    assert.equal(val("select coalesce(sum(amount_minor), 0) from public.payments;") - Number(before.payments.split(":")[0]), 1679000);
+    // (the import mechanism keeps "placement date known" false for every imported order; the supplied placement date is only stored as the order's creation date, which no report reads)
     assert.equal(orderRows(), before.others, "no other order changed");
   });
 
@@ -94,13 +98,16 @@ suite("importing the completed order 261008 (PLAT-0019)", () => {
     }
   });
 
-  it("THE BLOCKER: the actual payment dates cannot be added to a historical order (the mechanism refuses a payment on it on purpose), so the variant with the two payments fails safely and leaves nothing behind", () => {
+  it("a failure at ANY step leaves nothing behind: when the payments cannot be recorded, no order, customer, award or payment remains", () => {
     const other = startDatabase({ schedule: "confirmed" });
     try {
-      const r = other.cluster.psql(`begin;\n${buildSql({ ...SYNTHETIC, withPayments: true })}\ncommit;`);
+      // the historical payment function is made to refuse (its migration is not what the script expects): the whole script is undone
+      const replaced = other.cluster.psql("create or replace function admin.record_historical_payments(p_order_id uuid, p_payments jsonb, p_reason text) returns jsonb language plpgsql as $$ begin raise exception 'refused for this test'; end $$;");
+      assert.ok(replaced.ok, replaced.err);
+      const r = other.cluster.psql(`begin;\n${SQL}\ncommit;`);
       assert.equal(r.ok, false);
-      assert.match(r.err, /this is a historical order: it has no payment ledger or tracking, and none can be added/);
-      assert.equal(other.cluster.psql("select (select count(*) from public.orders where order_ref = '261008') || ':' || (select count(*) from public.customers where full_name = 'Quentin Mareval');").out.trim(), "0:0");
+      assert.match(r.err, /refused for this test/);
+      assert.equal(other.cluster.psql("select (select count(*) from public.orders where order_ref = '261008') || ':' || (select count(*) from public.customers where full_name = 'Quentin Mareval') || ':' || (select count(*) from public.payments where received_at < '2026-12-12');").out.trim(), "0:0:0");
     } finally {
       other.stop();
     }

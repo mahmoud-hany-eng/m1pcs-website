@@ -343,6 +343,12 @@ suite("flexible official order numbering (PLAT-0019)", () => {
         const fin = () => val("select md5(string_agg(row_to_json(x)::text, '|' order by x.id)) from (select id, customer_id, status, total_minor, net_payable_minor, amount_paid_minor, balance_due_minor, deposit_required_minor, created_at, completed_at from public.orders) x;");
         const rep = () => val("select md5(string_agg(private.financial_report_data(2026, m)::text, '|' order by m)) from generate_series(1, 12) m;");
         const [finBefore, repBefore, nOrdersBefore] = [fin(), rep(), val("select count(*) from public.orders;")];
+        // everything except the audit trail (history that only grows) and the saved function copies: one fingerprint of every row count, the orders and the numbering bookkeeping
+        const snap = () => val(`select md5(string_agg(t || ':' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %s', t), false, true, '')))[1]::text, ',' order by t)) || ':' ||
+          (select md5(coalesce(string_agg((to_jsonb(o) - 'updated_at')::text, '|' order by o.id), '')) from public.orders o) || ':' || (select coalesce(string_agg(ref, ',' order by ref), '') from private.order_ref_reservations) || ':' ||
+          (select coalesce(string_agg(ref || order_id::text, ',' order by ref), '') from private.order_ref_ledger)
+          from (select format('%I.%I', schemaname, tablename) t from pg_tables where schemaname in ('public', 'private') and tablename not in ('audit_log', 'release_function_backups')) x;`);
+        const snapStart = snap();
         const first = run(local);
         assert.ok(first.ok, first.err);
         assert.match(first.err, /8 order\(s\) renumbered, 0 already had their number/);
@@ -358,6 +364,7 @@ suite("flexible official order numbering (PLAT-0019)", () => {
         assert.match(second.err, /0 order\(s\) renumbered, 8 already had their number/);
         assert.equal(val("select count(*) from private.audit_log where action = 'order.reference_assigned';"), "8", "the second run changed nothing");
         // the ninth order (261008) is then imported by the completed-order import: nine genuine orders, 261001 to 261009, the eight figures untouched
+        const snapReconciled = snap();
         const importSql = buildSql({ customer: "Quentin Mareval", phone: "+974 5555 0261" });
         const finEight = () => val("select md5(string_agg(row_to_json(x)::text, '|' order by x.id)) from (select id, customer_id, status, total_minor, net_payable_minor, amount_paid_minor, balance_due_minor, completed_at from public.orders where origin = 'historical_import' and order_ref <> '261008') x;");
         const eightBefore = finEight();
@@ -376,6 +383,43 @@ suite("flexible official order numbering (PLAT-0019)", () => {
         const bad = fx.cluster.psql(`begin;\n${local.replace("660000::bigint", "660001::bigint")}\ncommit;`);
         assert.equal(bad.ok, false, "a wrong total is refused before anything is skipped or changed");
         assert.match(bad.err, /is not the imported order the owner confirmed/);
+
+        // ROLLBACK REHEARSAL, in reverse order: the import (261008) first, then the reconciliation. Each returns the database to exactly the state before it.
+        const undoImport = read("supabase/release/rollback_order_261008_import.sql");
+        const u1 = run(undoImport);
+        assert.ok(u1.ok, u1.err);
+        assert.match(u1.err, /order 261008 rolled back \(customer removed: t\)/);
+        assert.equal(snap(), snapReconciled, "the import is gone completely: order, customer, payments, costs, points, batch, ledger and reservation as before it");
+        assert.equal(finEight(), eightBefore, "the eight reconciled orders are untouched by the import rollback");
+        const u1b = run(undoImport);
+        assert.ok(u1b.ok, u1b.err);
+        assert.match(u1b.err, /nothing to roll back/);
+        // the import can be run again afterwards (the rehearsal is not a dead end)
+        assert.ok(run(importSql).ok);
+        assert.equal(val("select count(*) from public.orders where order_ref = '261008';"), "1");
+        assert.ok(run(undoImport).ok);
+        assert.equal(snap(), snapReconciled);
+        // then the reconciliation: the eight orders get their H- references back, the numbers return to the owner's reservations, no figure changes
+        const undoRecon = read("supabase/release/rollback_order_reference_reconciliation.sql").replaceAll(/'(c0b67c06|55f4d835|f8f864a3|5e0d9b2a|60652938|ed3edbaf|261eb70b|330d3d14)-[0-9a-f-]{27}'/g, (m) => {
+          const full = withIds.findIndex(([hostId]) => hostId.startsWith(m.slice(1, 9)));
+          return `'${ids[mapping.findIndex(([c]) => c === withIds[full][1])]}'`;
+        });
+        const r1 = run(undoRecon);
+        assert.ok(r1.ok, r1.err);
+        assert.match(r1.err, /8 order\(s\) restored to their previous reference/);
+        assert.equal(snap(), snapStart, "the reconciliation is gone completely: the H- references, the reservations and the ledger are as before it");
+        assert.equal(fin(), finBefore);
+        assert.equal(rep(), repBefore);
+        assert.match(run(undoRecon).err, /0 order\(s\) restored/);
+        assert.ok(run(local).ok, "and the reconciliation can be applied again");
+        assert.equal(snap().split("#")[0], snapReconciled.split("#")[0]);
+        // the rollback refuses an order that was used after the import
+        assert.ok(run(importSql).ok);
+        const used = run(`set local session_replication_role = replica;\nupdate private.order_receipts set order_id = order_id where false;\ninsert into public.order_tracking_events (order_id, title, message) select id, 'x', 'y' from public.orders where order_ref = '261008';`);
+        assert.ok(used.ok, used.err);
+        const refused = run(undoImport);
+        assert.equal(refused.ok, false);
+        assert.match(refused.err, /was used after the import/);
       } finally {
         fx.stop();
       }

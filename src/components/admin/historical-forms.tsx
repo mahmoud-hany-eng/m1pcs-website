@@ -19,19 +19,20 @@ import {
   resolveFlagAction,
   rowDecisionAction,
   setOrderItemsAction,
+  recordHistoricalPaymentsAction,
   setRefundLinkAction,
   setRefundRecoveryAction,
   storeAttachmentAction,
   unmergeGroupAction,
   uploadImportAction,
 } from "@/lib/staff/historical/actions";
-import { ATTACHMENT_CLASSES, DATE_FORMAT_CHOICES, MAX_ITEM_LINES } from "@/lib/staff/historical/choices";
+import { ATTACHMENT_CLASSES, DATE_FORMAT_CHOICES, MAX_ITEM_LINES, MAX_PAYMENT_LINES } from "@/lib/staff/historical/choices";
 import { formatFileSize } from "@/lib/staff/receipts";
 import { plainAmount } from "@/lib/staff/format";
 import { formatQar } from "@/lib/platform/money";
 import { RECOVERY_FIELD_LABEL, RECOVERY_ZERO_HELP } from "@/lib/staff/refunds";
 import type { StaffFormState } from "@/lib/staff/form-state";
-import type { ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
+import type { HistoricalPaymentsView, ImportRow, RefundCandidate } from "@/lib/staff/historical/types";
 import { Check, echoed, errorOf, Feedback, Field, Input, Select, Submit, useStaffForm, type Action } from "./forms";
 
 const CSV_LIMIT = 512 * 1024;
@@ -700,6 +701,77 @@ export function SetOrderItemsForm({ orderId, netMinor }: { orderId: string; netM
       <div>
         <Submit pending={pending} pendingLabel="Saving…">
           Save the description
+        </Submit>
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The actual payments of a settled historical order
+// ---------------------------------------------------------------------------------------------------------------
+const METHOD_LABELS: Record<string, string> = { cash: "Cash", fawran: "Fawran", bank_transfer: "Bank transfer", card: "Card", other: "Other" };
+const PURPOSE_LABELS: Record<string, string> = { deposit: "Deposit", balance: "Final payment", other: "Other" };
+
+export function HistoricalPaymentsForm({ view }: { view: HistoricalPaymentsView }) {
+  const [state, action, pending] = useStaffForm(recordHistoricalPaymentsAction);
+  if (view.recorded) {
+    return (
+      <div data-testid="historical-payments-recorded" className="flex flex-col gap-2 text-sm text-text-secondary">
+        <p>The actual payments are recorded. They add up to the amount this order was recorded as paid, and recording them changed no amount.</p>
+        <ul className="flex flex-col gap-1">
+          {view.payments.map((p, i) => (
+            <li key={i} className="flex flex-wrap justify-between gap-2 rounded-lg border border-white/10 px-3 py-2">
+              <span>{p.received_at.slice(0, 10)} · {PURPOSE_LABELS[p.purpose] ?? p.purpose} · {METHOD_LABELS[p.method] ?? p.method}</span>
+              <strong className="text-white">{formatQar(p.amount_minor)}</strong>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (!view.can_record) return <p className="text-sm text-text-muted" data-testid="historical-payments-unavailable">The actual payments of this order cannot be recorded.</p>;
+  return (
+    <form action={action} noValidate className="flex flex-col gap-3" data-testid="historical-payments-form">
+      <input type="hidden" name="order_id" value={view.order_id} />
+      <Feedback state={state} />
+      <p className="text-sm text-text-secondary">
+        Enter each payment the customer really made, with the date it was received. They must add up to exactly <strong className="text-white">{formatQar(view.paid_minor)}</strong>, the amount this order is already recorded as paid.
+        This only records history: the paid amount, the balance, the points and the revenue do not change, and only the cash by date is reported by these dates.
+      </p>
+      {Array.from({ length: MAX_PAYMENT_LINES }, (_, index) => index + 1).map((n) => (
+        <div key={n} className="grid gap-2 sm:grid-cols-[7rem_9rem_8rem_8rem_minmax(0,1fr)]">
+          <Field id={`hp-a-${n}`} label={`Payment ${n} (QAR)`} error={errorOf(state, `amount_${n}`)}>
+            <Input state={state} id={`hp-a-${n}`} name={`amount_${n}`} inputMode="decimal" maxLength={14} autoComplete="off" />
+          </Field>
+          <Field id={`hp-d-${n}`} label="Date received" error={errorOf(state, `date_${n}`)}>
+            <Input state={state} id={`hp-d-${n}`} name={`date_${n}`} type="date" autoComplete="off" />
+          </Field>
+          <Field id={`hp-m-${n}`} label="Paid by" error={errorOf(state, `method_${n}`)}>
+            <Select state={state} id={`hp-m-${n}`} name={`method_${n}`} defaultValue="fawran">
+              {Object.entries(METHOD_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field id={`hp-p-${n}`} label="For" error={errorOf(state, `purpose_${n}`)}>
+            <Select state={state} id={`hp-p-${n}`} name={`purpose_${n}`} defaultValue={n === 1 ? "deposit" : "balance"}>
+              {Object.entries(PURPOSE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field id={`hp-r-${n}`} label="Reference (optional)" error={errorOf(state, `receipt_${n}`)}>
+            <Input state={state} id={`hp-r-${n}`} name={`receipt_${n}`} maxLength={60} autoComplete="off" />
+          </Field>
+        </div>
+      ))}
+      <Field id="hp-reason" label="What are these payments based on?" hint="For example: the customer's Fawran transfers. It is kept with the history." error={errorOf(state, "reason")}>
+        <Input state={state} id="hp-reason" name="reason" maxLength={500} autoComplete="off" />
+      </Field>
+      <div>
+        <Submit pending={pending} pendingLabel="Recording…">
+          Record the payments
         </Submit>
       </div>
     </form>
