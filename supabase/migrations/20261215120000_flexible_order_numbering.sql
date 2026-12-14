@@ -4,8 +4,8 @@
 --     after the highest number that is used or reserved at or below the cursor. Free = no order has it (as order_ref or legacy_ref), it is not reserved, and it was not issued to a genuine order
 --     that has since been deleted. So deleting the latest unissued or test order frees its number again, and a manually picked number moves the cursor to it (lower or higher), skipping occupied
 --     and reserved numbers. One year never touches another (the scope is the year), and the suggestion never fills an old gap on its own.
---   * Reserved numbers: private.order_ref_reservations (the nine the owner already holds outside the system, 261001 to 261009, which the reconciliation consumes one by one, and the gap 261008,
---     which is never filled), and private.order_ref_ledger, which remembers every official number and whether it was ever ISSUED (the order left "pending/awaiting deposit", received money, or got
+--   * Reserved numbers: private.order_ref_reservations (the nine the owner already holds outside the system, 261001 to 261009, which the reconciliation and the import consume one by one),
+--     and private.order_ref_ledger, which remembers every official number and whether it was ever ISSUED (the order left "pending/awaiting deposit", received money, or got
 --     a receipt file, or is an imported genuine sale). A deleted order's number is released again only if it was never issued, or the order was designated a test order.
 --   * Creation: the number is chosen inside the order insert (private.next_code('O') -> private.issue_order_ref), under a per-year advisory lock, so two sessions never get the same number and a
 --     failed or abandoned creation consumes nothing (the cursor moves in the same transaction as the order). A manual number is passed in the transaction setting m1.requested_order_ref by the
@@ -22,7 +22,7 @@ on conflict (signature) do nothing;
 
 create table if not exists private.order_ref_reservations (
   ref text primary key check (ref ~ '^[0-9]{2}1[0-9]{3,}$'),
-  reason text not null check (reason in ('owner_held', 'gap')),
+  reason text not null check (reason in ('owner_held')),
   note text,
   created_at timestamptz not null default now()
 );
@@ -243,15 +243,15 @@ begin
 end;
 $$;
 
--- Backfill: every existing official order number enters the ledger; the owner's nine numbers are held until the reconciliation assigns them; 261008 is a gap that is never filled.
+-- Backfill: every existing official order number enters the ledger; the owner's nine numbers (261001 to 261009) are held until an order is given each of them. An older number that is simply
+-- unused (a gap, for example because orders are fulfilled in a different sequence) is NOT reserved: it stays available for a manual choice, and the automatic suggestion never goes back to it.
 insert into private.order_ref_ledger (ref, order_id, issued)
 select o.order_ref, o.id, (o.origin = 'historical_import' or o.status not in ('pending_confirmation', 'awaiting_deposit') or o.amount_paid_minor > 0
                            or exists (select 1 from private.order_receipts r where r.order_id = o.id))
 from public.orders o where o.order_ref ~ '^[0-9]{2}1[0-9]{3,}$'
 on conflict (ref) do nothing;
 insert into private.order_ref_reservations (ref, reason, note)
-select n, case when n = '261008' then 'gap' else 'owner_held' end,
-       case when n = '261008' then 'A gap in the official numbering: it is not filled.' else 'The owner already holds this number outside the system; assigned by the reconciliation.' end
+select n, 'owner_held', 'The owner already holds this number outside the system; an order is given it by the reconciliation or the import.'
 from unnest(array['261001', '261002', '261003', '261004', '261005', '261006', '261007', '261008', '261009']) n
 where not exists (select 1 from public.orders o where o.order_ref = n or o.legacy_ref = n)
 on conflict (ref) do nothing;

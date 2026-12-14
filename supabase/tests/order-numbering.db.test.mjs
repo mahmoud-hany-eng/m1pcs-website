@@ -18,6 +18,9 @@ const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
 const suite = haveServer ? describe : describe.skip;
 const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
+import { register } from "node:module";
+register("./support/alias-loader.mjs", import.meta.url);
+const { buildSql } = await import("../release/build_import_261008.mjs");
 const DEV_ONLY = (name) => read(`supabase/dev-only/test-record-deletion/${name}.sql`);
 
 suite("flexible official order numbering (PLAT-0019)", () => {
@@ -127,7 +130,7 @@ suite("flexible official order numbering (PLAT-0019)", () => {
       const base = snapshot();
       const cases = [
         [usedRef, /already used by another order/],
-        ["261008", /reserved/],
+        ["261008", /reserved/], // one of the nine numbers the owner holds, until an order is given it
         ["261003", /reserved/],
         ["26-7", /year, a 1 and at least three digits/],
         ["2610", /year, a 1 and at least three digits/],
@@ -292,11 +295,11 @@ suite("flexible official order numbering (PLAT-0019)", () => {
       return id;
     };
 
-    it("the owner assigns an owner-held number; a reserved gap, a used number, a malformed or future number are refused; nobody else may; an older year's number is allowed", () => {
+    it("the owner assigns an owner-held number; a used number, a malformed or future number are refused; nobody else may; an older year's number is allowed", () => {
       const id = histOrder("H-2610-90001");
       denied(`select admin.assign_order_reference('${id}', '261003');`, AS.sam, /permission denied/);
       denied(`select admin.assign_order_reference('${id}', '261003');`, AS.alice, /permission denied|ERROR/);
-      denied(`select admin.assign_order_reference('${id}', '261008');`, AS.olivia, /reserved/);
+      // 261008 is one of the owner's nine, so it can be assigned; a reserved number that is not the owner's cannot (none exists now)
       denied(`select admin.assign_order_reference('${id}', '301001');`, AS.olivia, /has not started yet/);
       denied(`select admin.assign_order_reference('${id}', '26-7');`, AS.olivia, /year, a 1 and at least three digits/);
       denied(`select admin.assign_order_reference('${id}', '${refOf(create())}');`, AS.olivia, /already used by another order/);
@@ -348,12 +351,27 @@ suite("flexible official order numbering (PLAT-0019)", () => {
         assert.equal(fin(), finBefore, "no financial figure, date, customer or status changed");
         assert.equal(rep(), repBefore, "every monthly report is identical");
         assert.equal(val("select count(*) from public.orders;"), nOrdersBefore, "nothing was created");
-        assert.equal(val("select string_agg(ref, ',' order by ref) from private.order_ref_reservations;"), "261008", "only the gap stays reserved");
+        assert.equal(val("select string_agg(ref, ',' order by ref) from private.order_ref_reservations;"), "261008", "only 261008 (the order still to be imported) stays held");
         assert.equal(val("select count(*) from private.audit_log where action = 'order.reference_assigned';"), "8");
         const second = run(local);
         assert.ok(second.ok, second.err);
         assert.match(second.err, /0 order\(s\) renumbered, 8 already had their number/);
         assert.equal(val("select count(*) from private.audit_log where action = 'order.reference_assigned';"), "8", "the second run changed nothing");
+        // the ninth order (261008) is then imported by the completed-order import: nine genuine orders, 261001 to 261009, the eight figures untouched
+        const importSql = buildSql({ customer: "Quentin Mareval", phone: "+974 5555 0261" });
+        const finEight = () => val("select md5(string_agg(row_to_json(x)::text, '|' order by x.id)) from (select id, customer_id, status, total_minor, net_payable_minor, amount_paid_minor, balance_due_minor, completed_at from public.orders where origin = 'historical_import' and order_ref <> '261008') x;");
+        const eightBefore = finEight();
+        const imported = run(importSql);
+        assert.ok(imported.ok, imported.err);
+        assert.match(imported.err, /order 261008 imported for customer C26[0-9]+ with 1679 points; financial effect verified/);
+        assert.equal(val("select string_agg(order_ref, ',' order by order_ref) from public.orders where order_ref ~ '^26100[1-9]$';"), "261001,261002,261003,261004,261005,261006,261007,261008,261009");
+        assert.equal(finEight(), eightBefore, "the eight reconciled orders are untouched by the import");
+        assert.equal(val("select count(*) from private.order_ref_reservations;"), "0", "every number the owner held now belongs to an order");
+        assert.equal(val("select count(*) from public.orders where order_ref = '261008';"), "1");
+        const again = run(importSql);
+        assert.ok(again.ok, again.err);
+        assert.match(again.err, /order 261008 already exists: nothing changed/);
+        assert.equal(val("select count(*) from public.orders where order_ref = '261008';") + val("select count(*) from public.customers where full_name = 'Quentin Mareval';"), "11", "no second order or customer");
         // a mismatch stops the whole run
         const bad = fx.cluster.psql(`begin;\n${local.replace("660000::bigint", "660001::bigint")}\ncommit;`);
         assert.equal(bad.ok, false, "a wrong total is refused before anything is skipped or changed");
@@ -450,6 +468,50 @@ suite("flexible official order numbering (PLAT-0019)", () => {
       assert.equal(has("received_at"), "t", "cash flow follows the actual payment dates");
       assert.equal(has("created_at (>=|<)"), "f", "the placement date is never a period filter");
       assert.equal(has("completed_at >= year_from"), "t", "revenue is attributed by the fulfilment date, in Qatar months");
+    });
+  });
+
+
+  describe("G. intentional gaps stay available for a later manual choice", () => {
+    it("an older unused number is not reserved and not suggested; the owner can still pick it by hand, and automatic numbering then continues from it, skipping occupied numbers", () => {
+      // a high number is in use (orders are fulfilled out of sequence): 261300 and 261310 exist, so 261301 to 261309 are an intentional gap
+      assert.equal(refOf(create("261300")), "261300");
+      assert.equal(refOf(create("261310")), "261310");
+      assert.equal(preview().order_ref, "261311", "automatic numbering never backfills the gap");
+      for (const gap of ["261301", "261305", "261309"]) {
+        const checked = check(gap);
+        assert.equal(checked.ok, true, `${gap} is available: ${checked.problem}`);
+      }
+      // the owner picks an older available number by hand; automatic numbering continues from it, skipping the occupied ones
+      assert.equal(refOf(create("261305")), "261305");
+      assert.equal(preview().order_ref, "261306");
+      assert.equal(refOf(create()), "261306");
+      assert.equal(refOf(create("261309")), "261309");
+      assert.equal(preview().order_ref, "261311", "from 261309 on: 261310 is occupied, so the next free one is 261311");
+      // an actual duplicate, or a number that was issued to a different order, is still refused
+      denied(createScript("261305"), AS.olivia, /already used by another order/);
+      scalar("insert into private.order_ref_ledger (ref, order_id, issued) values ('261302', gen_random_uuid(), true);");
+      denied(createScript("261302"), AS.olivia, /no longer exists and is kept reserved/);
+      assert.equal(check("261303").ok, true, "an unused gap number is still available");
+    });
+
+    it("historical assignment can give an older available number to an imported order without moving the automatic numbering; a number issued to a different order cannot be reused", () => {
+      const id = create(null, ID.custB, 55500);
+      scalar(`update public.orders set order_ref = 'H-2611-99001' where id = '${id}';`.replace("update", "select private.set_write_ctx(true); update"));
+      const before = [counter(), preview().order_ref];
+      assert.equal(json(`select admin.assign_order_reference('${id}', '261304')::text;`).order_ref, "261304");
+      assert.deepEqual([counter(), preview().order_ref], before);
+      const other = create(null, ID.custB, 55600);
+      scalar(`select private.set_write_ctx(true); update public.orders set order_ref = 'H-2611-99002' where id = '${other}';`);
+      denied(`select admin.assign_order_reference('${other}', '261302');`, AS.olivia, /no longer exists and is kept reserved/);
+    });
+
+    it("deleted unissued orders are still reused after all this, and 2027 still starts at 271001", () => {
+      const a = create();
+      const ra = refOf(a);
+      remove([a]);
+      assert.equal(preview().order_ref, ra);
+      assert.equal(scalar("select private.suggest_order_ref('27');"), "271001");
     });
   });
 

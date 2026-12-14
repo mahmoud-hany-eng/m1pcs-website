@@ -436,6 +436,13 @@ Snapshot first: `flexible_deposit_backup.sql` (backup_v7). Rollback: `flexible_d
 
 Official ORDER numbers only (customer, quotation, receipt, refund and historical H- numbers are untouched). The counter becomes a per-year cursor; the suggestion is the first free number after the highest used or
 reserved number at or below it; a deleted unissued or test order's number is free again, an issued one stays reserved; a chosen number is validated in the database. Additive: two tables
-(`order_ref_reservations`, `order_ref_ledger`), two triggers, new functions; no order, payment, report or customer row is changed (the nine owner-held numbers are reserved, 261008 is a gap that is never filled).
+(`order_ref_reservations`, `order_ref_ledger`), two triggers, new functions; no order, payment, report or customer row is changed (the nine owner-held numbers 261001 to 261009 are reserved until an order holds each; any other unused older number stays available for a manual choice and is never taken by the automatic suggestion).
 Release order: `flexible_order_numbering_backup.sql` (backup_v8) -> the migration -> verify -> `order_reference_reconciliation.sql` (idempotent; renumbers the eight confirmed imported orders by internal id and refuses
 if any financial figure or monthly report would change) -> verify. Rollback: `flexible_order_numbering_rollback.sql` (restores the earlier functions, drops the new objects, keeps the counter at or past every issued number).
+
+### PLAT-0019: completed order 261008 (operator import) and the open decision on its payment dates
+
+`build_import_261008.mjs` builds the one-order import from the owner's verified figures with the website's own CSV reader (stage, review, commit with the owner's attestations); the customer's name and phone number are
+personal data and are given in a local file that is never committed (`--customer-file`). The default variant imports the order exactly as the existing mechanism holds a completed historical order: settled in full at the
+completion date, no payment ledger (December revenue, cost and profit, no outstanding balance, 1 point per QAR 10). The variant that also writes the two ACTUAL payments (23 November and 11 December) is refused by the
+database on purpose (`private.refuse_on_historical_order`), so cash flow for November and December cannot be attributed by this mechanism without a decision from the owner.
