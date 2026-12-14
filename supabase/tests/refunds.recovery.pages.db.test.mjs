@@ -97,6 +97,7 @@ suite("the recoverable product cost on the screens, rendered with the database's
       qj(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReport: async (year = null, month = null) => qj(`select admin.financial_report(${num(year)}, ${num(month)})::text`, who),
     overview: async (year = null) => qj(`select admin.overview_summary(${num(year)})::text`, who),
+    expenseTotal: async () => 0,
     orderCosts: async (id) => qj(`select admin.order_costs(${lit(id)})::text`, who),
     orderCompletion: async (id) => qj(`select admin.order_completion(${lit(id)})::text`, who),
     orderOrigin: async (id) => qj(`select admin.order_origin(${lit(id)})::text`, who),

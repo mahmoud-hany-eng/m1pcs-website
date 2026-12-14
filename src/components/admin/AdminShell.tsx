@@ -4,7 +4,7 @@ import { signOutAction } from "@/lib/accounts/server/actions";
 
 import { isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
 
-export type AdminSection = "overview" | "customers" | "orders" | "payments" | "loyalty" | "import" | "test-data" | "policies" | "audit";
+export type AdminSection = "overview" | "customers" | "orders" | "payments" | "expenses" | "loyalty" | "import" | "test-data" | "policies" | "audit";
 
 interface NavItem {
   key: AdminSection;
@@ -21,6 +21,8 @@ const NAV: NavItem[] = [
   { key: "customers", href: "/admin/customers", label: "Customers", permission: "customers.read", icon: "M16 19v-1a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v1M10 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2.5-3M15.5 4.3a3 3 0 0 1 0 5.4" },
   { key: "orders", href: "/admin/orders", label: "Orders", permission: "orders.read", icon: "M6 3h12l2 4H4l2-4ZM4 7v13h16V7M9 12h6" },
   { key: "payments", href: "/admin/payments", label: "Payments", permission: "payments.read", icon: "M3 7h18v10H3V7ZM3 11h18M7 15h3" },
+  // Owner only (expenses.manage): what the business spends that belongs to no order.
+  { key: "expenses", href: "/admin/expenses", label: "Expenses", permission: "expenses.manage", icon: "M12 3v18M16 7.5c0-1.7-1.8-3-4-3s-4 1.3-4 3 1.8 3 4 3 4 1.3 4 3-1.8 3-4 3-4-1.3-4-3" },
   { key: "loyalty", href: "/admin/loyalty", label: "Loyalty", permission: "loyalty.read", icon: "m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9L12 3Z" },
   // Owner only (import.manage): earlier WhatsApp purchases, imported once, reviewed first, reported under the month they were completed.
   { key: "import", href: "/admin/import", label: "Import orders", permission: "import.manage", icon: "M12 16V4M7 9l5-5 5 5M4 20h16" },

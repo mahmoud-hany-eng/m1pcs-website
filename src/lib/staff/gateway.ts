@@ -167,6 +167,12 @@ const CALLS = {
   hist_set_order_items: "select admin.hist_set_order_items($1::uuid, $2::jsonb, $3::text) as r",
   // The ACTUAL payments of a settled historical order (PLAT-0019, owner only). Records history only: the paid amount, balance, status and points never change.
   hist_payments: "select admin.hist_payments($1::uuid) as r",
+  // Business expenses (PLAT-0020, owner only: expenses.manage; the total for the Overview is finance.read). Kept apart from every order.
+  list_expenses: "select admin.list_expenses($1::integer, $2::integer) as r",
+  add_expense: "select admin.add_expense($1::uuid, $2::text, $3::text, $4::bigint, $5::date) as r",
+  update_expense: "select admin.update_expense($1::uuid, $2::text, $3::text, $4::bigint, $5::date) as r",
+  delete_expense: "select admin.delete_expense($1::uuid) as r",
+  expense_total: "select jsonb_build_object('total_minor', admin.expense_total($1::integer)) as r",
   record_historical_payments: "select admin.record_historical_payments($1::uuid, $2::jsonb, $3::text) as r",
   // What an order is (platform, or a historical import) and the date it is listed by: for any staff member who may read orders.
   order_origin: "select admin.order_origin($1::uuid) as r",
@@ -258,7 +264,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   // Reading a STAGED batch brings it up to date first (a purchase another batch imported meanwhile is skipped), so it is a write call.
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
-  "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments",
+  "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",

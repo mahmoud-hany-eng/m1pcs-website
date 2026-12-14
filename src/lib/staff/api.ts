@@ -6,6 +6,7 @@ import type {
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount, CustomerMergeOverview,
 } from "./types";
+import type { ExpenseInput, ExpensesView } from "./expenses";
 import type {
   AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, HistoricalPaymentInput, HistoricalPaymentsView, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
 } from "./historical/types";
@@ -111,6 +112,12 @@ export function staffApi(staff: VerifiedStaff) {
     histPayments: (orderId: string) => call<HistoricalPaymentsView | null>("hist_payments", [orderId]),
     recordHistoricalPayments: (orderId: string, payments: readonly HistoricalPaymentInput[], reason: string) =>
       call<{ order_id: string; payments: number; total_minor: number; replayed: boolean }>("record_historical_payments", [orderId, JSON.stringify(payments), reason]),
+    // Business expenses (owner only). The caller supplies the new row's id, so the same form sent twice is saved once.
+    listExpenses: (year: number | null, month: number | null) => call<ExpensesView>("list_expenses", [year, month]),
+    addExpense: (id: string, input: ExpenseInput) => call<{ id: string; replayed: boolean }>("add_expense", [id, input.type, input.description, input.amountMinor, input.date]),
+    updateExpense: (id: string, input: ExpenseInput) => call<{ id: string; changed: boolean }>("update_expense", [id, input.type, input.description, input.amountMinor, input.date]),
+    deleteExpense: (id: string) => call<{ id: string; removed: boolean }>("delete_expense", [id]),
+    expenseTotal: async (year: number | null): Promise<number> => (await call<{ total_minor: number }>("expense_total", [year])).total_minor,
     // What an order is and the date it is listed by: for any staff member who may read orders.
     orderOrigin: (orderId: string) => call<OrderOrigin>("order_origin", [orderId]),
     // SYNTHETIC DEV ONLY: preview (read only) and permanent deletion of synthetic test records. The database refuses everything unless the owner holds synthetic.cleanup

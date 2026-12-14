@@ -5,6 +5,7 @@ import { ProfitFigure, ProfitStateBadge } from "@/components/admin/finance";
 import { formatQar } from "@/lib/platform/money";
 import { DataTable, LinkButton, Money, Section, Stat, StatusBadge } from "@/components/admin/ui";
 import { Notice } from "@/components/account/ui";
+import { marginAfterExpensesBps, profitAfterExpenses } from "@/lib/staff/expenses";
 import { marginText, parseReportParams } from "@/lib/staff/finance";
 import { formatDay, orderDateParts } from "@/lib/staff/format";
 import { requireStaff } from "@/lib/staff/session";
@@ -61,6 +62,14 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
   // The owner's refund figures for the same year (gross sales, refunds by refund date, net revenue, profit after refunds). A failure never hides the overview.
   const net = fin && can("refunds.read") && can("finance.read") ? await settle(() => api.financialReportNet(o.year, null)) : null;
   const np = net?.ok ? net.value.period : null;
+  // Business expenses of the year (by expense date), kept apart from every order. The profit shown below is the order profit after refunds MINUS them; revenue and order costs are unchanged.
+  const expenses = fin ? await settle(() => api.expenseTotal(o.year)) : null;
+  const expensesMinor = expenses?.ok ? expenses.value : 0;
+  const orderProfit = fin ? (np ? (np.profit_after_refunds_minor ?? fin.profit_minor) : fin.profit_minor) : null;
+  const netRevenue = fin ? (np ? (np.net_revenue_after_refunds_minor ?? fin.net_revenue_minor) : fin.net_revenue_minor) : 0;
+  // If the expenses cannot be read, no profit is shown rather than one that ignores them.
+  const profit = expenses && !expenses.ok ? null : profitAfterExpenses(orderProfit, expensesMinor);
+  const marginBps = expensesMinor === 0 && fin ? (np ? (np.margin_after_refunds_bps ?? fin.margin_bps) : fin.margin_bps) : marginAfterExpensesBps(profit, netRevenue);
   const a = o.needs_attention;
   // Completed orders are counted by completion date in the Financial performance section (owner only). Everyone else is taken to the delivered orders.
   const completedHref = fin ? `/admin/orders?fy=${o.year}#financial-performance` : "/admin/orders?status=delivered#orders-list";
@@ -109,11 +118,12 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
             ) : null}
             <Stat label="Total net revenue" value={<Money minor={np ? (np.net_revenue_after_refunds_minor ?? fin.net_revenue_minor) : fin.net_revenue_minor} />} hint={np ? "Gross revenue minus refunds" : "After discounts and loyalty credit"} tone="gold" />
             <Stat
-              label="Total order profit"
-              value={<ProfitFigure minor={np ? (np.profit_after_refunds_minor ?? fin.profit_minor) : fin.profit_minor} provisional={fin.profit_state === "provisional"} />}
-              hint={fin.profit_minor === null ? "Not available until a cost is recorded" : `Margin ${marginText(np ? (np.margin_after_refunds_bps ?? fin.margin_bps) : fin.margin_bps)} · order profit${np ? " after refunds" : ""}, not company profit`}
+              label="Total profit"
+              value={<ProfitFigure minor={profit} provisional={fin.profit_state === "provisional"} />}
+              hint={fin.profit_minor === null ? "Not available until a cost is recorded" : expenses && !expenses.ok ? "Not available: the business expenses could not be read" : `Margin ${marginText(marginBps)} · order profit${np ? " after refunds" : ""}, less business expenses`}
             />
           </div>
+          {expenses && !expenses.ok ? <Notice tone="error">{expenses.error} The business expenses could not be loaded, so the profit is not shown. Reload the page to try again.</Notice> : null}
           {fin.completed_orders > 0 && fin.profit_state !== "verified" ? (
             <p className="rounded-glass-sm border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" role="status" data-testid="overview-profit-warning">
               <ProfitStateBadge state={fin.profit_state} /> {fin.orders_costs_incomplete} completed {fin.orders_costs_incomplete === 1 ? "order has" : "orders have"} incomplete costs and {fin.orders_costs_missing} {fin.orders_costs_missing === 1 ? "has" : "have"} none recorded. Missing costs are never counted as zero.

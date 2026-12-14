@@ -68,6 +68,7 @@ suite("the refund screens in a real browser: desktop, laptop, tablet and phone w
       q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`),
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${num(year)}, ${num(month)})::text`),
     overview: async (year = null) => q(`select admin.overview_summary(${num(year)})::text`),
+    expenseTotal: async () => 0,
     orderCosts: async (id) => q(`select admin.order_costs(${lit(id)})::text`),
     orderCompletion: async (id) => q(`select admin.order_completion(${lit(id)})::text`),
     orderOrigin: async (id) => q(`select admin.order_origin(${lit(id)})::text`),

@@ -68,6 +68,7 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     audit: async (limit) => q(`select admin.list_audit(${limit})::text`),
     // The finance screens (PLAT-0006): the real owner-only functions, through the same statements the gateway runs.
     overview: async (year = null) => q(`select admin.overview_summary(${year === null ? "null" : Number(year)})::text`),
+    expenseTotal: async () => 0,
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${year === null ? "null" : Number(year)}, ${month === null ? "null" : Number(month)})::text`),
     completedOrders: async (year = null, month = null, limit = 50, offset = 0) =>
       q(`select admin.list_completed_orders(${year === null ? "null" : Number(year)}, ${month === null ? "null" : Number(month)}, ${limit}, ${offset})::text`),

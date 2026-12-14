@@ -453,3 +453,13 @@ payments (QAR 10,000 on 23 November 2026 and QAR 6,790 on 11 December 2026, both
 Release order: backup_v8 -> `20261215120000` -> `20261216120000` -> `order_reference_reconciliation.sql` -> the generated import. Rollbacks (each rehearsed by a test): `rollback_order_261008_import.sql` (removes only what the
 import created, restores the reservation of 261008), `rollback_order_reference_reconciliation.sql` (H- references back, numbers re-reserved), `historical_payments_rollback.sql` (earlier guard restored; payments already
 recorded stay as data), `flexible_order_numbering_rollback.sql`. Roll back in the reverse order. Sequences (customer codes, audit ids) are not restored.
+
+### PLAT-0020: business expenses
+
+Migration `20261217120000_business_expenses.sql` (additive): `private.business_expenses` (type, description, cost, expense date; removed rows are marked, never destroyed), the owner-only permission `expenses.manage`, and
+`admin.list_expenses`, `admin.add_expense` (the caller supplies the row id, so the same form twice saves once), `admin.update_expense`, `admin.delete_expense` (audited with the values before and after) and
+`admin.expense_total(year)` (finance.read). No existing table, function or report is changed: the Overview profit is computed by the page as the order profit after refunds MINUS the year's expenses (by expense date),
+so revenue, order costs, the Orders tab and every order figure are untouched. Nothing is imported: the owner enters expenses by hand on the new **Expenses** page (below Payments).
+Release order: `business_expenses_backup.sql` (backup_v9, verify every checksum) -> the migration -> verify (a test expense is NOT needed: the page is empty until the owner adds one).
+Rollback: `business_expenses_rollback.sql` (drops the functions and the permission; the table is dropped only when empty, otherwise renamed `business_expenses_kept` with every expense). Rehearsed by `business-expenses.db.test.mjs`.
+

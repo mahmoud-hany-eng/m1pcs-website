@@ -506,7 +506,7 @@ suite("the simplified Orders page: search, Sort, Filter and a seven-column table
 
     it("the Overview's links to the completed orders lead to the report section (or the delivered orders for staff without finance)", async () => {
       const overview = await import("../../src/app/admin/page.tsx");
-      globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api: { overview: async (year) => q(`select admin.overview_summary(${num(year)})::text`, AS.olivia), ...refundApi((sql) => q(sql, AS.olivia)) } };
+      globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api: { overview: async (year) => q(`select admin.overview_summary(${num(year)})::text`, AS.olivia), expenseTotal: async (year) => Number(await q(`select admin.expense_total(${num(year)})::text`, AS.olivia)), ...refundApi((sql) => q(sql, AS.olivia)) } };
       const owner = renderToStaticMarkup(await overview.default({ searchParams: Promise.resolve({ year: String(YEAR) }) }));
       assert.ok(!owner.includes("completed-orders"));
       assert.ok(owner.includes(`href="/admin/orders?fy=${YEAR}#financial-performance"`));

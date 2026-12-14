@@ -80,6 +80,7 @@ suite("the historical import screens, rendered with the database's own answers (
       q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${num(year)}, ${num(month)})::text`, who),
     overview: async (year = null) => q(`select admin.overview_summary(${num(year)})::text`, who),
+    expenseTotal: async () => 0,
     getCustomer: async (cid) => q(`select admin.get_customer(${lit(cid)})::text`, who),
     claimCodes: async (cid) => q(`select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb)::text from admin.list_claim_codes(${lit(cid)}) t`, who),
     customerAccounts: async () => [],

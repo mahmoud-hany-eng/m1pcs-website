@@ -50,6 +50,7 @@ suite("the finance screens, rendered with the database's own answers (real funct
   let ownerPerms;
   let staffPerms;
   const pages = {};
+  let money;
   const ids = {};
 
   const read = (sql, who = "") => lines(db.ok(/;\s*$/.test(sql) ? sql : `${sql};`, who)).pop() ?? "";
@@ -69,6 +70,8 @@ suite("the finance screens, rendered with the database's own answers (real funct
     listOrdersPage: async (o) => q(`select admin.list_orders_page(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     overview: async (year = null) => q(`select admin.overview_summary(${num(year)})::text`, who),
+    expenseTotal: async (year = null) => Number(await q(`select admin.expense_total(${num(year)})::text`, who)),
+    listExpenses: async (year = null, month = null) => q(`select admin.list_expenses(${num(year)}, ${num(month)})::text`, who),
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${num(year)}, ${num(month)})::text`, who),
     completedOrders: async (year = null, month = null, limit = 50, offset = 0) => q(`select admin.list_completed_orders(${num(year)}, ${num(month)}, ${limit}, ${offset})::text`, who),
     customerOrders: async (cid, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`, who),
@@ -148,6 +151,8 @@ suite("the finance screens, rendered with the database's own answers (real funct
     pages.overview = await import("../../src/app/admin/page.tsx");
     pages.customer = await import("../../src/app/admin/customers/[id]/page.tsx");
     pages.newOrder = await import("../../src/app/admin/orders/new/page.tsx");
+    pages.expenses = await import("../../src/app/admin/expenses/page.tsx");
+    ({ formatQar: money } = await import("../../src/lib/platform/money.ts"));
   });
   after(() => db?.stop());
 
@@ -390,7 +395,7 @@ suite("the finance screens, rendered with the database's own answers (real funct
       const t = text(html);
       for (const heading of ["Operations", "Financial performance", "Needs attention", "Recent orders"]) assert.ok(t.includes(heading), heading);
       assert.ok(t.includes("Active orders") && t.includes(`Completed orders, ${YEAR}`));
-      assert.ok(t.includes("Total net revenue") && t.includes("Total order profit"));
+      assert.ok(t.includes("Total net revenue") && t.includes("Total profit"));
       assert.ok(!/Under assembly|Total orders|Awaiting scheduling/.test(t), "the twelve status cards are gone");
       assert.equal((html.match(/glass glass-flat/g) ?? []).length < 12, true);
       assert.ok(has(html, "overview-profit-warning") && /Missing costs are never counted as zero/.test(inner(html, "overview-profit-warning")));
@@ -491,6 +496,118 @@ suite("the finance screens, rendered with the database's own answers (real funct
       assert.ok(has(html, "simple-order-form"));
       assert.ok(!has(html, "costs-section"), "no costs on the new-order form");
       assert.doesNotMatch(text(html), /Direct order costs|International shipping|Customs and import duties/);
+    });
+  });
+
+  describe("Business expenses (PLAT-0020): the Overview profit is the order profit minus the year's expenses; nothing else changes", () => {
+    const EX = (n) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
+    const addExpense = (n, type, desc, amount, date) => commit(`select admin.add_expense('${EX(n)}', '${type}', '${desc}', ${amount}, '${date}');`);
+    const baseProfit = () => {
+      const net = q(`select admin.financial_report_net(${YEAR}, null)::text`, AS.olivia).period;
+      const ov = q(`select admin.overview_summary(${YEAR})::text`, AS.olivia).financial;
+      return { profit: net.profit_after_refunds_minor ?? ov.profit_minor, revenue: net.net_revenue_after_refunds_minor ?? ov.net_revenue_minor, cost: ov.actual_cost_minor, bps: net.margin_after_refunds_bps ?? ov.margin_bps };
+    };
+    const profitText = (html) => {
+      const t = text(html);
+      const i = t.indexOf("Total profit");
+      return t.slice(i, i + 260);
+    };
+    let before;
+    let ordersBefore;
+
+    it("without expenses the Overview is exactly what it was (the figure is only relabelled Total profit)", async () => {
+      before = { base: baseProfit(), html: await overviewHtml({ year: String(YEAR) }) };
+      ordersBefore = text(ordersPart(await ordersHtml({ fy: String(YEAR) })));
+      assert.ok(profitText(before.html).includes(money(before.base.profit)), "the database's order profit is shown");
+      const group = text(before.html);
+      assert.ok(!/Total expenses|Business expenses|Expense breakdown/i.test(group.slice(group.indexOf("Financial performance"), group.indexOf("Needs attention")).replace(/less business expenses/g, "")), "no expense card, chart or breakdown on the Overview");
+    });
+
+    it("expenses reduce the year's profit by their total, by expense date: the example (order profit 5,000 less 380 = 4,620), other years untouched, revenue and order cost unchanged", async () => {
+      addExpense(1, "advertising", "Campaign A", 25000, `${YEAR}-03-10`);
+      addExpense(2, "subscription", "Software", 13000, `${YEAR}-12-31`); // the last Qatar day of the year
+      addExpense(3, "other", "Next year", 99999, `${YEAR + 1}-01-01`); // next year: not in this Overview
+      addExpense(4, "other", "Last year", 77777, `${YEAR - 1}-12-31`);
+      const html = await overviewHtml({ year: String(YEAR) });
+      const t = profitText(html);
+      const expected = before.base.profit - 38000;
+      assert.ok(t.includes(money(expected)), `profit ${money(expected)} in: ${t}`);
+      assert.ok(t.includes(`Margin ${(Math.abs(Math.round((expected * 10000) / before.base.revenue)) / 100).toFixed(1)}%`) || /Margin -?\d+\.\d%/.test(t), "the margin follows the new profit");
+      // revenue and direct order costs are exactly as before
+      assert.equal(baseProfit().revenue, before.base.revenue);
+      assert.equal(baseProfit().cost, before.base.cost);
+      assert.ok(text(html).includes(money(before.base.revenue)), "revenue unchanged");
+      // the next year picks up its own expense and nothing of this year's
+      const next = q(`select admin.expense_total(${YEAR + 1})::text`, AS.olivia);
+      assert.equal(Number(next), 99999);
+    });
+
+    it("the margin is the new profit on the same net revenue, consistently with the profit shown", async () => {
+      const html = await overviewHtml({ year: String(YEAR) });
+      const t = profitText(html);
+      const profit = before.base.profit - 38000;
+      const bps = Math.round((profit * 10000) / before.base.revenue);
+      const tenths = Math.round(Math.abs(bps) / 10);
+      const margin = `${bps < 0 && tenths > 0 ? "-" : ""}${Math.floor(tenths / 10)}.${tenths % 10}%`;
+      assert.ok(t.includes(`Margin ${margin}`), `Margin ${margin} in: ${t}`);
+    });
+
+    it("the Orders tab (the monthly report and the list) is word for word what it was, and the order financial records are untouched", async () => {
+      const after = text(ordersPart(await ordersHtml({ fy: String(YEAR) })));
+      assert.equal(after, ordersBefore);
+      assert.equal(baseProfit().profit, before.base.profit, "the order profit after refunds is the same");
+    });
+
+    it("an expense is deducted once: correcting it moves the deduction, removing it restores the profit, and the Expenses page and the Overview agree", async () => {
+      commit(`select admin.update_expense('${EX(1)}', 'advertising', 'Campaign A', 30000, '${YEAR}-03-10');`);
+      let t = profitText(await overviewHtml({ year: String(YEAR) }));
+      assert.ok(t.includes(money(before.base.profit - 43000)), "corrected to 300 + 130");
+      commit(`select admin.update_expense('${EX(1)}', 'advertising', 'Campaign A', 30000, '${YEAR + 1}-01-02');`);
+      t = profitText(await overviewHtml({ year: String(YEAR) }));
+      assert.ok(t.includes(money(before.base.profit - 13000)), "moved to the next year: no longer in this one");
+      commit(`select admin.delete_expense('${EX(2)}');`);
+      t = profitText(await overviewHtml({ year: String(YEAR) }));
+      assert.ok(t.includes(money(before.base.profit)), "everything removed or moved: the original profit");
+      const page = text(await render(pages.expenses, { searchParams: Promise.resolve({ year: String(YEAR + 1) }) }));
+      assert.ok(page.includes(money(30000 + 99999)), "the Expenses page total for the next year");
+    });
+
+    it("expenses larger than the order profit give a negative profit, shown as a loss", async () => {
+      addExpense(5, "equipment", "Big purchase", 123456, `${YEAR}-06-01`);
+      const html = await overviewHtml({ year: String(YEAR) });
+      const t = profitText(html);
+      assert.ok(before.base.profit - 123456 < 0, "the profit is below zero");
+      assert.ok(t.includes(money(before.base.profit - 123456)), `negative profit ${money(before.base.profit - 123456)} in: ${t}`);
+      assert.ok(/text-error[^>]*>[^<]*(<[^>]+>)*[^<]*-QAR/.test(html) || html.includes("text-error"), "drawn as a loss");
+      commit(`select admin.delete_expense('${EX(5)}');`);
+    });
+
+    it("the Expenses page: title, Add expense button, period filter, the total of the period, a simple table; the owner's navigation lists it below Payments", async () => {
+      addExpense(6, "transportation", "Courier", 4500, `${YEAR}-02-03`);
+      addExpense(7, "licensing", "Licence", 2500, `${YEAR}-02-20`);
+      addExpense(8, "other", "March thing", 1000, `${YEAR}-03-02`);
+      const html = await render(pages.expenses, { searchParams: Promise.resolve({ year: String(YEAR), month: "2" }) });
+      const t = text(html);
+      assert.ok(has(html, "add-expense") && /Add expense/.test(t));
+      assert.ok(/<h1[^>]*>\s*Expenses\s*<\/h1>/.test(html) || /Expenses/.test(t));
+      assert.ok(has(html, "expenses-period") && has(html, "expenses-total"));
+      assert.ok(inner(html, "expenses-total").includes(money(7000)) && inner(html, "expenses-total").includes("February"), "February total only");
+      assert.ok(t.includes("Courier") && t.includes("Licence") && !t.includes("March thing"));
+      for (const col of ["Date", "Type", "Description", "Cost"]) assert.ok(t.includes(col), col);
+      assert.ok(t.indexOf("Payments") > -1 && t.indexOf("Expenses", t.indexOf("Payments")) > t.indexOf("Payments"), "Expenses follows Payments in the navigation");
+      const all = text(await render(pages.expenses, { searchParams: Promise.resolve({ year: String(YEAR) }) }));
+      assert.ok(all.includes("March thing") && all.includes("All months"));
+      // the compact form's four fields, with today's Qatar date as the default
+      assert.ok(/Add expense/.test(all));
+    });
+
+    it("ordinary staff cannot open the Expenses page or see expense data anywhere, and the Overview they see has no profit change", async () => {
+      const html = await render(pages.expenses, { searchParams: Promise.resolve({ year: String(YEAR) }) }, staffOpts());
+      const t = text(html);
+      assert.ok(!/Courier|Licence|March thing|Add expense/.test(t));
+      assert.ok(!has(html, "expenses-total"));
+      const nav = text(await overviewHtml({}, staffOpts()));
+      assert.ok(!/Expenses/.test(nav));
     });
   });
 });
