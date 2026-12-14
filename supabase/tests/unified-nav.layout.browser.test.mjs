@@ -291,7 +291,7 @@ describe("the public header above the dashboards, in a real browser", { skip, ti
           assert.equal(await page.locator(`${side} button[aria-label*="menu" i], ${side} [aria-controls]`).count(), 0, `${where}: the dashboard has no menu button of its own`);
           // every section link is there, readable and tappable (the row scrolls sideways inside itself)
           const links = await page.locator(`${side} nav[aria-label="Admin sections"] a`).evaluateAll((as) => as.map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href"), h: a.getBoundingClientRect().height })));
-          assert.deepEqual(links.map((l) => l.href), ["/admin", "/admin/customers", "/admin/orders", "/admin/payments", "/admin/loyalty", "/admin/import", "/admin/policies", "/admin/audit"]);
+          assert.deepEqual(links.map((l) => l.href), ["/admin", "/admin/customers", "/admin/orders", "/admin/payments", "/admin/expenses", "/admin/loyalty", "/admin/import", "/admin/policies", "/admin/audit"]);
           assert.ok(links.every((l) => l.h >= 36), `${where}: touch-sized links`);
           const signOut = await rect(page, `${side} button:visible:has-text("Sign out")`);
           assert.ok(signOut.left >= 0 && signOut.right <= width && signOut.top >= bar.top, `${where}: Sign out is inside the block and the screen`);
