@@ -29,7 +29,7 @@ suite("the flexible order numbering migration can be rolled back, and the snapsh
 
   before(() => {
     older = startDatabase({ schedule: "confirmed", before: MIGRATION });
-    live = startDatabase({ schedule: "confirmed" });
+    live = startDatabase({ schedule: "confirmed", before: "20261216120000_historical_payments.sql" });
   });
   after(() => {
     older?.stop();

@@ -137,8 +137,8 @@ describe("the gateway statements are fixed, bound, and classified as writes", ()
   const names = [...gateway.matchAll(/^\s*(hist_[a-z_]+|order_origin): "(.+)",$/gm)];
   const calls = Object.fromEntries(names.map((m) => [m[1], m[2]]));
 
-  it("the twenty-one import statements exist (the nineteen of the import, the refund link and the refund recovery of PLAT-0011), each a single call of its admin function with bound parameters only", () => {
-    assert.equal(Object.keys(calls).length, 21);
+  it("the twenty-two import statements exist (the nineteen of the import, the refund link and the refund recovery of PLAT-0011, and the payments read of PLAT-0019), each a single call of its admin function with bound parameters only", () => {
+    assert.equal(Object.keys(calls).length, 22);
     for (const [name, sql] of Object.entries(calls)) {
       const fn = name === "order_origin" ? "order_origin" : name;
       assert.match(sql, new RegExp(`^select admin\\.${fn}\\(`), name);
@@ -151,7 +151,7 @@ describe("the gateway statements are fixed, bound, and classified as writes", ()
   it("every one that changes data, or that brings a staged batch up to date when read, is a WRITE call (so a failure says 'nothing was changed' only when that is true); order_origin and the reads are not", () => {
     const writes = gateway.slice(gateway.indexOf("const WRITE_CALLS"), gateway.indexOf("const KEYED_CALLS"));
     for (const name of Object.keys(calls)) {
-      const isRead = ["hist_list_batches", "hist_get_attachment", "hist_order_info", "order_origin"].includes(name);
+      const isRead = ["hist_list_batches", "hist_get_attachment", "hist_order_info", "hist_payments", "order_origin"].includes(name);
       assert.equal(writes.includes(`"${name}"`), !isRead, `${name} ${isRead ? "is a read" : "is a write"}`);
     }
     const keyed = gateway.slice(gateway.indexOf("const KEYED_CALLS"), gateway.indexOf("export const isWriteCall"));
