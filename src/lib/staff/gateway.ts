@@ -235,6 +235,11 @@ const CALLS = {
   order_cashback: "select admin.order_cashback($1::uuid) as r",
   add_order_cashback: "with c as materialized (select admin.add_order_cashback($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   void_order_cashback: "select admin.void_order_cashback($1::uuid, $2::integer, $3::text) as r",
+  // PLAT-0019: the next free official order number (read only, consumes nothing), a check of a number the staff member typed, and the priced simple order with a CHOSEN number.
+  // The chosen number travels in a transaction setting that the order insert reads (private.issue_order_ref); `from s` makes sure the setting is made before the order is created.
+  next_order_ref_preview: "select admin.next_order_ref_preview() as r",
+  check_order_ref: "select admin.check_order_ref($1::text) as r",
+  create_simple_order_priced_numbered: "with s as materialized (select set_config('m1.requested_order_ref', $11::text, true) as v), c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::jsonb, $8::bigint, $9::bigint, $10::bigint) as r from s) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -255,13 +260,13 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
-  "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility",
+  "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "create_simple_order_priced_numbered",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_order", "create_order_priced", "create_order_costed", "record_payment", "add_order_cost", "edit_order_cost", "void_order_cost", "set_order_costs_complete",
   "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "record_refund_recovery",
-  "create_simple_order", "add_order_cost_simple", "create_simple_order_priced", "add_order_cashback", "void_order_cashback",
+  "create_simple_order", "add_order_cost_simple", "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "create_simple_order_priced_numbered",
 ]);
 export const isWriteCall = (name: StaffCallName): boolean => WRITE_CALLS.has(name);
 

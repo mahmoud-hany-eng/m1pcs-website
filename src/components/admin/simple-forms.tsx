@@ -11,6 +11,7 @@ import {
   addPackageAction,
   correctPackageAction,
   addPaymentSimpleAction,
+  checkOrderNumberAction,
   createSimpleOrderAction,
   removeCashbackSimpleAction,
   removeCostSimpleAction,
@@ -27,8 +28,17 @@ import { useIdempotencyKey } from "./use-idempotency-key";
 // ---------------------------------------------------------------------------------------------------------------
 // New order: customer (chosen on the page before), type, one-line description, packages, total price. One action.
 // ---------------------------------------------------------------------------------------------------------------
-export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pricing }: { customerId: string; customerName: string; idempotencyKey: string; pricing: PricingContextView }) {
+export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pricing, suggestedOrderNumber = "" }: { customerId: string; customerName: string; idempotencyKey: string; pricing: PricingContextView; suggestedOrderNumber?: string }) {
   const [state, action, pending] = useStaffForm(createSimpleOrderAction);
+  // The order number: shown before anything is created (opening, refreshing or leaving this page uses no number), editable, resettable to the automatic number, and checked as it is typed.
+  const [orderNumber, setOrderNumber] = useState(suggestedOrderNumber);
+  const [numberProblem, setNumberProblem] = useState<string | null>(null);
+  const checkNumber = async (value: string) => {
+    const trimmed = value.trim();
+    if (trimmed === "" || trimmed === suggestedOrderNumber) return setNumberProblem(null);
+    const result = await checkOrderNumberAction(trimmed);
+    setNumberProblem(result.ok ? null : result.problem);
+  };
   const key = useIdempotencyKey(`simple-order:${customerId}`, idempotencyKey, "", state);
   const created = state.status === "success";
   // The gross price is typed here; the Pricing & Rewards section works the discount, the points, the payable amount and the deposit out from it as it is typed.
@@ -43,7 +53,42 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pric
       <fieldset disabled={created} className="contents">
         <input type="hidden" name="customer_id" value={customerId} />
         <input type="hidden" name="idempotency_key" value={key} />
+        <input type="hidden" name="suggested_order_number" value={suggestedOrderNumber} />
         <Feedback state={state} />
+        <div className="rounded-glass-sm border border-border-strong bg-white/[0.04] p-4" data-testid="order-number-block">
+          <Field id="so-number" label="Order number" hint="The next free number is filled in. Change it if this order already has a number, for example from a receipt. Nothing is used up until you save." error={numberProblem ?? errorOf(state, "order_number")}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                state={state}
+                id="so-number"
+                name="order_number"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={20}
+                className="font-display text-xl font-semibold tracking-wide"
+                value={orderNumber}
+                onChange={(e) => {
+                  setOrderNumber(e.target.value);
+                  setNumberProblem(null);
+                }}
+                onBlur={(e) => void checkNumber(e.target.value)}
+                data-testid="order-number"
+              />
+              <button
+                type="button"
+                className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-sm font-semibold"
+                onClick={() => {
+                  setOrderNumber(suggestedOrderNumber);
+                  setNumberProblem(null);
+                }}
+                disabled={orderNumber === suggestedOrderNumber}
+                data-testid="order-number-reset"
+              >
+                Reset to automatic number
+              </button>
+            </div>
+          </Field>
+        </div>
         <p className="text-sm text-text-secondary">
           Customer: <span className="font-semibold text-white">{customerName}</span>
         </p>

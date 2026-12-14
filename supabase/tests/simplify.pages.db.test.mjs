@@ -59,6 +59,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
     orderTestMark: async () => ({ available: false, marked: false }),
+    nextOrderRefPreview: async () => q(`select admin.next_order_ref_preview()::text`, who),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
     listOrdersOverview: async (o) => q(`select admin.list_orders_overview(${lit(o.search)}, ${lit(o.status)}, ${num(o.year)}, ${num(o.month)}, ${lit(o.from)}::date, ${lit(o.to)}::date, ${lit(o.sort)}, ${o.page}, ${o.pageSize})::text`, who),
     financialReportNet: async (y, m) => q(`select admin.financial_report_net(${y ?? "null"}, ${m ?? "null"})::text`, who),
@@ -100,9 +101,14 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
 
   it("the new-order form asks for the type, the description, the packages and the gross price, then the existing Pricing & Rewards (discount, points, live summary); no costs, vendor, payment, notes or dates", async () => {
     const html = await render(newPage, { searchParams: Promise.resolve({ customer: ID.custA }) });
-    const asked = names(html).filter((n) => !["customer_id", "idempotency_key"].includes(n));
-    assert.deepEqual(asked.slice(0, 4), ["order_type", "description", "packages", "total"]);
-    assert.deepEqual(asked.slice(4), ["discount_mode", "expected_net_minor", "expected_deposit_minor"], "for the owner: the discount type; the screen's own figures travel with the form; the points box opens with its switch");
+    const asked = names(html).filter((n) => !["customer_id", "idempotency_key", "suggested_order_number"].includes(n));
+    // PLAT-0019: the order number comes first, filled in with the next free number (read only: nothing is used up by showing it)
+    assert.deepEqual(asked.slice(0, 5), ["order_number", "order_type", "description", "packages", "total"]);
+    assert.match(html, /name="order_number"[^>]*value="26[0-9]{4,}"/);
+    assert.match(html, /name="suggested_order_number"[^>]*value="26[0-9]{4,}"/);
+    assert.ok(tag(html, "order-number-block"));
+    assert.match(text(html), /Reset to automatic number/);
+    assert.deepEqual(asked.slice(5), ["discount_mode", "expected_net_minor", "expected_deposit_minor"], "for the owner: the discount type; the screen's own figures travel with the form; the points box opens with its switch");
     assert.ok(tag(html, "simple-order-form"));
     const t = text(html);
     assert.match(t, /Gross selling price \(QAR\)/);

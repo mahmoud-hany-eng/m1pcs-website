@@ -226,8 +226,11 @@ select jsonb_build_object('msg', (select msg from zz_res), 'preview', :'pv'::jso
 
   it("the sequence grows past 999 (orders) and past 99999 (customers) without truncation or collision, and the counter is never reset", () => {
     const y = Y();
-    db.commit(`update private.reference_counters set last_value = 998 where kind = 'O' and scope = '${y}';`);
+    // (PLAT-0019: the order counter is a cursor over numbers that are actually used, so the test puts a real order at 261998 and the cursor on it)
     const c = newCustomer(3);
+    const seed = h.make(ONE(89_000), c);
+    db.commit(`${AS.superuser}select private.set_write_ctx(true); update public.orders set legacy_ref = order_ref, order_ref = '${y}1998' where id = '${seed}';
+      select set_config('m1.order_cursor', 'on', true); update private.reference_counters set last_value = 998 where kind = 'O' and scope = '${y}';`);
     const x = orderRef(h.make(ONE(90_000), c)), z = orderRef(h.make(ONE(91_000), c));
     assert.equal([x, z].join(","), `${y}1999,${y}11000`);
     db.commit(`update private.reference_counters set last_value = 99998 where kind = 'C' and scope = '${y}';`);

@@ -22,10 +22,13 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
   if (isUuid(customerId)) {
     let customer;
     let pricing;
+    let suggested = "";
     try {
       customer = await api.getCustomer(customerId);
       // The pricing section needs this customer's points, the point value, the deposit schedule and what this staff member may do (the discount is locked for anyone but the owner).
       pricing = await api.orderPricingContext(customerId);
+      // Read only: showing the next number uses none. If it cannot be read the field starts empty and the database still picks the next free number when the order is saved.
+      suggested = await Promise.resolve().then(() => api.nextOrderRefPreview()).then((r) => r.order_ref, () => "");
     } catch (error) {
       if (error instanceof StaffOperationError) return <AdminMissing active="orders" email={staff.email} can={can} />;
       if (error instanceof StaffUnavailableError) {
@@ -41,7 +44,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
       <AdminShell {...shell} title="New order" description="Order details and the selling price. Costs and payments are added afterwards, on the order.">
         <Section title="Order details" aside={<Link href="/admin/orders/new" className="text-sm font-semibold text-accent hover:underline">Change customer</Link>}>
           {/* keyed by the customer: a different customer is a different form */}
-          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} />
+          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} suggestedOrderNumber={suggested} />
         </Section>
       </AdminShell>
     );

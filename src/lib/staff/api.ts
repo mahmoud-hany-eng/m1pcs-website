@@ -229,6 +229,18 @@ export function staffApi(staff: VerifiedStaff) {
       return { id: value, replayed };
     },
     // The same simplified order with its pricing (PLAT-0014): the discount (owner only, with a reason), the points, and the figures the screen showed.
+    // PLAT-0019: the next free official order number (consumes nothing) and a check of a typed one; the order itself with a chosen number.
+    nextOrderRefPreview: () => call<{ order_ref: string; year: number }>("next_order_ref_preview", []),
+    checkOrderRef: (ref: string) => call<{ ok: boolean; order_ref: string; problem: string | null }>("check_order_ref", [ref]),
+    createSimpleOrderPricedNumbered: async (
+      customerId: string, orderType: string, description: string, packages: number, grossMinor: number, idempotencyKey: string,
+      discount: DiscountParam | null, redeemPoints: number, expectedNetMinor: number, expectedDepositMinor: number, orderRef: string,
+    ): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "create_simple_order_priced_numbered", [
+        customerId, orderType, description, packages, grossMinor, idempotencyKey, discount ? JSON.stringify(discount) : null, redeemPoints, expectedNetMinor, expectedDepositMinor, orderRef,
+      ]);
+      return { id: value, replayed };
+    },
     createSimpleOrderPriced: async (
       customerId: string, orderType: string, description: string, packages: number, grossMinor: number, idempotencyKey: string,
       discount: DiscountParam | null, redeemPoints: number, expectedNetMinor: number, expectedDepositMinor: number,

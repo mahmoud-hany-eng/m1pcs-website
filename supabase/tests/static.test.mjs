@@ -96,6 +96,8 @@ describe("migrations are well formed", () => {
       "20261212120000_customer_unification_and_receipts.sql: public.customer_accounts",
       // PLAT-0017 fix: reversing a merge removes a claim-based link to the restored profile (never the customer's own self-signup link)
       "20261213120000_fix_merge_reversal.sql: public.customer_accounts",
+      // PLAT-0019: once an order holds a number the owner was holding, that number's reservation is consumed
+      "20261215120000_flexible_order_numbering.sql: private.order_ref_reservations",
     ]);
   });
 

@@ -431,3 +431,11 @@ unlinked self-signup link with its original date from the audit log). Take a fre
 Replaces ONE function (`private.transition_block_reason`): the check that refused a move to Deposit confirmed (or later) while the recorded payments were below the recommended deposit is removed. Nothing else
 changes in the database (payments, balances, statuses, permissions, the other transition rules and the optional "paid in full before ..." rule are untouched). The website wording becomes "Recommended deposit".
 Snapshot first: `flexible_deposit_backup.sql` (backup_v7). Rollback: `flexible_deposit_rollback.sql` (restores the earlier function from the copy the migration kept in `private.release_function_backups`).
+
+## PLAT-0019 flexible official order numbering (migration 20261215120000_flexible_order_numbering.sql)
+
+Official ORDER numbers only (customer, quotation, receipt, refund and historical H- numbers are untouched). The counter becomes a per-year cursor; the suggestion is the first free number after the highest used or
+reserved number at or below it; a deleted unissued or test order's number is free again, an issued one stays reserved; a chosen number is validated in the database. Additive: two tables
+(`order_ref_reservations`, `order_ref_ledger`), two triggers, new functions; no order, payment, report or customer row is changed (the nine owner-held numbers are reserved, 261008 is a gap that is never filled).
+Release order: `flexible_order_numbering_backup.sql` (backup_v8) -> the migration -> verify -> `order_reference_reconciliation.sql` (idempotent; renumbers the eight confirmed imported orders by internal id and refuses
+if any financial figure or monthly report would change) -> verify. Rollback: `flexible_order_numbering_rollback.sql` (restores the earlier functions, drops the new objects, keeps the counter at or past every issued number).

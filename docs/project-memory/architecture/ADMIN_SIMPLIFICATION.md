@@ -70,3 +70,11 @@ A reversal returns only the moved orders, refunds, quotations and points to the 
 reference, language) or the self-signup link, and it never restores a claim-based link: any claim link the account holds to the restored profile is removed, so access to the returned orders, payments and
 receipts ends at once. The merge button is offered only on the profile the customer created (the destination). Migration `20261213120000_fix_merge_reversal.sql`; rollback and an optional hosted-DEV repair
 are in `supabase/release/`.
+
+### PLAT-0019: flexible official order numbering
+
+The official order number (YY + 1 + at least three digits) is no longer strictly increasing. Per Qatar year a cursor records the last number picked or issued; the next suggested number is the first free number after the highest
+used or reserved number at or below it. Free means: no order holds it (as its number or its earlier historical reference), it is not reserved (the owner's nine, and the gap 261008), and it was not issued to a genuine order
+that was later deleted. An order counts as issued once it leaves pending or awaiting-deposit, receives money, gets a receipt file or is an imported sale; a deleted test-designated order's number is freed. The Create Order page
+shows the next number (read only; nothing is used until the order is saved), lets the owner edit it or reset it, and the database validates a chosen number again under a per-year lock. The numbering never reads a date used
+for reporting: completed sales are attributed to the fulfilment date (order completion) and cash to the payment date, so an order's number can be lower or higher than its neighbours' without affecting any period.

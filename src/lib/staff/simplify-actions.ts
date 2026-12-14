@@ -9,6 +9,7 @@ import "server-only";
 import { revalidatePath } from "next/cache";
 import { requireStaff, type StaffContext } from "./session";
 import { echoValues, type StaffFormState } from "./form-state";
+import { StaffOperationError } from "./gateway";
 import { DENIED, failureState } from "./outcomes";
 import { isUuid, parseEntryId, parseExpectedPaid, parseExpectedVersion, parseIdempotencyKey, parsePricing, STALE_FORM_MESSAGE } from "./validation";
 import { LEDGER_PURPOSE, entryType, parseCashback, parsePackageUpdate, parseSimpleCost, parseSimpleOrder, parseSimplePayment } from "./simplify";
@@ -35,8 +36,30 @@ const refreshOrder = (orderId: string) => {
   revalidatePath("/admin");
 };
 
+/** A number the staff member typed: the year, a 1 and at least three digits (the database checks the year, use and reservation again). */
+const ORDER_NUMBER = /^[0-9]{2}1[0-9]{3,}$/;
+const ORDER_NUMBER_HINT = "An order number is the year, a 1 and at least three digits, for example 261020.";
+/** What the database says about a number that cannot be used (its own words, shown under the Order number field instead of as a general error). */
+const ORDER_NUMBER_MESSAGE = /^(The order number|The year in this order number|An order number is|Enter an order number)/;
+
+/** Read only: is this number free? Consumes nothing. Used while the person is typing. */
+export async function checkOrderNumberAction(reference: string): Promise<{ ok: boolean; problem: string | null }> {
+  try {
+    const ctx = await requireStaff("/admin/orders/new");
+    if (!ctx.can("orders.create")) return { ok: false, problem: DENIED };
+    const value = String(reference ?? "").trim().slice(0, 20);
+    if (value === "") return { ok: true, problem: null };
+    if (!ORDER_NUMBER.test(value)) return { ok: false, problem: ORDER_NUMBER_HINT };
+    const result = await ctx.api.checkOrderRef(value);
+    return { ok: result.ok, problem: result.problem };
+  } catch {
+    // The check is advice: the database checks the number again when the order is saved.
+    return { ok: true, problem: null };
+  }
+}
+
 export async function createSimpleOrderAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
-  return run("/admin/orders/new", "orders.create", formData, async ({ api }) => {
+  return run("/admin/orders/new", "orders.create", formData, async ({ api }): Promise<StaffFormState> => {
     const customerId = field(formData, "customer_id");
     if (!isUuid(customerId)) return { status: "error", fieldErrors: { customer_id: "Choose the customer first." } };
     const parsed = parseSimpleOrder(formData, customerId);
@@ -51,10 +74,28 @@ export async function createSimpleOrderAction(_previous: StaffFormState, formDat
     // The discount (owner only, with its reason) and the points are applied by the database in the same transaction as the order, together or not at all. The deposit is worked
     // out on the GROSS price. The order is refused if the payable amount or the deposit the person saw is not what the database now works out. A repeat with the same key (a double
     // click, a retry after a timeout) returns the order that was already created and spends the points once.
-    const { id, replayed } = await api.createSimpleOrderPriced(
-      customerId, parsed.value.orderType, parsed.value.description, parsed.value.packages, parsed.value.totalMinor, key,
-      pricing.value.discount, pricing.value.redeemPoints, pricing.value.expectedNetMinor, pricing.value.expectedDepositMinor,
-    );
+    // The order number: left as suggested (or empty) means "the next free number, chosen when the order is saved"; a different one is a chosen number, checked by the database again.
+    const typed = field(formData, "order_number");
+    const suggested = field(formData, "suggested_order_number");
+    const chosen = typed !== "" && typed !== suggested ? typed : null;
+    if (chosen !== null && !ORDER_NUMBER.test(chosen)) return { status: "error", fieldErrors: { order_number: ORDER_NUMBER_HINT } };
+    let created: { id: string; replayed: boolean };
+    try {
+      created = chosen
+        ? await api.createSimpleOrderPricedNumbered(
+            customerId, parsed.value.orderType, parsed.value.description, parsed.value.packages, parsed.value.totalMinor, key,
+            pricing.value.discount, pricing.value.redeemPoints, pricing.value.expectedNetMinor, pricing.value.expectedDepositMinor, chosen,
+          )
+        : await api.createSimpleOrderPriced(
+            customerId, parsed.value.orderType, parsed.value.description, parsed.value.packages, parsed.value.totalMinor, key,
+            pricing.value.discount, pricing.value.redeemPoints, pricing.value.expectedNetMinor, pricing.value.expectedDepositMinor,
+          );
+    } catch (error) {
+      // A number that is taken, reserved or invalid is shown under the field. Nothing was created and no number was used up; the person picks another and saves again.
+      if (error instanceof StaffOperationError && ORDER_NUMBER_MESSAGE.test(error.message)) return { status: "error", fieldErrors: { order_number: error.message } };
+      throw error;
+    }
+    const { id, replayed } = created;
     revalidatePath("/admin/orders");
     revalidatePath("/admin");
     return { status: "success", message: replayed ? "This order was already created, so nothing was added again." : "The order was created.", href: `/admin/orders/${id}` };
