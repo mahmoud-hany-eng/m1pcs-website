@@ -27,7 +27,7 @@ export interface CookieOptionsLike {
 
 export const MAX_SESSION_COOKIE_SECONDS = 30 * 24 * 60 * 60;
 
-export function hardenCookieOptions(options: CookieOptionsLike | undefined, secure: boolean): CookieOptionsLike {
+export function hardenCookieOptions(options: CookieOptionsLike | undefined, secure: boolean, capSeconds: number = MAX_SESSION_COOKIE_SECONDS): CookieOptionsLike {
   const incoming = options ?? {};
   const deleting = incoming.maxAge === 0 || (incoming.expires instanceof Date && incoming.expires.getTime() <= 0);
   const hardened: CookieOptionsLike = {
@@ -43,7 +43,7 @@ export function hardenCookieOptions(options: CookieOptionsLike | undefined, secu
     hardened.maxAge = 0;
   } else {
     const wanted = typeof incoming.maxAge === "number" && incoming.maxAge > 0 ? incoming.maxAge : MAX_SESSION_COOKIE_SECONDS;
-    hardened.maxAge = Math.min(wanted, MAX_SESSION_COOKIE_SECONDS);
+    hardened.maxAge = Math.min(wanted, MAX_SESSION_COOKIE_SECONDS, Math.max(1, capSeconds));
   }
   return hardened;
 }

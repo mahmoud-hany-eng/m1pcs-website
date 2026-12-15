@@ -16,6 +16,7 @@ import { classifyAuthError } from "@/lib/accounts/shared/auth-errors";
 import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { hardenCookieOptions, isSecureRequest } from "@/lib/accounts/shared/cookies";
 import { signInUrl } from "@/lib/accounts/shared/redirect";
+import { isSecondStepEnforced, SESSION_DEADLINE_COOKIE, sessionCookieCapSeconds } from "@/lib/accounts/shared/second-step";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { staffAdminGate } from "@/lib/staff/flag";
 
@@ -45,7 +46,7 @@ export async function middleware(request: NextRequest) {
         for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
         response = NextResponse.next({ request });
         for (const { name, value, options } of cookiesToSet) {
-          response.cookies.set(name, value, hardenCookieOptions(options, secure) as Parameters<typeof response.cookies.set>[2]);
+          response.cookies.set(name, value, hardenCookieOptions(options, secure, sessionCookieCapSeconds(request.cookies.get(SESSION_DEADLINE_COOKIE)?.value, isSecondStepEnforced(process.env), Date.now())) as Parameters<typeof response.cookies.set>[2]);
         }
         for (const [key, headerValue] of Object.entries(cacheHeaders)) response.headers.set(key, headerValue);
         response.headers.set("X-Robots-Tag", "noindex, nofollow");

@@ -13,13 +13,18 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // The database check on customers.phone.
 const PHONE_RE = /^\+?[0-9 ()-]{6,24}$/;
 
-export const PASSWORD_MIN_LENGTH = 12;
+/** The shortest password a CUSTOMER may choose. Longer and unique is better, and the forms say so. */
+export const PASSWORD_MIN_LENGTH = 8;
+/** The shortest password for staff and the owner. The auth service has ONE project-wide minimum, so this stricter rule is enforced by the application on every password-changing route it controls (see AUTH_SESSION_SECURITY.md for the limit). */
+export const STAFF_PASSWORD_MIN_LENGTH = 12;
 // The password hashing used by the auth service ignores everything past 72 bytes, so a longer password is refused.
 export const PASSWORD_MAX_BYTES = 72;
 
 // A local screen for the most common passwords (SEC-0001). The password never leaves the server for this check. It is not a substitute for the auth
 // service's own compromised-password protection (a paid-plan setting); it only refuses the passwords that every guessing attack tries first.
 const COMMON_PASSWORDS = new Set([
+  "password", "password1", "password12", "password123", "12345678", "123456789", "1234567890", "qwertyui", "qwerty123", "qwertyuiop", "iloveyou", "iloveyou1", "letmein1", "letmein12", "welcome1", "welcome12",
+  "abcd1234", "abc12345", "11111111", "00000000", "admin123", "monepcs1", "monepcs12", "m1gaming", "gaming123", "passw0rd", "p@ssw0rd", "p@ssword", "football", "baseball",
   "password1234", "password12345", "123456789012", "1234567890123", "qwertyuiop12", "qwerty123456", "iloveyou1234", "administrator", "letmein123456",
   "welcome12345", "monepcs12345", "m1gamingpcs1", "m1gamingpcs12", "gamingpcs1234", "passw0rd1234", "p@ssw0rd1234", "abcdefghijkl", "abc123456789",
 ]);
@@ -72,11 +77,11 @@ export function parseEmailOnly(formData: FormData): Parsed<{ email: string }> {
 }
 
 /** The new password on the reset page: the same rules as sign-up, typed twice. */
-export function parseNewPassword(formData: FormData): Parsed<{ password: string }> {
+export function parseNewPassword(formData: FormData, minLength: number = PASSWORD_MIN_LENGTH): Parsed<{ password: string }> {
   const errors: FieldErrors = {};
   const password = text(formData, "password");
   const confirm = text(formData, "confirm");
-  if (password.length < PASSWORD_MIN_LENGTH) errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
+  if (password.length < minLength) errors.password = `Use at least ${minLength} characters.`;
   else if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) errors.password = "That password is too long.";
   else if (isWeakPassword(password)) errors.password = "That password is too easy to guess. Choose a longer, less common one.";
   if (!errors.password && password !== confirm) errors.confirm = "The two passwords are not the same.";

@@ -14,6 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import type { Database } from "@/lib/platform/supabase-database";
 import { hardenCookieOptions, isSecureRequest } from "../shared/cookies";
+import { isSecondStepEnforced, SESSION_DEADLINE_COOKIE, sessionCookieCapSeconds } from "../shared/second-step";
 
 export type AppSupabaseClient = SupabaseClient<Database>;
 
@@ -25,13 +26,15 @@ export async function createSupabaseServerClient(): Promise<AppSupabaseClient | 
   if (!config.ok) return null;
   const cookieStore = await cookies();
   const secure = isSecureRequest(await headers());
+  // The session cookies never outlive the authorized session: the server-written deadline (or, before the second step is done, an hour). The database decides access; this only stops the cookies lingering.
+  const cap = () => sessionCookieCapSeconds(cookieStore.get(SESSION_DEADLINE_COOKIE)?.value, isSecondStepEnforced(process.env), Date.now());
   return createServerClient<Database>(config.config.url, config.config.anonKey, {
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll(cookiesToSet) {
         try {
           for (const { name, value, options } of cookiesToSet) {
-            cookieStore.set(name, value, hardenCookieOptions(options, secure) as CookieWrite);
+            cookieStore.set(name, value, hardenCookieOptions(options, secure, cap()) as CookieWrite);
           }
         } catch {
           // A Server Component cannot write cookies. That is expected: the middleware refreshes the session and

@@ -68,6 +68,10 @@ export function signInNotice(reason: unknown): string | null {
       return "That reset link has been used or has expired. Request a new one.";
     case "confirmed":
       return "Your email is confirmed. You can sign in.";
+    case "password_required":
+      return "Please sign in with your email address and password.";
+    case "password_changed":
+      return "Your password was changed. Sign in with your new password.";
     default:
       return null;
   }

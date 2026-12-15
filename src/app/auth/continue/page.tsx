@@ -5,6 +5,8 @@ import { getSession } from "@/lib/accounts/server/session";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
 import { continueUrl } from "@/lib/accounts/shared/post-auth";
 import { signInUrl } from "@/lib/accounts/shared/redirect";
+import { isSecondStepEnforced } from "@/lib/accounts/shared/second-step";
+import { getAuthStatus } from "@/lib/accounts/server/second-step";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
@@ -22,6 +24,13 @@ export default async function ContinuePage({ searchParams }: { searchParams: Sea
 
   if (session.state === "signed_in") {
     const route = await resolveAfterSignIn(next);
+    if (route.kind === "go" && !route.to.startsWith("/admin") && isSecondStepEnforced(process.env)) {
+      // A customer: the account opens only after the second step (a link from an email or a recovery link never had the password step, and starts again).
+      const status = await getAuthStatus(session.supabase);
+      if (!status) redirect(signInUrl("expired", next));
+      if (!status.password_authenticated) redirect(signInUrl("password_required", next));
+      if (!status.verified) redirect("/auth/verify");
+    }
     if (route.kind === "go") redirect(route.to);
     if (route.kind === "sign_in") redirect(signInUrl(route.reason, next));
   }

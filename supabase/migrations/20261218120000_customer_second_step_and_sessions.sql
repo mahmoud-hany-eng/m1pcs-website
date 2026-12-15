@@ -472,6 +472,9 @@ begin
   return jsonb_build_object('verified', found, 'method', p.method, 'remember', p.remember, 'expires_at', p.expires_at,
     'password_authenticated', private.jwt_has_amr('password'),
     'authenticator_enabled', exists (select 1 from auth.mfa_factors f where f.user_id = uid and f.factor_type = 'totp' and f.status = 'verified'),
+    'code_sent_at', (select max(a.at) from private.auth_attempts a where a.session_id = private.auth_session_id() and a.kind = 'code_issue'),
+    'code_live', exists (select 1 from private.login_challenges c where c.session_id = private.auth_session_id() and c.user_id = uid and c.consumed_at is null and c.superseded_at is null
+                           and c.expires_at > now() and c.attempts < 5),
     'enforced', private.second_step_enforced());
 end;
 $$;

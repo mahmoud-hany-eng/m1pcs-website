@@ -7,12 +7,13 @@ export type FormState =
   // `then` names one of a fixed set of destinations (never an address, and never taken from the form).
   | { status: "success"; message: string; then?: AfterSuccess };
 
-export type AfterSuccess = "account" | "welcome" | "linked";
+export type AfterSuccess = "account" | "welcome" | "linked" | "sign_in";
 
 /** The only places a form may send someone after it succeeds. */
 export const AFTER_SUCCESS_PATH: Record<AfterSuccess, string> = {
   // The sign-in router decides: a staff member goes to the dashboard, a customer to their account (see post-auth.ts).
   account: "/auth/continue",
+  sign_in: "/auth/sign-in?reason=password_changed",
   welcome: "/account?welcome=1",
   linked: "/account?linked=1",
 };

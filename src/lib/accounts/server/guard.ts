@@ -10,6 +10,8 @@ import { customerAccountsGate } from "../shared/flag";
 import type { AppSupabaseClient } from "./client";
 import { loadCustomers } from "./data";
 import { getSession, type SessionUser } from "./session";
+import { isSecondStepEnforced } from "../shared/second-step";
+import { getAuthStatus } from "./second-step";
 
 /** With the feature flag off (or blocked in production) the account area does not exist: 404. */
 export function assertAccountsEnabled(): void {
@@ -33,8 +35,16 @@ export async function requireSignedIn(nextPath: string): Promise<SignedIn> {
   assertAccountsEnabled();
   const session = await getSession();
   switch (session.state) {
-    case "signed_in":
+    case "signed_in": {
+      // PLAT-0021: a password alone does not open the account. (The database refuses the data too; this sends the person to the right screen.)
+      if (isSecondStepEnforced(process.env)) {
+        const status = await getAuthStatus(session.supabase);
+        if (!status) return redirect(signInUrl("expired", nextPath));
+        if (!status.password_authenticated) return redirect(signInUrl("password_required", nextPath));
+        if (!status.verified) return redirect("/auth/verify");
+      }
       return { user: session.user, supabase: session.supabase };
+    }
     case "signed_out":
       return redirect(signInUrl("required", nextPath));
     case "expired":

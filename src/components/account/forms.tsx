@@ -86,6 +86,13 @@ export function SignInForm({ next }: { next: string }) {
         <TextInput id="signin-password" name="password" type="password" autoComplete="current-password" required aria-invalid={Boolean(errorOf(state, "password"))} aria-describedby="signin-password-error" />
         <FieldError id="signin-password-error" message={errorOf(state, "password")} />
       </FieldWrapper>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="signin-remember" className="flex min-h-[2.75rem] items-center gap-3 text-sm text-text-secondary">
+          <input id="signin-remember" name="remember" type="checkbox" className="h-5 w-5 accent-[#dc2626]" />
+          <span>Remember me</span>
+        </label>
+        <p className="text-xs text-text-muted">Stay signed in for 30 days instead of 7. Only use this on your own personal device.</p>
+      </div>
       <Submit pending={pending} pendingLabel="Logging in…">
         Log in
       </Submit>
@@ -117,7 +124,7 @@ export function ResetPasswordForm() {
   return (
     <form action={action} className="flex flex-col gap-4" noValidate>
       <Feedback state={state} />
-      <FieldWrapper label="New password" htmlFor="reset-password" required hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}>
+      <FieldWrapper label="New password" htmlFor="reset-password" required hint={`At least ${PASSWORD_MIN_LENGTH} characters. A longer, unique password is safer.`}>
         <TextInput id="reset-password" name="password" type="password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} required aria-invalid={Boolean(errorOf(state, "password"))} aria-describedby="reset-password-error" />
         <FieldError id="reset-password-error" message={errorOf(state, "password")} />
       </FieldWrapper>
@@ -143,7 +150,7 @@ export function SignUpForm() {
         <TextInput id="signup-email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" inputMode="email" required aria-invalid={Boolean(errorOf(state, "email"))} aria-describedby="signup-email-error" />
         <FieldError id="signup-email-error" message={errorOf(state, "email")} />
       </FieldWrapper>
-      <FieldWrapper label="Password" htmlFor="signup-password" required hint={`At least ${PASSWORD_MIN_LENGTH} characters.`}>
+      <FieldWrapper label="Password" htmlFor="signup-password" required hint={`At least ${PASSWORD_MIN_LENGTH} characters. A longer, unique password is safer.`}>
         <TextInput id="signup-password" name="password" type="password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} required aria-invalid={Boolean(errorOf(state, "password"))} aria-describedby="signup-password-error" />
         <FieldError id="signup-password-error" message={errorOf(state, "password")} />
       </FieldWrapper>

@@ -9,22 +9,28 @@
  *
  * Server Actions are POST only and Next.js checks the request origin against the host, which is the CSRF defence.
  */
-import { headers } from "next/headers";
+import type { FormState } from "../shared/form-state";
+import type { SecurityState } from "../shared/security-state";
+import { headers, cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import {
-  authFailureMessage,
-  classifyAuthError,
-  type AuthFailure,
-} from "../shared/auth-errors";
+import { authFailureMessage, classifyAuthError, type AuthFailure } from "../shared/auth-errors";
 import { CLAIM_FAILED_MESSAGE, normalizeClaimCode } from "../shared/claim-code";
 import { customerAccountsGate } from "../shared/flag";
-import type { FormState } from "../shared/form-state";
 import { continueUrl } from "../shared/post-auth";
 import { safeNextPath } from "../shared/redirect";
 import { confirmUrl, resolveSiteOrigin } from "../shared/site-url";
-import { parseEmailOnly, parseNewPassword, parseProfile, parseSignIn, parseSignUp } from "../shared/validation";
-import { createSupabaseServerClient } from "./client";
-import { requireCustomerContext, requireLinkedCustomer } from "./guard";
+import { parseEmailOnly, parseNewPassword, parseProfile, parseSignIn, parseSignUp, STAFF_PASSWORD_MIN_LENGTH } from "../shared/validation";
+import { createSupabaseServerClient, type AppSupabaseClient } from "./client";
+import { requireCustomerContext, requireLinkedCustomer, requireSignedIn } from "./guard";
+import { isSecondStepEnforced, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE, CODE_MESSAGES, normalizeCode } from "../shared/second-step";
+import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth, siteOrigin } from "./second-step";
+import { getStaffState } from "@/lib/staff/session";
+import { AuthLimitError, authCall } from "@/lib/staff/gateway";
+import { createServerClient } from "@supabase/ssr";
+import { revalidatePath } from "next/cache";
+import { readSupabasePublicConfig } from "@/lib/platform/env";
+import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
+import { sendSecurityEmail } from "./mailer";
 
 function assertEnabled(): void {
   if (!customerAccountsGate(process.env).enabled) notFound();
@@ -89,6 +95,21 @@ export async function signInAction(_previous: FormState, formData: FormData): Pr
     if (failure === "unknown") logFailure("sign-in", error);
     return failureState(["invalid_credentials", "email_not_confirmed", "rate_limited", "unavailable"].includes(failure) ? failure : "unknown");
   }
+  // PLAT-0021: a customer's password is only the first step. Staff keep their own second step (the authenticator, on /admin/mfa) and are routed exactly as before.
+  if (isSecondStepEnforced(process.env)) {
+    const remember = formData.get("remember") === "on";
+    await setPendingRemember(remember);
+    const staff = await getStaffState();
+    if (staff.state === "not_staff" || staff.state === "disabled") {
+      const status = await getAuthStatus(supabase);
+      if (status?.authenticator_enabled) redirect("/auth/verify");
+      // No authenticator: the e-mail code is sent now, only after the password was right. If it cannot be sent, nothing was granted and the screen offers to try again.
+      const sent = await issueAndEmailCode(supabase, remember);
+      if (!sent.ok && sent.reason === "refused") redirect("/auth/sign-in?reason=required");
+      if (sent.ok) redirect("/auth/verify/email");
+      redirect("/auth/verify");
+    }
+  }
   // One router for every kind of person: it asks the server whether this verified session belongs to active staff (-> the second step, then
   // /admin) or to a customer (-> /account). The form never says which, and the same wrong-password message is shown for every account.
   redirect(continueUrl(next));
@@ -143,18 +164,29 @@ export async function requestPasswordResetAction(_previous: FormState, formData:
  */
 export async function updatePasswordAction(_previous: FormState, formData: FormData): Promise<FormState> {
   assertEnabled();
-  const parsed = parseNewPassword(formData);
-  if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return failureState("unavailable");
   const { data: current } = await supabase.auth.getUser();
   if (!current.user) return failureState("session_expired");
+  // Staff and the owner keep the stricter minimum on this route. (The auth service itself has one project-wide minimum; see AUTH_SESSION_SECURITY.md.) If the staff check cannot be made, the stricter rule applies.
+  const staff = await getStaffState();
+  const parsed = parseNewPassword(formData, staff.state === "not_staff" || staff.state === "disabled" ? undefined : STAFF_PASSWORD_MIN_LENGTH);
+  if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
 
   const { error } = await supabase.auth.updateUser({ password: parsed.value.password });
   if (error) {
     const failure = classifyAuthError(error);
     if (failure === "unknown") logFailure("update password", error);
     return failureState(["weak_password", "same_password", "session_expired", "rate_limited", "unavailable"].includes(failure) ? failure : "unknown");
+  }
+  if (isSecondStepEnforced(process.env)) {
+    // A recovery session is for choosing a password only. Every sign-in of the account ends (this one too), and the customer signs in again with the password and the second step.
+    const all = await supabase.auth.signOut({ scope: "global" });
+    if (all.error) logFailure("end all sessions", all.error);
+    const store = await cookies();
+    store.delete(SESSION_DEADLINE_COOKIE);
+    store.delete(PENDING_REMEMBER_COOKIE);
+    return { status: "success", message: "Your password has been changed. Please sign in again with your new password.", then: "sign_in" };
   }
   const others = await supabase.auth.signOut({ scope: "others" });
   if (others.error) logFailure("end other sessions", others.error);
@@ -168,6 +200,9 @@ export async function signOutAction(): Promise<void> {
     const { error } = await supabase.auth.signOut();
     if (error) logFailure("sign-out", error);
   }
+  const store = await cookies();
+  store.delete(SESSION_DEADLINE_COOKIE);
+  store.delete(PENDING_REMEMBER_COOKIE);
   redirect("/auth/sign-in?reason=signed_out");
 }
 
@@ -245,4 +280,227 @@ export async function claimAction(_previous: FormState, formData: FormData): Pro
   // One failure path and one sentence: an unexpected error looks the same as a wrong code.
   if (error || !data) return { status: "error", message: CLAIM_FAILED_MESSAGE };
   return { status: "success", message: "Your earlier orders are now linked. Taking you to your account…", then: "linked" };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The customer second step and the Security page (PLAT-0021)
+// ---------------------------------------------------------------------------------------------------------------
+
+function assertOn(): void {
+  if (!customerAccountsGate(process.env).enabled || !isSecondStepEnforced(process.env)) notFound();
+}
+
+/** The signed-in, password-authenticated session that has not finished the second step; anything else leaves the page. */
+async function pendingSession() {
+  assertOn();
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) redirect("/auth/sign-in");
+  const status = await getAuthStatus(supabase);
+  if (!status) redirect("/auth/sign-in?reason=required");
+  if (!status.password_authenticated) redirect("/auth/sign-in?reason=password_required");
+  if (status.verified) redirect("/auth/continue");
+  return { supabase, status };
+}
+
+/** "Send me a code" and "Send a new code": the only place the e-mail is sent besides the sign-in itself. */
+export async function sendEmailCodeAction(_previous: FormState, _formData: FormData): Promise<FormState> {
+  assertEnabled();
+  void _formData;
+  const { supabase } = await pendingSession();
+  const sent = await issueAndEmailCode(supabase, await readPendingRemember());
+  if (!sent.ok) {
+    if (sent.reason === "refused") redirect("/auth/sign-in?reason=required");
+    return { status: "error", message: sent.reason === "cooldown" ? CODE_MESSAGES.cooldown : sent.reason === "limit" ? CODE_MESSAGES.limit : sent.reason === "delivery" ? CODE_MESSAGES.delivery_failed : sent.message };
+  }
+  redirect("/auth/verify/email");
+}
+
+export async function verifyEmailCodeAction(_previous: FormState, formData: FormData): Promise<FormState> {
+  assertEnabled();
+  const { supabase } = await pendingSession();
+  const code = normalizeCode(formData.get("code"));
+  if (!code) return { status: "error", fieldErrors: { code: CODE_MESSAGES.format } };
+  const { data, error } = await supabase.rpc("verify_login_code", { p_code: code });
+  if (error) {
+    // 42501: the token is not a password sign-in (or the session is gone): start again
+    if (error.code === "42501") redirect("/auth/sign-in?reason=required");
+    return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
+  }
+  const result = data as { ok: boolean; reason?: "invalid" | "expired" | "locked"; expires_at?: string; already?: boolean };
+  if (!result.ok) return { status: "error", fieldErrors: { code: CODE_MESSAGES[result.reason ?? "invalid"] } };
+  const status = await getAuthStatus(supabase);
+  if (status?.expires_at) await finishSecondStep(supabase, status.expires_at);
+  redirect("/auth/continue");
+}
+
+export async function verifyAuthenticatorAction(_previous: FormState, formData: FormData): Promise<FormState> {
+  assertEnabled();
+  const { supabase, status } = await pendingSession();
+  if (!status.authenticator_enabled) redirect("/auth/verify");
+  const code = normalizeCode(formData.get("code"));
+  if (!code) return { status: "error", fieldErrors: { code: CODE_MESSAGES.format } };
+  const auth = await readVerifiedAuth(supabase);
+  if (!auth) redirect("/auth/sign-in?reason=required");
+  const ip = await clientAddressHash();
+  try {
+    await authCall(auth, "check_totp_allowed", [ip]);
+  } catch (error) {
+    if (error instanceof AuthLimitError) return { status: "error", message: CODE_MESSAGES.totp_limit };
+    return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
+  }
+  const { data: factors } = await supabase.auth.mfa.listFactors();
+  const factor = factors?.totp?.find((f) => f.status === "verified");
+  if (!factor) redirect("/auth/verify");
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+  if (error) {
+    await authCall(auth, "record_totp_failure", [ip]).catch(() => undefined);
+    return { status: "error", fieldErrors: { code: CODE_MESSAGES.totp_invalid } };
+  }
+  // The auth service has verified the authenticator for this very session (the token is now aal2). The database checks that itself before recording the authorization.
+  const { data, error: completeError } = await supabase.rpc("complete_totp_login", { p_remember: await readPendingRemember() });
+  if (completeError) return { status: "error", message: "We could not finish signing you in. Nothing was changed. Please sign in again." };
+  const expires = (data as { expires_at?: string } | null)?.expires_at;
+  if (expires) await finishSecondStep(supabase, expires);
+  redirect("/auth/continue");
+}
+
+/** "Back to sign in": ends this sign-in completely, so nothing about it can be resumed. */
+export async function cancelSecondStepAction(): Promise<void> {
+  assertEnabled();
+  const supabase = await createSupabaseServerClient();
+  if (supabase) await supabase.auth.signOut();
+  const store = await cookies();
+  store.delete(SESSION_DEADLINE_COOKIE);
+  store.delete(PENDING_REMEMBER_COOKIE);
+  redirect("/auth/sign-in");
+}
+
+
+
+const GENERIC = "We could not do that just now. Nothing was changed. Please try again.";
+
+async function verifiedContext() {
+  if (!customerAccountsGate(process.env).enabled || !isSecondStepEnforced(process.env)) notFound();
+  const { user, supabase } = await requireSignedIn("/account/security");
+  const auth = await readVerifiedAuth(supabase);
+  if (!auth) redirect("/auth/sign-in?reason=required");
+  return { user, supabase, auth };
+}
+
+async function notify(email: string | null, kind: SecurityNotice): Promise<void> {
+  if (!email) return;
+  try {
+    await sendSecurityEmail(email, securityNoticeEmail(kind, await siteOrigin()));
+  } catch {
+    // The change is already made; a notice that could not be sent is reported on the page, never hidden, but never blocks the change.
+  }
+}
+
+async function endOtherSessions(supabase: AppSupabaseClient): Promise<void> {
+  await supabase.auth.signOut({ scope: "others" });
+  await supabase.rpc("revoke_my_other_sessions");
+}
+
+/** The password typed again. It is checked by the auth service with a throwaway client (no cookies, no session kept), and the server records, in the database, that it was just checked. */
+export async function confirmPasswordAction(_previous: SecurityState, formData: FormData): Promise<SecurityState> {
+  assertEnabled();
+  const { user, auth } = await verifiedContext();
+  const password = formData.get("password");
+  if (typeof password !== "string" || password.length === 0 || password.length > 1024 || !user.email) return { status: "error", message: "Enter your password.", field: "password" };
+  const config = readSupabasePublicConfig(process.env);
+  if (!config.ok) return { status: "error", message: GENERIC };
+  // A throwaway client with no cookie jar: the password check leaves no session behind in the browser.
+  const probe = createServerClient(config.config.url, config.config.anonKey, { cookies: { getAll: () => [], setAll: () => undefined }, auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await probe.auth.signInWithPassword({ email: user.email, password });
+  if (error) return { status: "error", message: error.status === 429 ? "Too many attempts. Please wait a few minutes." : "That password is not right.", field: "password" };
+  await probe.auth.signOut({ scope: "local" });
+  try {
+    await authCall(auth, "mark_reauth");
+  } catch {
+    return { status: "error", message: GENERIC };
+  }
+  revalidatePath("/account/security");
+  return { status: "success", message: "Password confirmed. You can change your security settings for the next 10 minutes." };
+}
+
+async function freshOrMessage(auth: Awaited<ReturnType<typeof verifiedContext>>["auth"]): Promise<SecurityState | null> {
+  try {
+    if (await authCall<boolean>(auth, "reauth_fresh")) return null;
+  } catch {
+    return { status: "error", message: GENERIC };
+  }
+  return { status: "error", message: "For your security, confirm your password again first.", field: "password" };
+}
+
+/** Creates the authenticator factor (not yet active) and returns the QR code and the manual key for the person who is setting it up. */
+export async function startAuthenticatorSetupAction(_previous: SecurityState, _formData: FormData): Promise<SecurityState> {
+  assertEnabled();
+  void _formData;
+  const { supabase, auth } = await verifiedContext();
+  const stale = await freshOrMessage(auth);
+  if (stale) return stale;
+  const { data: factors } = await supabase.auth.mfa.listFactors();
+  if (factors?.totp?.some((f) => f.status === "verified")) return { status: "error", message: "An authenticator app is already set up. Remove it first to set up another." };
+  // An earlier attempt that was never finished is discarded, so abandoned setups do not pile up (an unverified factor never grants anything).
+  for (const f of factors?.all ?? []) if (f.factor_type === "totp" && f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
+  const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Authenticator ${new Date().toISOString().slice(0, 10)}`, issuer: "M1 Gaming PCs" });
+  if (error || !data) return { status: "error", message: GENERIC };
+  return { status: "enroll", factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
+}
+
+/** The first code from the app: only now is the authenticator switched on. */
+export async function confirmAuthenticatorSetupAction(_previous: SecurityState, formData: FormData): Promise<SecurityState> {
+  assertEnabled();
+  const { user, supabase, auth } = await verifiedContext();
+  const stale = await freshOrMessage(auth);
+  if (stale) return stale;
+  const code = normalizeCode(formData.get("code"));
+  const factorId = formData.get("factor_id");
+  if (!code || typeof factorId !== "string" || !/^[0-9a-f-]{36}$/i.test(factorId)) return { status: "error", message: CODE_MESSAGES.format, field: "code" };
+  try {
+    await authCall(auth, "check_totp_allowed", [null]);
+  } catch (error) {
+    return { status: "error", message: error instanceof AuthLimitError ? CODE_MESSAGES.totp_limit : GENERIC };
+  }
+  // The factor must belong to this account and still be unverified (the auth service enforces both; the list is this account's own).
+  const { data: factors } = await supabase.auth.mfa.listFactors();
+  if (!factors?.all?.some((f) => f.id === factorId && f.status === "unverified")) return { status: "error", message: GENERIC };
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
+  if (error) {
+    await authCall(auth, "record_totp_failure", [null]).catch(() => undefined);
+    return { status: "error", message: CODE_MESSAGES.totp_invalid, field: "code" };
+  }
+  await endOtherSessions(supabase);
+  await notify(user.email, "authenticator_enabled");
+  revalidatePath("/account/security");
+  return { status: "success", message: "Your authenticator app is set up. Other devices were signed out, and we emailed you a notice." };
+}
+
+/** Removing it needs the password again AND a current code from the app (the auth service allows a verified factor to be removed only from a session that used it). */
+export async function removeAuthenticatorAction(_previous: SecurityState, formData: FormData): Promise<SecurityState> {
+  assertEnabled();
+  const { user, supabase, auth } = await verifiedContext();
+  const stale = await freshOrMessage(auth);
+  if (stale) return stale;
+  const code = normalizeCode(formData.get("code"));
+  if (!code) return { status: "error", message: CODE_MESSAGES.format, field: "code" };
+  try {
+    await authCall(auth, "check_totp_allowed", [null]);
+  } catch (error) {
+    return { status: "error", message: error instanceof AuthLimitError ? CODE_MESSAGES.totp_limit : GENERIC };
+  }
+  const { data: factors } = await supabase.auth.mfa.listFactors();
+  const factor = factors?.totp?.find((f) => f.status === "verified");
+  if (!factor) return { status: "error", message: "No authenticator app is set up." };
+  const verified = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+  if (verified.error) {
+    await authCall(auth, "record_totp_failure", [null]).catch(() => undefined);
+    return { status: "error", message: CODE_MESSAGES.totp_invalid, field: "code" };
+  }
+  const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
+  if (error) return { status: "error", message: GENERIC };
+  await endOtherSessions(supabase);
+  await notify(user.email, "authenticator_removed");
+  revalidatePath("/account/security");
+  return { status: "success", message: "Your authenticator app was removed. Other devices were signed out, and we emailed you a notice." };
 }

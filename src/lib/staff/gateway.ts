@@ -249,6 +249,14 @@ const CALLS = {
   next_order_ref_preview: "select admin.next_order_ref_preview() as r",
   check_order_ref: "select admin.check_order_ref($1::text) as r",
   create_simple_order_priced_numbered: "with s as materialized (select set_config('m1.requested_order_ref', $11::text, true) as v), c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::jsonb, $8::bigint, $9::bigint, $10::bigint) as r from s) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  // Sign-in security (PLAT-0021): reachable only through authCall below, with the claims of the token the server verified.
+  auth_issue_login_code: "select admin.auth_issue_login_code($1::boolean, $2::text) as r",
+  auth_cancel_login_code: "select admin.auth_cancel_login_code($1::uuid)::text as r",
+  auth_check_totp_allowed: "select admin.auth_check_totp_allowed($1::text)::text as r",
+  auth_record_totp_failure: "select admin.auth_record_totp_failure($1::text)::text as r",
+  auth_mark_reauth: "select admin.auth_mark_reauth()::text as r",
+  auth_reauth_fresh: "select admin.auth_reauth_fresh() as r",
+  auth_staff_mfa_fresh: "select admin.my_mfa_fresh() as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -438,4 +446,75 @@ export async function closeGateway(): Promise<void> {
   const current = pool;
   pool = null;
   await current?.end().catch(() => {});
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Customer sign-in security (PLAT-0021). The same server-only connection, a SEPARATE fixed list, and the claims of the token the server itself
+// verified (the assurance level and the authentication methods as the auth service signed them), never a synthesized "aal2" and never a claim
+// taken from the browser. Only the functions that must not be callable with a customer's own token are here: issuing the e-mail code (the code
+// is returned to the server once), the attempt counting of the authenticator, the fresh-password mark and the staff authenticator freshness.
+// ---------------------------------------------------------------------------------------------------------------
+export type AuthCallName = "issue_login_code" | "cancel_login_code" | "check_totp_allowed" | "record_totp_failure" | "mark_reauth" | "reauth_fresh" | "staff_mfa_fresh";
+
+/** What the server verified about the token of this request. */
+export interface VerifiedAuthSession {
+  userId: string;
+  sessionId: string;
+  aal: string;
+  amr: readonly { method: string; timestamp?: number }[];
+}
+
+/** The database does not have the sign-in security functions yet (the application was deployed before the migration). Callers that can work without the feature treat it as "not switched on". */
+export class AuthFeatureMissingError extends Error {
+  constructor() {
+    super("the sign-in security functions are not installed");
+    this.name = "AuthFeatureMissingError";
+  }
+}
+
+/** A limit of the sign-in security rules (too many codes, too many wrong tries). The message is written for the customer. */
+export class AuthLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthLimitError";
+  }
+}
+
+export async function authCall<T>(who: VerifiedAuthSession, name: AuthCallName, params: readonly unknown[] = []): Promise<T> {
+  if (!UUID.test(who.userId) || !UUID.test(who.sessionId)) throw new StaffPermissionError();
+  let client: PoolClient | null = null;
+  let broken = false;
+  const absorb = () => {};
+  try {
+    client = await getPool().connect();
+    client.on("error", absorb);
+    await client.query("begin");
+    await client.query("set local statement_timeout = '10s'");
+    const claims = JSON.stringify({ sub: who.userId, role: "authenticated", aal: who.aal, session_id: who.sessionId, amr: who.amr });
+    await client.query("select set_config('request.jwt.claims', $1, true)", [claims]);
+    const statement = CALLS[`auth_${name}` as StaffCallName];
+    const result = await client.query(statement, [...params]);
+    await client.query("commit");
+    const row = result.rows[0] as { r?: unknown } | undefined;
+    return row?.r as T;
+  } catch (error) {
+    const e = error as { code?: string; message?: string; severity?: string } | null;
+    broken = e?.severity !== "ERROR";
+    if (client && !broken) {
+      try {
+        await client.query("rollback");
+      } catch {
+        broken = true;
+      }
+    }
+    if (!broken && e?.code === "42883") throw new AuthFeatureMissingError();
+    if (!broken && e?.code === "54000") throw new AuthLimitError((e.message ?? "").replace(/^.*?ERROR:\s*/, "") || "Too many attempts. Try again later.");
+    if (!broken && e?.code === "42501") throw new StaffPermissionError();
+    if (!broken && e?.code === "55000") throw new StaffOperationError((e.message ?? "").replace(/^.*?ERROR:\s*/, ""));
+    logStaffDiagnostic(classifyGatewayFailure(error));
+    throw new StaffUnavailableError("Sign-in security is not available right now. Try again in a moment.");
+  } finally {
+    client?.removeListener("error", absorb);
+    client?.release(broken ? true : undefined);
+  }
 }

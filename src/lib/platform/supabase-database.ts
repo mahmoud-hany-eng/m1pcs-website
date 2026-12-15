@@ -69,6 +69,11 @@ export type Database = {
       claim_customer_profile: { Args: CustomerFunctions["claim_customer_profile"]["args"]; Returns: Uuid | null };
       my_attachments: { Args: CustomerFunctions["my_attachments"]["args"]; Returns: CustomerFunctions["my_attachments"]["returns"] };
       my_attachment_download: { Args: CustomerFunctions["my_attachment_download"]["args"]; Returns: CustomerFunctions["my_attachment_download"]["returns"] };
+      // The customer second step (PLAT-0021); each answers for the caller's own session only.
+      my_auth_status: { Args: Record<string, never>; Returns: unknown };
+      verify_login_code: { Args: { p_code: string }; Returns: unknown };
+      complete_totp_login: { Args: { p_remember?: boolean }; Returns: unknown };
+      revoke_my_other_sessions: { Args: Record<string, never>; Returns: number };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

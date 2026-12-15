@@ -47,6 +47,9 @@ site_url = "http://localhost:3000"
 additional_redirect_urls = ["http://localhost:3000/**", "http://localhost:*/**", "http://127.0.0.1:*/**"]
 jwt_expiry = 3600
 enable_signup = true
+# The shortest password the auth service accepts for ANY account (customers 8; staff must use 12, which the application enforces on its own routes).
+minimum_password_length = 8
+password_requirements = ""
 # Customers sign in with a real identity; anonymous sessions would defeat the claim-code and ownership rules.
 enable_anonymous_sign_ins = false
 

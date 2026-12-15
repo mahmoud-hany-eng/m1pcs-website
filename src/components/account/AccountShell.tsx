@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import { Container } from "@/components/ui/Container";
 import { Eyebrow } from "@/components/ui/SectionHeading";
 import { signOutAction } from "@/lib/accounts/server/actions";
+import { isSecondStepEnforced } from "@/lib/accounts/shared/second-step";
 
-export type AccountSection = "overview" | "orders" | "payments" | "loyalty" | "profile" | "claim";
+export type AccountSection = "overview" | "orders" | "payments" | "loyalty" | "profile" | "security" | "claim";
 
 type NavItem = { key: AccountSection; href: string; label: string };
 const NAV: NavItem[] = [
@@ -14,6 +15,8 @@ const NAV: NavItem[] = [
   { key: "loyalty", href: "/account/loyalty", label: "Loyalty" },
   { key: "profile", href: "/account/profile", label: "Profile" },
 ];
+// The Security section exists once the second sign-in step is switched on (PLAT-0021).
+const SECURITY: NavItem = { key: "security", href: "/account/security", label: "Security" };
 const CLAIM: NavItem = { key: "claim", href: "/account/claim", label: "Link my orders" };
 
 function KeyIcon() {
@@ -52,7 +55,7 @@ function NavLinks({ active }: { active: AccountSection }) {
   };
   return (
     <ul className="flex flex-col gap-1.5">
-      {NAV.map((item) => link(item))}
+      {(isSecondStepEnforced(process.env) ? [...NAV, SECURITY] : NAV).map((item) => link(item))}
       {link(CLAIM, true)}
       <li className="mt-2 border-t border-border pt-2">
         <form action={signOutAction}>
@@ -117,7 +120,7 @@ export function AccountShell({
             {/* Phone and tablet: one compact, collapsible menu showing the current page. */}
             <details className="glass glass-flat group lg:hidden" data-testid="account-nav-mobile">
               <summary className="flex min-h-[3rem] cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-sm font-semibold text-white marker:hidden [&::-webkit-details-marker]:hidden">
-                <span className="truncate">Account menu: {[...NAV, CLAIM].find((i) => i.key === active)?.label}</span>
+                <span className="truncate">Account menu: {[...NAV, SECURITY, CLAIM].find((i) => i.key === active)?.label}</span>
                 <span aria-hidden="true" className="text-text-muted transition-transform group-open:rotate-180">⌄</span>
               </summary>
               <nav aria-label="Account menu" className="border-t border-border p-2">

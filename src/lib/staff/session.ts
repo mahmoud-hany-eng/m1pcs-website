@@ -19,7 +19,7 @@ import { getSession, type Session } from "@/lib/accounts/server/session";
 import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { signInUrl } from "@/lib/accounts/shared/redirect";
 import { staffAdminGate } from "./flag";
-import { isGatewayConfigured, StaffUnavailableError, type VerifiedStaff } from "./gateway";
+import { AuthFeatureMissingError, authCall, isGatewayConfigured, StaffUnavailableError, type VerifiedAuthSession, type VerifiedStaff } from "./gateway";
 import { staffApi, type StaffApi } from "./api";
 import { logStaffDiagnostic } from "./diagnostics";
 
@@ -34,7 +34,7 @@ export type StaffState =
 
 /** What the verified session and token say about the person, shared by the staff state and the second-step page. */
 type Identity =
-  | { ok: true; supabase: AppSupabaseClient; staff: VerifiedStaff; aal: string }
+  | { ok: true; supabase: AppSupabaseClient; staff: VerifiedStaff; aal: string; amr: VerifiedAuthSession["amr"] }
   | { ok: false; state: "disabled" | "signed_out" | "expired" | "unavailable" };
 
 const adminEnabled = () => staffAdminGate(process.env).enabled && customerAccountsGate(process.env).enabled;
@@ -50,7 +50,7 @@ async function identityFromSession(session: Session): Promise<Identity> {
 
   // The claims of the verified token: the assurance level and the session id. getClaims verifies the signature.
   const { data, error } = await session.supabase.auth.getClaims();
-  const claims = data?.claims as { sub?: string; aal?: string; session_id?: string } | undefined;
+  const claims = data?.claims as { sub?: string; aal?: string; session_id?: string; amr?: { method: string; timestamp?: number }[] } | undefined;
   if (error || !claims || claims.sub !== session.user.id || !claims.session_id) return { ok: false, state: "expired" };
   if (!isGatewayConfigured()) {
     logStaffDiagnostic({ stage: "config", reason: "env_missing" });
@@ -61,6 +61,7 @@ async function identityFromSession(session: Session): Promise<Identity> {
     supabase: session.supabase,
     staff: { userId: session.user.id, sessionId: claims.session_id, email: session.user.email },
     aal: claims.aal ?? "aal1",
+    amr: Array.isArray(claims.amr) ? claims.amr : [],
   };
 }
 
@@ -68,6 +69,17 @@ async function readIdentity(): Promise<Identity> {
   // Staff sign in on the customer sign-in pages, so both switches must be on.
   if (!adminEnabled()) return { ok: false, state: "disabled" };
   return identityFromSession(await getSession());
+}
+
+/** True when the limit is off, the database does not have the rule yet (the application was deployed first), or the verification is recent enough. */
+async function authenticatorFresh(identity: Extract<Identity, { ok: true }>): Promise<boolean> {
+  try {
+    return (await authCall<boolean>({ userId: identity.staff.userId, sessionId: identity.staff.sessionId, aal: identity.aal, amr: identity.amr }, "staff_mfa_fresh")) !== false;
+  } catch (error) {
+    if (error instanceof AuthFeatureMissingError) return true;
+    if (error instanceof StaffUnavailableError) throw error;
+    return true;
+  }
 }
 
 export const getStaffState = cache(async (): Promise<StaffState> => {
@@ -79,6 +91,8 @@ export const getStaffState = cache(async (): Promise<StaffState> => {
     // so this is asked before anything about the second factor is said.
     if (!(await api.isStaffMember())) return { state: "not_staff" };
     if (identity.aal !== "aal2") return { state: "needs_mfa", userId: identity.staff.userId };
+    // PLAT-0021: the authenticator verification of this session may not be older than the limit (24 hours when it is switched on; a token refresh never renews it). Stale: the second-step page again.
+    if (!(await authenticatorFresh(identity))) return { state: "needs_mfa", userId: identity.staff.userId };
     const permissions = new Set(await api.permissions());
     if (permissions.size === 0) return { state: "not_staff" };
     return { state: "ok", staff: identity.staff, permissions, api };
@@ -95,7 +109,7 @@ export const getStaffState = cache(async (): Promise<StaffState> => {
  * For the second-step page and its actions: a signed-in person who is active staff but may not have completed the
  * second factor yet. Anyone else gets the ordinary 404, so the page cannot be used to find out that an admin area exists.
  */
-export async function requireStaffCandidate(nextPath: string): Promise<{ supabase: AppSupabaseClient; staff: VerifiedStaff; aal: string }> {
+export async function requireStaffCandidate(nextPath: string): Promise<{ supabase: AppSupabaseClient; staff: VerifiedStaff; aal: string; amr: VerifiedAuthSession["amr"] }> {
   const identity = await readIdentity();
   if (!identity.ok) {
     switch (identity.state) {
