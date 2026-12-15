@@ -342,10 +342,10 @@ export interface CustomerFunctions {
   my_attachments: { args: { p_order_id?: Uuid | null }; returns: { id: Uuid; order_id: Uuid; file_name: string; category: string; size_bytes: number; uploaded_at: Timestamp }[] };
   /** One shared attachment of the caller's own order, or null. */
   my_attachment_download: { args: { p_receipt_id: Uuid }; returns: { id: Uuid; order_id: Uuid; file_name: string; size_bytes: number; content_base64: string } | null };
-  /** The sign-in security state of the caller's own session (PLAT-0021): verified or not, the method, the deadline, whether an authenticator is enrolled. */
+  /** The sign-in security state of the caller's own session (PLAT-0021). The typed shape is AuthStatus in src/lib/accounts/server/second-step.ts. */
   my_auth_status: {
     args: Record<string, never>;
-    returns: { verified: boolean; method: "email_otp" | "totp" | null; remember: boolean | null; expires_at: Timestamp | null; password_authenticated: boolean; authenticator_enabled: boolean; code_sent_at: Timestamp | null; code_live: boolean; enforced: boolean };
+    returns: Record<string, unknown>;
   };
   /** Checks the six-digit e-mail code of the caller's own sign-in. A wrong answer says only invalid, expired or locked. */
   verify_login_code: { args: { p_code: string }; returns: { ok: boolean; reason?: "invalid" | "expired" | "locked"; expires_at?: Timestamp; already?: boolean } };
