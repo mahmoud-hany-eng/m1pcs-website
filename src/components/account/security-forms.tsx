@@ -36,7 +36,7 @@ function CodeInput({ id, error }: { id: string; error?: string }) {
         maxLength={6}
         required
         aria-invalid={Boolean(error)}
-        className="text-center font-mono text-xl tracking-[0.4em]"
+        className="text-center font-mono !text-xl tracking-[0.4em]"
       />
       {error ? (
         <p role="alert" className="text-xs text-error">

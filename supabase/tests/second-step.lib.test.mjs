@@ -1,0 +1,127 @@
+// PLAT-0021: the pure rules of the customer second step: the verification email, the code format, the masked address, the cookie lifetime limit, and the mail sender that fails closed. No database, no real email.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { describe, it } from "node:test";
+import { register } from "node:module";
+register("./support/alias-loader.mjs", import.meta.url);
+const { loginCodeEmail, securityNoticeEmail } = await import("../../src/lib/accounts/server/email-templates.ts");
+const second = await import("../../src/lib/accounts/shared/second-step.ts");
+const cookies = await import("../../src/lib/accounts/shared/cookies.ts");
+
+const ORIGIN = "https://example.test";
+
+describe("the verification email (PLAT-0021)", () => {
+  const mail = loginCodeEmail("482913", ORIGIN);
+  it("has the required subject, the logo, a dark card, a white heading, light-grey text and a prominent gold code", () => {
+    assert.equal(mail.subject, "Your M1 Gaming PCs verification code");
+    assert.ok(mail.html.includes(`src="${ORIGIN}/logo.png"`));
+    assert.ok(mail.html.includes("background:#14141a") && mail.html.includes("background:#0b0b0f"));
+    assert.ok(/<h1[^>]*color:#ffffff[^>]*>Verify your sign-in<\/h1>/.test(mail.html));
+    assert.ok(mail.html.includes("color:#d1d5db"), "readable light-grey text");
+    assert.ok(/color:#d4af37[^>]*>482913<\/span>/.test(mail.html), "the code in gold");
+    assert.ok(/font-size:34px/.test(mail.html), "prominent");
+  });
+  it("carries the ten-minute notice, the do-not-share warning, the ignore instruction, the website link and the footer", () => {
+    assert.match(mail.html, /expires in 10 minutes/);
+    assert.match(mail.html, /Never share this code/);
+    assert.match(mail.html, /did not try to sign in, ignore this email/);
+    assert.match(mail.html, /href="https:\/\/example\.test"/);
+    assert.match(mail.html, /monepcs\.qa · This is an automatic message/);
+    assert.match(mail.text, /482913/);
+  });
+  it("reuses the confirmation email's colour compatibility: explicit backgrounds on every cell and the colour-scheme hints", () => {
+    assert.ok(mail.html.includes('name="color-scheme"') && mail.html.includes("bgcolor=\"#14141a\""));
+    const cells = mail.html.match(/<td /g)?.length ?? 0;
+    const backgrounds = mail.html.match(/<td [^>]*bgcolor=/g)?.length ?? 0;
+    assert.equal(backgrounds, cells, "every cell names its background");
+  });
+  it("never puts the code in a link, the subject or the preview text, and refuses anything but six digits", () => {
+    assert.ok(!mail.subject.includes("482913"));
+    assert.ok(!/href="[^"]*482913/.test(mail.html));
+    assert.ok(!/display:none[^>]*>[^<]*482913/.test(mail.html));
+    for (const bad of ["12345", "1234567", "12345a", "", "<script>"]) assert.throws(() => loginCodeEmail(bad, ORIGIN), RangeError);
+  });
+  it("escapes the site address it is given", () => {
+    assert.ok(!loginCodeEmail("123456", 'https://x.test"><script>').html.includes("<script>"));
+  });
+  it("the three notices carry no code, no link except the site, and say what to do if it was not the customer", () => {
+    for (const kind of ["authenticator_enabled", "authenticator_removed", "authenticator_replaced"]) {
+      const n = securityNoticeEmail(kind, ORIGIN);
+      assert.ok(n.subject.includes("authenticator app"), kind);
+      assert.match(n.html, /change your password now/);
+      assert.ok(!/\b[0-9]{6}\b/.test(n.html), "no digits that look like a code");
+      assert.deepEqual([...n.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [ORIGIN]);
+    }
+  });
+});
+
+describe("the code, the address and the cookie lifetime (PLAT-0021)", () => {
+  it("accepts exactly six digits (pasted with spaces or dashes too) and nothing else", () => {
+    assert.equal(second.normalizeCode("123456"), "123456");
+    assert.equal(second.normalizeCode(" 123 456 "), "123456");
+    assert.equal(second.normalizeCode("123-456"), "123456");
+    for (const bad of ["12345", "1234567", "12345a", "", null, undefined, 123456, "１２３４５６", "a".repeat(100)]) assert.equal(second.normalizeCode(bad), null, String(bad));
+  });
+  it("masks the address", () => {
+    assert.equal(second.maskEmail("customer@example.com"), "cu******@example.com");
+    assert.match(second.maskEmail("ab@example.com"), /^a\*{3}@example\.com$/);
+    assert.equal(second.maskEmail(null), "your email address");
+    assert.ok(!second.maskEmail("longcustomername@example.com").includes("customername"));
+  });
+  it("the cookies never outlive the authorized session: the deadline caps them, an hour while the second step is pending, 30 days at most, and a forged value cannot lengthen them", () => {
+    const now = Date.UTC(2026, 11, 15) ;
+    const sec = (d) => String(Math.floor(now / 1000) + d);
+    assert.equal(second.sessionCookieCapSeconds(sec(7 * 86400), true, now), 7 * 86400, "a 7-day session");
+    assert.equal(second.sessionCookieCapSeconds(sec(30 * 86400), true, now), 30 * 86400, "a remembered session");
+    assert.equal(second.sessionCookieCapSeconds(sec(86400), true, now), 86400, "the last day");
+    assert.equal(second.sessionCookieCapSeconds(sec(365 * 86400), true, now), 30 * 86400, "a forged long deadline is still capped at 30 days");
+    assert.equal(second.sessionCookieCapSeconds(sec(-5), true, now), 1, "past: the cookie dies at once");
+    assert.equal(second.sessionCookieCapSeconds(undefined, true, now), 3600, "pending: an hour");
+    assert.equal(second.sessionCookieCapSeconds("garbage", true, now), 3600);
+    assert.equal(second.sessionCookieCapSeconds(undefined, false, now), 30 * 86400, "switched off: as before");
+  });
+  it("hardened cookies stay HttpOnly, Secure, SameSite=Lax, host-only, and are limited to the cap; deleting still deletes", () => {
+    const o = cookies.hardenCookieOptions({ maxAge: 400 * 86400, domain: "example.test", httpOnly: false }, true, 7 * 86400);
+    assert.deepEqual([o.httpOnly, o.secure, o.sameSite, o.path, o.maxAge, o.domain], [true, true, "lax", "/", 7 * 86400, undefined]);
+    assert.equal(cookies.hardenCookieOptions({ maxAge: 0 }, true, 100).maxAge, 0);
+    assert.equal(cookies.hardenCookieOptions({}, true).maxAge, 30 * 86400);
+  });
+  it("the application switch is on only for the exact value", () => {
+    assert.equal(second.isSecondStepEnforced({ CUSTOMER_SECOND_STEP: "on" }), true);
+    for (const v of [undefined, "", "true", "1", "ON", "off"]) assert.equal(second.isSecondStepEnforced({ CUSTOMER_SECOND_STEP: v }), false, String(v));
+  });
+});
+
+describe("the mail sender fails closed (PLAT-0021)", () => {
+  // The mailer imports "server-only", which only the framework resolves; the test loader stubs it (see support/alias-loader.mjs).
+  it("with no key, an unreachable service or a refusal it throws, and with a working service it sends exactly one message to the account's address", async () => {
+    const { sendSecurityEmail, EmailDeliveryError, readMailConfig } = await import("../../src/lib/accounts/server/mailer.ts");
+    const msg = loginCodeEmail("123456", ORIGIN);
+    await assert.rejects(sendSecurityEmail("a@example.test", msg, {}), EmailDeliveryError);
+    assert.equal(readMailConfig({ RESEND_API_KEY: "k" }), null, "a sender address is needed too");
+    const received = [];
+    let status = 200;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        received.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+        res.writeHead(status).end("{}");
+      });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const env = { RESEND_API_KEY: "test-key", AUTH_EMAIL_FROM: "M1 <noreply@example.test>", RESEND_API_URL: `http://127.0.0.1:${server.address().port}` };
+    try {
+      await sendSecurityEmail("customer@example.test", msg, env);
+      assert.equal(received.length, 1);
+      assert.deepEqual([received[0].url, received[0].auth, received[0].body.to, received[0].body.subject], ["/emails", "Bearer test-key", ["customer@example.test"], "Your M1 Gaming PCs verification code"]);
+      status = 500;
+      await assert.rejects(sendSecurityEmail("customer@example.test", msg, env), EmailDeliveryError);
+      await assert.rejects(sendSecurityEmail("not-an-address", msg, env), EmailDeliveryError);
+      assert.equal(received.length, 2, "an invalid address is refused before anything is sent");
+    } finally {
+      server.close();
+    }
+    await assert.rejects(sendSecurityEmail("customer@example.test", msg, { ...env, RESEND_API_URL: "http://127.0.0.1:1" }), EmailDeliveryError, "unreachable");
+  });
+});

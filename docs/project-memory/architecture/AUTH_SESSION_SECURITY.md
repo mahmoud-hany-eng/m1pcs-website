@@ -1,0 +1,69 @@
+# Authentication and session security (PLAT-0021)
+
+Status: implemented and tested locally; NOT applied to hosted DEV. Hosted release needs the owner's explicit approval (see "Release plan").
+
+## What the owner asked for, and what was built
+
+| Area | Behaviour |
+|---|---|
+| Customer password | Minimum **8** characters (was 12). Maximum (72 bytes), the common-password screen and the distinct-character rule are kept. Staff keep **12** on every route the application controls. Existing customers are not forced to change anything. |
+| Second step | A customer signs in with email + password, then must verify with an **email code** or, if enrolled, an **authenticator app**. No second step, no customer data. |
+| Email code | 6 digits from the database's cryptographic generator, 10 minutes, single use, 5 wrong tries per code, 60 s between codes, 6 codes/hour/account, 30 codes/hour/network address, 15 wrong tries/hour/account across all codes. Stored only as an HMAC keyed with a database-held secret and bound to code id + account + session + purpose. Sent only after the password was accepted, to the account's own address, only through the server's secret connection. |
+| Authenticator | The auth service's native TOTP factor. Verified with `mfa.challengeAndVerify`; attempts are counted (10 failures / 15 min / account, 40 / address) before and after. The database then records the authorization only if the token is `aal2` with `password` and `totp` and the auth service's own record (`auth.mfa_amr_claims`) shows a TOTP verification for this session in the last 2 minutes. |
+| Sessions | **7 days**, or **30 days** with Remember me (unchecked by default). The deadline is computed in the database when the second step completes, stored with the session id, and **never moves** (a token refresh does not touch it). Checked on every protected read. Cookies are capped to the remaining lifetime. |
+| Developer / staff | Unchanged permissions and mandatory authenticator. Optional **maximum age of the authenticator verification** (`staff.mfa_max_age_hours`, set it to 24): measured from the auth service's own record for the session, not renewed by refresh, one extra gateway call per staff request. Off (0) until the owner turns it on. |
+
+## How the database enforces it (not just middleware)
+
+* `private.customer_sessions` holds one row per authorized customer session: user, **session id**, method, remember, `verified_at`, `expires_at`, `revoked_at`.
+* `private.customer_session_ok()` is true only if the token's `session_id` has a row for the token's user that is not revoked, not past `expires_at`, **and** the auth service still holds that session (`auth.sessions`) for that user. Signing out, a password reset or any revocation ends it at once, whatever the access token's remaining life.
+* A **RESTRICTIVE** policy `second_step_required` on every table a customer can read (customers, customer_accounts, quotations, quotation_lines, orders, order_items, order_tracking_events, payments, loyalty_ledger, order_refunds, order_refund_items, order_packages, order_package_events; `loyalty_balances` is a security-invoker view) and a check inside the four customer functions (`create_my_customer_profile`, `claim_customer_profile`, `my_attachments`, `my_attachment_download`) require `private.session_access_ok()`: an authorized customer session, **or** active staff who pass the authenticator rule. Direct REST, RPC and receipt downloads are therefore refused with a bare password session.
+* Rows are written only by `public.verify_login_code` (the code) and `public.complete_totp_login` (the authenticator). Both require `password` in the token's signed `amr`, so a session that began with an email link, a one-time code of the auth service, a magic link or a **recovery link** can never be authorized. They also require the auth service to hold the very session. Nothing is read from user metadata or from the browser.
+* Issuing a code (`admin.auth_issue_login_code`) works only through the server's gateway role (`private.via_gateway()`), so a customer calling the database with their own token can never read a code. The gateway passes the claims the server verified (the real `aal` and `amr`), never a synthesized `aal2`.
+* The switch `private.auth_settings 'customer.second_step_enforced'` (false at install; **a missing row means enforced**). The application has its own `CUSTOMER_SECOND_STEP=on`.
+
+## Alternate authentication paths
+
+| Path | Result |
+|---|---|
+| Password sign-in | Gets a session with `password` in `amr`; needs the second step. |
+| Sign-in with an email one-time code / magic link (direct auth API) | Session has no `password` in `amr`: cannot be given a code or an authorization; reads nothing (tested with `otp` and `recovery` tokens). The site never offers these; the auth service still accepts them, which is why the database does not trust them. |
+| Email confirmation link | Same as above; the confirmation page sends the person to sign in. |
+| Password recovery | The recovery session can only choose a new password; afterwards **all sessions of the account end** and the person signs in again with password + second step. |
+| Token refresh | Same session id, same authorization row, same deadline. |
+| MFA enroll / verify through the auth API | Verification of a factor changes the token to `aal2` but never writes an authorization row by itself. |
+
+## Staff password policy: an honest limitation
+
+The auth service has **one project-wide** minimum password length. Lowering it to 8 for customers (`minimum_password_length = 8`, and the same value in the hosted project's Auth settings) lowers it for staff too **at the auth API**. What is enforced for staff is: the application's reset page requires 12 for anyone the staff check does not clearly identify as a customer; staff must have an enrolled authenticator (`aal2`) to use any staff function, so a weak staff password alone gives no staff access. A staff member who calls the auth API directly can still set a password of 8 or more characters; stricter per-role enforcement would need the paid password-verification hook. This is reported, not hidden.
+
+## Lost authenticator: an honest limitation
+
+The auth service allows a **verified** factor to be removed only from a session that already used it (assurance level 2). A customer who lost the app therefore cannot remove it themselves, and this release does **not** bypass that rule (no direct deletion from the auth tables, no service-role key). They are not locked out: the second step always accepts the **email code**, and every security change they can still make needs the password again. Removing a dead factor is an owner/operator action (auth admin API) that needs the owner's approval of a service-role mechanism. Decision requested in the report.
+
+## Developer testing without losing the developer session
+
+The repeated authenticator prompts happen because staff and customers share one browser cookie jar and one session cookie: signing in as a customer replaces the developer session, and the next developer sign-in needs the password and an authenticator code again. The design keeps the cookie model (changing it is a larger, riskier change). Use **separate browser profiles** (or a private window) for customer testing; the developer profile then keeps its session for the 24-hour window. Signing out ends the session for real. A "remember this browser across sign-outs" mechanism would be a trusted-device cookie; its design and risks are listed in the report and **not implemented**.
+
+## Existing sessions and owner lockout
+
+* The database migration changes nothing visible (enforcement off). The application with `CUSTOMER_SECOND_STEP` unset behaves as before.
+* When enforcement is switched on, every existing **customer** session lacks an authorization row and is asked for the second step once (no lockout: the email code is always available). Staff are not affected.
+* The staff age limit is off until `staff.mfa_max_age_hours` is set. Before setting it the owner should sign in once and complete the authenticator step, then set 24. If anything goes wrong the owner can set it back to 0 with the operator SQL below (no application access is needed).
+
+## Release plan (staged; needs approval)
+
+1. Take the internal snapshot `backup_v10` (`supabase/release/customer_second_step_backup.sql`) and verify the checksums.
+2. Apply `20261218120000_customer_second_step_and_sessions.sql` (enforcement off, staff limit off). Verify the existing site still works.
+3. Hosted Auth settings (owner, in the dashboard): minimum password length 8; keep email confirmation and the existing email templates; keep TOTP enroll/verify enabled; leave the SMTP settings alone.
+4. Create a restricted Resend key ("sending access", the existing verified domain), set `RESEND_API_KEY` and `AUTH_EMAIL_FROM` on the DEV deployment. **Needs approval.**
+5. Deploy the application with `CUSTOMER_SECOND_STEP` still off; then set it to `on` and, at the same time, set `customer.second_step_enforced` to true:
+   `update private.auth_settings set value = 'true'::jsonb where key = 'customer.second_step_enforced';`
+6. Test a customer sign-in (email code), enrol an authenticator, test the authenticator path, test Remember me.
+7. After a successful owner authenticator sign-in: `update private.auth_settings set value = '24'::jsonb where key = 'staff.mfa_max_age_hours';`
+
+Rollback: `supabase/release/customer_second_step_rollback.sql` (rehearsed by a test); also switch `CUSTOMER_SECOND_STEP` off. Owner recovery without the application: set `staff.mfa_max_age_hours` to 0 and `customer.second_step_enforced` to false with the SQL above, using the project's SQL editor.
+
+## Free tier
+
+Supabase Free and Vercel Hobby only: no Pro session timeboxing, no auth hooks, no paid dependency. Email codes use the Resend HTTP API with a separate key (the account's existing plan; each sign-in with the email method sends one message, and a resend sends another; choosing the authenticator sends none).

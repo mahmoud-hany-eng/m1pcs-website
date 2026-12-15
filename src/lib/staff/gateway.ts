@@ -273,6 +273,8 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
+  // sign-in security (PLAT-0021): issuing and cancelling a code, counting a failure and the fresh-password mark write
+  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",

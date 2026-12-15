@@ -405,7 +405,7 @@ $$;
 -- Authenticator rate limiting, fresh authentication for security settings, revocation, status
 -- ---------------------------------------------------------------------------------------------------------------------------------
 create or replace function admin.auth_check_totp_allowed(p_ip_hash text default null)
-returns void language plpgsql volatile security definer set search_path = '' as $$
+returns void language plpgsql stable security definer set search_path = '' as $$
 declare uid uuid := (select auth.uid());
 begin
   if not private.via_gateway() then

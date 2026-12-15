@@ -463,3 +463,11 @@ so revenue, order costs, the Orders tab and every order figure are untouched. No
 Release order: `business_expenses_backup.sql` (backup_v9, verify every checksum) -> the migration -> verify (a test expense is NOT needed: the page is empty until the owner adds one).
 Rollback: `business_expenses_rollback.sql` (drops the functions and the permission; the table is dropped only when empty, otherwise renamed `business_expenses_kept` with every expense). Rehearsed by `business-expenses.db.test.mjs`.
 
+### PLAT-0021: customer second step, absolute sessions, staff authenticator freshness (NOT applied anywhere)
+
+Migration `20261218120000_customer_second_step_and_sessions.sql` (additive, enforcement OFF at install: nothing changes for anyone until the owner switches it on). Design, limits and the staged plan: `docs/project-memory/architecture/AUTH_SESSION_SECURITY.md`.
+Backup: `customer_second_step_backup.sql` (backup_v10). Rollback: `customer_second_step_rollback.sql` (restores `private.mfa_satisfied()` and the four customer functions from the copies the migration kept; rehearsed by `customer-second-step.db.test.mjs`).
+Application settings (none set yet): `CUSTOMER_SECOND_STEP=on` (with the database switch), `RESEND_API_KEY` (a separate restricted sending key; needs approval) and `AUTH_EMAIL_FROM`; optional `AUTH_IP_SALT`.
+Operator SQL (project SQL editor): switch on `update private.auth_settings set value = 'true'::jsonb where key = 'customer.second_step_enforced';` and off with `'false'`; staff authenticator age limit `... where key = 'staff.mfa_max_age_hours'` (24 to limit, 0 to remove).
+Official-stack tests for the real Auth service: `supabase/tests/real/real-stack.second-step.test.mjs` (`npm run real:test`; needs Docker, NOT run where this was prepared).
+

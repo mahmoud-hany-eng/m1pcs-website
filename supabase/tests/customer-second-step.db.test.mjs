@@ -1,7 +1,11 @@
 // PLAT-0021: the customer second step, the absolute session policy and the staff authenticator freshness, in a real PostgreSQL with the real migrations (the auth service itself is emulated by the shim's
 // auth.sessions / auth.mfa_amr_claims, which the official stack fills in the same way; see REAL_SUPABASE_CHECKS.md for the checks against the official local stack).
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { ROOT } from "./support/browser.mjs";
 import { findPgBin } from "./harness.mjs";
 import { AS, ID, startDatabase } from "./fixtures.mjs";
 import { asRole } from "./harness.mjs";
@@ -293,5 +297,73 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     db.commit("delete from private.auth_settings where key = 'customer.second_step_enforced';");
     assert.equal(val("select private.second_step_enforced();"), "t", "fails closed");
     db.commit("insert into private.auth_settings (key, value) values ('customer.second_step_enforced', 'true'::jsonb);");
+  });
+
+  it("the snapshot script copies every table with matching checksums (never overwriting), and the rollback restores the earlier sign-in rules exactly, leaving every other record alone", () => {
+    const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
+    const BACKUP = read("supabase/release/customer_second_step_backup.sql");
+    const ROLLBACK = read("supabase/release/customer_second_step_rollback.sql");
+    const older = startDatabase({ schedule: "confirmed", before: "20261218120000_customer_second_step_and_sessions.sql" });
+    try {
+      const defs = (d) => d.cluster.psql(`${AS.superuser}\\pset tuples_only on\nselect string_agg(p.oid::regprocedure::text || ':' || md5(pg_get_functiondef(p.oid)), ',' order by p.oid::regprocedure::text) from pg_proc p where p.oid in ('private.mfa_satisfied()'::regprocedure, 'public.create_my_customer_profile(text,text,text,text)'::regprocedure, 'public.claim_customer_profile(text)'::regprocedure, 'public.my_attachments(uuid)'::regprocedure, 'public.my_attachment_download(uuid)'::regprocedure);`).out.trim();
+      const snap = db.cluster.psql(`begin;\n${BACKUP}\ncommit;`);
+      assert.ok(snap.ok, snap.err);
+      assert.equal(val("select (select count(*) from backup_v10._checksums) = (select count(*) from pg_tables where schemaname in ('public','private') and tablename not like 'backup%');"), "t");
+      const again = db.cluster.psql(`begin;\n${BACKUP}\ncommit;`);
+      assert.equal(again.ok, false);
+      assert.match(again.err, /already exists; it is never overwritten/);
+      const records = () => val("select md5(concat_ws('|', (select md5(string_agg(o::text, ',' order by o.id)) from public.orders o), (select md5(string_agg(c::text, ',' order by c.id)) from public.customers c), (select md5(string_agg(p::text, ',' order by p.id)) from public.payments p), (select md5(string_agg(l::text, ',' order by l.id)) from public.loyalty_ledger l)));");
+      const before = records();
+      const r = db.cluster.psql(`begin;\n${ROLLBACK}\ncommit;`);
+      assert.ok(r.ok, r.err);
+      assert.equal(defs(db), defs(older), "the five changed functions are exactly the earlier ones");
+      assert.equal(val("select count(*) from pg_policies where policyname = 'second_step_required';"), "0");
+      assert.equal(val("select count(*) from pg_proc where proname in ('verify_login_code','complete_totp_login','my_auth_status','revoke_my_other_sessions','auth_issue_login_code','session_access_ok','customer_session_ok','staff_mfa_fresh');"), "0");
+      assert.equal(val("select count(*) from pg_tables where schemaname = 'private' and tablename in ('customer_sessions','login_challenges','auth_attempts','auth_reauth','auth_settings','auth_secrets');"), "0");
+      assert.equal(records(), before, "no business record changed");
+      // with the earlier rules back, a customer with only a password reads her own records again, and staff are as before
+      assert.ok(orders(1) > 0);
+      assert.ok(Number(val("select count(*) from public.orders;", AS.olivia)) > 0);
+      const second = db.cluster.psql(`begin;\n${ROLLBACK}\nrollback;`);
+      assert.equal(second.ok, false);
+      assert.match(second.err, /not applied: nothing to roll back/);
+    } finally {
+      older.stop();
+    }
+  });
+
+  // Real parallel connections: the code check serializes on the challenge row, so two simultaneous right answers authorize once and a burst of wrong answers is counted exactly.
+  const parallel = (script) =>
+    new Promise((resolve) => {
+      const c = db.cluster;
+      const child = spawn(`${c.bin}/psql`, ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", c.dir, "-p", String(c.port), "-U", "postgres", "-t", "-A", "-d", c.database, "-f", "-"], { stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.on("close", () => resolve(out.split("\n").filter((l) => l.startsWith("{")).pop() ?? ""));
+      child.stdin.end(script);
+    });
+
+  it("simultaneous attempts are atomic: two right codes at once authorize exactly once, and eight wrong codes at once are counted as five and lock the code", async () => {
+    enforce(true);
+    reset();
+    session(1);
+    const a = issue(1);
+    const slow = (code) => `begin;\n${as(ID.alice, S(1))}select public.verify_login_code('${code}')::text;\nselect pg_sleep(0.4);\ncommit;`;
+    const both = await Promise.all([parallel(slow(a.code)), parallel(slow(a.code))]);
+    const results = both.map((x) => JSON.parse(x));
+    assert.equal(results.filter((r) => r.ok === true && !r.already).length, 1, `exactly one verification wins: ${JSON.stringify(results)}`);
+    assert.equal(val("select count(*) from private.customer_sessions where session_id = '" + S(1) + "';"), "1", "one authorization row");
+    assert.equal(val("select count(*) from private.login_challenges where consumed_at is not null;"), "1", "the code was consumed once");
+    // eight wrong answers at once
+    reset();
+    db.commit("update private.auth_attempts set at = at - interval '2 minutes';");
+    const b = issue(1);
+    const wrong = b.code === "999999" ? "999998" : "999999";
+    const burst = await Promise.all(Array.from({ length: 8 }, () => parallel(`begin;\n${as(ID.alice, S(1))}select public.verify_login_code('${wrong}')::text;\ncommit;`)));
+    const reasons = burst.map((x) => JSON.parse(x).reason);
+    assert.equal(reasons.filter((r) => r === "invalid" || r === "locked").length, 8);
+    assert.equal(val("select attempts from private.login_challenges where superseded_at is null and consumed_at is null;"), "5", "counted exactly five, never more");
+    assert.equal(val("select count(*) from private.auth_attempts where kind = 'code_fail';"), "5");
+    assert.equal(verify(1, b.code).ok, false, "the locked code is dead even for the right digits");
   });
 });

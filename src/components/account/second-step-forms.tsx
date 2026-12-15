@@ -58,7 +58,7 @@ export function CodeForm({ kind }: { kind: "email" | "authenticator" }) {
           required
           aria-invalid={Boolean(error)}
           aria-describedby={`${kind}-code-error`}
-          className="text-center font-mono text-2xl tracking-[0.5em]"
+          className="text-center font-mono !text-2xl tracking-[0.5em]"
         />
         {error ? (
           <p id={`${kind}-code-error`} role="alert" className="text-xs text-error">
@@ -96,7 +96,7 @@ export function SendCodeForm({ label, secondsLeft = 0, tone = "red" }: { label: 
 export function BackToSignIn() {
   return (
     <form action={cancelSecondStepAction}>
-      <button type="submit" className="text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="back-to-sign-in">
+      <button type="submit" className="inline-flex min-h-[2.75rem] items-center text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="back-to-sign-in">
         Back to sign in
       </button>
     </form>
