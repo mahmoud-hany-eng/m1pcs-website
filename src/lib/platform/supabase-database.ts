@@ -72,7 +72,7 @@ export type Database = {
       // The customer second step (PLAT-0021); each answers for the caller's own session only.
       my_auth_status: { Args: Record<string, never>; Returns: unknown };
       verify_login_code: { Args: { p_code: string }; Returns: unknown };
-      complete_totp_login: { Args: { p_remember?: boolean }; Returns: unknown };
+      complete_totp_login: { Args: { p_challenge: string; p_remember?: boolean }; Returns: unknown };
       revoke_my_other_sessions: { Args: Record<string, never>; Returns: number };
     };
     Enums: Record<string, never>;

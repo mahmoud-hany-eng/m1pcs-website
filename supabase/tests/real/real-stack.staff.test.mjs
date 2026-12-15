@@ -8,7 +8,7 @@
 // The gateway role is given a throw-away password here, for the disposable local database only, and set back to no login
 // when the tests end. No password is committed.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { register } from "node:module";
 import { after, before, describe, it } from "node:test";
 import pg from "pg";
@@ -253,11 +253,18 @@ describe("the official Supabase local stack: staff second factor, real sessions 
     const customerId = await a.createCustomer({ fullName: "Gateway Journey", phone: "+97455550188", email: null, source: "whatsapp", language: "en", address: null });
     const found = await a.searchCustomers("Gateway Journey");
     assert.ok(found.some((c) => c.id === customerId));
-    const orderId = await a.createOrder(customerId, [
+    const orderKey = randomUUID();
+    const items = [
       { kind: "component", description: "Example case", quantity: 1, unit_price_minor: 200000 },
       { kind: "component", description: "Example GPU", quantity: 1, unit_price_minor: 150000 },
       { kind: "discount", description: "Example discount", quantity: 1, unit_price_minor: -50000 },
-    ], "delivery", null);
+    ];
+    const created = await a.createOrder(customerId, items, "delivery", null, orderKey);
+    assert.equal(created.replayed, false);
+    const orderId = created.id;
+    // The same idempotency key is the same order, not a second one.
+    const again = await a.createOrder(customerId, items, "delivery", null, orderKey);
+    assert.deepEqual([again.id, again.replayed], [orderId, true]);
     let order = await a.getOrder(orderId);
     assert.equal(order.total_minor, 300000);
     assert.equal(order.deposit_fixed_at, null, "the deposit is provisional until the order is confirmed");
@@ -277,14 +284,22 @@ describe("the official Supabase local stack: staff second factor, real sessions 
     // The deposit counts only once a staff member records it. Receipt numbers are generated and unique; Fawran is accepted.
     assert.equal(order.deposit_fixed, true);
     assert.equal(order.deposit_received, false, "a fixed deposit is not a received deposit");
-    const p1 = await a.recordPayment(orderId, "deposit", 45000, "fawran", "FAWRAN-REF-1", "private note");
+    const depositKey = randomUUID();
+    const first = await a.recordPayment(orderId, "deposit", 45000, "fawran", "FAWRAN-REF-1", "private note", depositKey, 0);
+    assert.equal(first.replayed, false);
+    const p1 = first.id;
+    // The same key is the same payment (a double click or a retry records nothing twice); a stale view of what was already paid is refused.
+    const replay = await a.recordPayment(orderId, "deposit", 45000, "fawran", "FAWRAN-REF-1", "private note", depositKey, 0);
+    assert.deepEqual([replay.id, replay.replayed], [p1, true]);
+    await assert.rejects(() => a.recordPayment(orderId, "balance", 1000, "cash", null, null, randomUUID(), 0), (e) => e instanceof gw.gateway.StaffOperationError, "the page showed nothing paid, but 450.00 was");
     order = await a.getOrder(orderId);
     assert.equal(order.deposit_received, true);
     assert.equal(order.amount_paid_minor, 45000);
     const receipt = order.payments.find((p) => p.id === p1).receipt_number;
     assert.match(receipt, /^R-\d{4}-\d{5}$/);
-    await assert.rejects(() => a.recordPayment(orderId, "balance", 1000, "bank_transfer", null, null), (e) => e instanceof gw.gateway.StaffOperationError, "only cash and Fawran are recorded through the website");
-    const p2 = await a.recordPayment(orderId, "balance", 100000, "cash", null, null);
+    await assert.rejects(() => a.recordPayment(orderId, "balance", 1000, "bank_transfer", null, null, randomUUID(), 45000), (e) => e instanceof gw.gateway.StaffOperationError, "only cash, card and Fawran are recorded through the website");
+    assert.equal((await a.getOrder(orderId)).amount_paid_minor, 45000, "nothing was recorded by the refused attempts");
+    const p2 = (await a.recordPayment(orderId, "balance", 100000, "cash", null, null, randomUUID(), 45000)).id;
     const receipt2 = (await a.getOrder(orderId)).payments.find((p) => p.id === p2).receipt_number;
     assert.notEqual(receipt2, receipt);
 

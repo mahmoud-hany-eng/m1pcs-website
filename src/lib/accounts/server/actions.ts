@@ -30,7 +30,7 @@ import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
-import { aftermathMessage, runAftermath } from "../shared/security-outcome";
+import { aftermathMessage, runAftermath, succeedsWithin, type Aftermath } from "../shared/security-outcome";
 import { EmailDeliveryError, sendSecurityEmail } from "./mailer";
 
 function assertEnabled(): void {
@@ -351,13 +351,17 @@ export async function verifyAuthenticatorAction(_previous: FormState, formData: 
   }
   // Only the authenticator set up through the Security page counts; the database names it.
   if (!status.authorized_factor_id) redirect("/auth/verify");
-  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: status.authorized_factor_id, code });
+  // The challenge is opened here, on the server, for the authorized factor; its id is what the database later checks (and spends) as the proof of this very verification.
+  const opened = await supabase.auth.mfa.challenge({ factorId: status.authorized_factor_id });
+  if (opened.error || !opened.data) return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
+  const challengeId = opened.data.id;
+  const { error } = await supabase.auth.mfa.verify({ factorId: status.authorized_factor_id, challengeId, code });
   if (error) {
     await authCall(auth, "record_totp_failure", [ip]).catch(() => undefined);
     return { status: "error", fieldErrors: { code: CODE_MESSAGES.totp_invalid } };
   }
   // The auth service has verified the authenticator for this very session (the token is now aal2). The database checks that itself before recording the authorization.
-  const { data, error: completeError } = await supabase.rpc("complete_totp_login", { p_remember: await readPendingRemember() });
+  const { data, error: completeError } = await supabase.rpc("complete_totp_login", { p_challenge: challengeId, p_remember: await readPendingRemember() });
   if (completeError) return { status: "error", message: "We could not finish signing you in. Nothing was changed. Please sign in again." };
   const expires = (data as { expires_at?: string } | null)?.expires_at;
   if (expires) await finishSecondStep(supabase, expires);
@@ -388,8 +392,8 @@ async function verifiedContext() {
 }
 
 /** The aftermath of a change to the second step: the other devices signed out, their authorization revoked, the notice emailed. Reports what really happened (see security-outcome.ts). */
-async function securityAftermath(supabase: AppSupabaseClient, email: string | null, kind: SecurityNotice, change: string): Promise<SecurityState> {
-  const outcome = await runAftermath({
+async function securityAftermath(supabase: AppSupabaseClient, email: string | null, kind: SecurityNotice, change: string, factorRecordRevoked?: boolean): Promise<SecurityState> {
+  const outcome: Aftermath = await runAftermath({
     signOutOthers: () => supabase.auth.signOut({ scope: "others" }),
     revokeAuthorization: async () => supabase.rpc("revoke_my_other_sessions"),
     sendNotice: async () => {
@@ -397,7 +401,8 @@ async function securityAftermath(supabase: AppSupabaseClient, email: string | nu
       await sendSecurityEmail(email, securityNoticeEmail(kind, await siteOrigin()));
     },
   });
-  if (!outcome.othersSignedOut || !outcome.notified) logFailure(`security change aftermath (other devices ${outcome.othersSignedOut}, notice ${outcome.notified})`, null);
+  if (factorRecordRevoked !== undefined) outcome.factorRecordRevoked = factorRecordRevoked;
+  if (!outcome.othersSignedOut || !outcome.notified || outcome.factorRecordRevoked === false) logFailure(`security change aftermath (other devices ${outcome.othersSignedOut}, notice ${outcome.notified}, factor record ${outcome.factorRecordRevoked ?? "n/a"})`, null);
   return { status: "success", message: aftermathMessage(change, outcome).message };
 }
 
@@ -514,8 +519,9 @@ export async function removeAuthenticatorAction(_previous: SecurityState, formDa
   }
   const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
   if (error) return { status: "error", message: GENERIC };
-  // The factor is gone; its authorization and the sign-ins that used it end too. (If this call fails the factor cannot sign anyone in anyway: the auth service no longer has it.)
-  await authCall(auth, "revoke_factor", [factor.id]).catch(() => undefined);
+  // The factor is gone; the database ends its authorization and the sign-ins that used it. A failure is retried once and then reported, never hidden: the removed factor cannot sign anyone in
+  // (the auth service no longer has it), and the aftermath below still ends the authorization of every other sign-in, but the user is told when the record could not be closed.
+  const recordRevoked = await succeedsWithin(() => authCall(auth, "revoke_factor", [factor.id]));
   revalidatePath("/account/security");
-  return securityAftermath(supabase, user.email, "authenticator_removed", "Your authenticator app was removed.");
+  return securityAftermath(supabase, user.email, "authenticator_removed", "Your authenticator app was removed.", recordRevoked);
 }

@@ -75,7 +75,9 @@ describe("the official Supabase stack: password-first second step, enrolment aut
   const verifyFactor = async (token, factor, code = totp(factor.totp?.secret ?? factor.secret)) => {
     const ch = await api.call(`/auth/v1/factors/${factor.id}/challenge`, { method: "POST", token, body: {} });
     assert.equal(ch.status, 200, ch.text);
-    return api.call(`/auth/v1/factors/${factor.id}/verify`, { method: "POST", token, body: { challenge_id: ch.json.id, code } });
+    const result = await api.call(`/auth/v1/factors/${factor.id}/verify`, { method: "POST", token, body: { challenge_id: ch.json.id, code } });
+    result.challengeId = ch.json.id; // the id the database is shown as the proof of this very verification
+    return result;
   };
 
   before(async () => {
@@ -141,7 +143,7 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     assert.deepEqual([status.verified, status.password_authenticated], [false, false]);
     assert.notEqual((await rpc("verify_login_code", token, { p_code: "123456" })).status, 200, "refused outright, not answered as an invalid code");
     await assert.rejects(gw.authCall(verifiedAuth(token), "issue_login_code", [false, null]), "no code can be issued to a recovery session");
-    assert.notEqual((await rpc("complete_totp_login", token, { p_remember: true })).status, 200);
+    assert.notEqual((await rpc("complete_totp_login", token, { p_challenge: "00000000-0000-4000-8000-000000000000", p_remember: true })).status, 200);
     // the new password is set, every session of the account ends (as the application's reset action does), and the old tokens no longer read anything
     const changed = await api.call("/auth/v1/user", { method: "PUT", token, body: { password: "Another-synthetic-passphrase-2" } });
     assert.equal(changed.status, 200, changed.text);
@@ -232,8 +234,17 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     assert.equal(verify2.status, 200, verify2.text);
     const aal2 = verify2.json.access_token;
     assert.deepEqual((await customers(aal2)).json, [], "aal2 alone is not authorization");
-    const done = await rpc("complete_totp_login", aal2, { p_remember: false });
+    // a second password-only session of the same account: the auth service itself refuses it a factor of its own (an account that has one cannot enrol another below aal2), and it cannot use
+    // an invented id nor the verification of this session
+    const other = await passwordSession(u.email);
+    assert.equal((await api.call("/auth/v1/factors", { method: "POST", token: other.access_token, body: { factor_type: "totp", friendly_name: "rogue", issuer: "M1 test" } })).status, 403);
+    for (const id of ["11111111-1111-4111-8111-111111111111", verify2.challengeId]) {
+      assert.notEqual((await rpc("complete_totp_login", other.access_token, { p_challenge: id, p_remember: false })).status, 200, `the other session must not complete with ${id}`);
+    }
+    assert.deepEqual((await customers(other.access_token)).json, [], "the other session still reads nothing");
+    const done = await rpc("complete_totp_login", aal2, { p_challenge: verify2.challengeId, p_remember: false });
     assert.equal(done.status, 200, done.text);
+    assert.notEqual((await rpc("complete_totp_login", aal2, { p_challenge: verify2.challengeId, p_remember: false })).status, 200, "a verification is spent once");
     assert.equal((await customers(aal2)).json.length, 1);
     const st = (await rpc("my_auth_status", aal2)).json;
     const hours = (new Date(st.expires_at).getTime() - Date.now()) / 3_600_000;

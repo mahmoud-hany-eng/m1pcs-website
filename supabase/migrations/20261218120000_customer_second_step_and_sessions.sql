@@ -3,7 +3,7 @@
 -- THE MODEL. A customer is authorized in the database only while the sign-in SESSION named in the verified token has a row in private.customer_sessions that is not revoked and not past its
 -- absolute deadline, and the auth service still holds that session. The row is written ONLY by
 --   * public.verify_login_code(code): the six-digit e-mail code of a challenge issued to this very session, after PASSWORD authentication (the token's amr lists the password method), or
---   * public.complete_totp_login(remember): the native TOTP factor was verified for this very session (the token is aal2, amr lists totp and password, and the auth service's own record
+--   * public.complete_totp_login(challenge, remember): the native TOTP factor was verified for this very session (the token is aal2, amr lists totp and password, and the auth service's own record
 --     auth.mfa_amr_claims shows a fresh totp verification for the session).
 -- A session that came from an e-mail link, a one-time code of the auth service or a recovery link has no password in its amr, so it can never get a row. The deadline (7 or 30 days) is calculated
 -- here, from the moment the second step was completed, and a token refresh never moves it. Nothing comes from user-editable metadata or from the browser.
@@ -105,13 +105,23 @@ create table if not exists private.customer_factors (
   revoked_at timestamptz
 );
 create index if not exists customer_factors_user_idx on private.customer_factors (user_id);
+
+-- Verification evidence is single use: each successful authenticator verification (an auth-service challenge) can complete exactly one sign-in, for the session that presented it.
+create table if not exists private.totp_challenges_used (
+  challenge_id uuid primary key,
+  user_id uuid not null,
+  session_id uuid not null,
+  factor_id uuid not null,
+  used_at timestamptz not null default now()
+);
 create table if not exists private.auth_reauth (session_id uuid primary key, user_id uuid not null, at timestamptz not null default now());
 alter table private.customer_sessions enable row level security;
 alter table private.login_challenges enable row level security;
 alter table private.auth_attempts enable row level security;
 alter table private.auth_reauth enable row level security;
 alter table private.customer_factors enable row level security;
-revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth, private.customer_factors from public, anon, authenticated, service_role;
+alter table private.totp_challenges_used enable row level security;
+revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth, private.customer_factors, private.totp_challenges_used from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -274,30 +284,40 @@ end;
 $$;
 revoke all on function private.start_customer_session(text, boolean) from public;
 
-create or replace function public.complete_totp_login(p_remember boolean default false)
+create or replace function public.complete_totp_login(p_challenge uuid, p_remember boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
+  uid uuid := (select auth.uid());
   sid uuid := private.auth_session_id();
   fid uuid;
-  verified_at timestamptz;
+  rows int;
 begin
-  if (select auth.uid()) is null then
+  if uid is null or sid is null or p_challenge is null then
     raise exception 'permission denied' using errcode = '42501';
   end if;
-  -- password first, then the authenticator, both in the token of this session; and the auth service's own record shows a fresh authenticator verification for it
+  -- password first, then the authenticator, both in the token of this session; and the auth service's own record shows a fresh authenticator verification for THIS session
   if coalesce((select auth.jwt()) ->> 'aal', '') <> 'aal2' or not private.jwt_has_amr('password') or not private.jwt_has_amr('totp')
      or not exists (select 1 from auth.mfa_amr_claims c where c.session_id = sid and c.authentication_method = 'totp' and c.updated_at > now() - interval '2 minutes') then
     raise exception 'permission denied: the authenticator was not verified for this sign-in' using errcode = '42501';
   end if;
-  -- ...and the factor that was just verified must be one that was set up through our enrollment (see private.customer_factors). The auth service does not name the factor in the token, so the check is:
-  -- the user's most recent successful verification (in the auth service's own challenge record) belongs to an authorized, not revoked factor. A password-only session that enrols and verifies its own
-  -- factor through the auth API is therefore refused, whatever aal2 the token then shows.
-  select c.factor_id, c.verified_at into fid, verified_at
-    from auth.mfa_challenges c join auth.mfa_factors f on f.id = c.factor_id
-   where f.user_id = (select auth.uid()) and c.verified_at is not null order by c.verified_at desc limit 1;
-  if fid is null or verified_at < now() - interval '2 minutes'
-     or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = (select auth.uid()) and cf.authorized_at is not null and cf.revoked_at is null) then
+  -- The verification is named, not guessed: the caller presents the id of the challenge the auth service verified. It must (1) be a verification the auth service itself recorded as successful, just now,
+  -- (2) have been opened after this session began, (3) belong to a factor of this very account that was set up through our enrolment and is not revoked, and (4) never have been used before. A challenge
+  -- is created by whoever opens it, but it only becomes verified with the correct code, so an id that was not verified for the authorized factor proves nothing; an id used once is spent, so one
+  -- session cannot borrow the verification of another.
+  select c.factor_id into fid
+    from auth.mfa_challenges c
+    join auth.mfa_factors f on f.id = c.factor_id
+    join auth.sessions s on s.id = sid and s.user_id = uid
+   where c.id = p_challenge and f.user_id = uid and f.status = 'verified' and c.verified_at is not null
+     and c.verified_at > now() - interval '2 minutes' and c.created_at >= s.created_at - interval '5 seconds';
+  if fid is null
+     or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null) then
     raise exception 'permission denied: this authenticator was not set up through the account Security page' using errcode = '42501';
+  end if;
+  insert into private.totp_challenges_used (challenge_id, user_id, session_id, factor_id) values (p_challenge, uid, sid, fid) on conflict do nothing;
+  get diagnostics rows = row_count;
+  if rows = 0 then
+    raise exception 'permission denied: this verification was already used' using errcode = '42501';
   end if;
   return private.start_customer_session('totp', coalesce(p_remember, false));
 end;
@@ -566,7 +586,7 @@ returns boolean language sql stable security definer set search_path = '' as $$ 
 do $grants$
 declare f text;
 begin
-  foreach f in array array['public.complete_totp_login(boolean)', 'public.verify_login_code(text)', 'public.revoke_my_other_sessions()', 'public.my_auth_status()'] loop
+  foreach f in array array['public.complete_totp_login(uuid, boolean)', 'public.verify_login_code(text)', 'public.revoke_my_other_sessions()', 'public.my_auth_status()'] loop
     execute format('revoke all on function %s from public, anon, service_role', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

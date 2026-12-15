@@ -74,7 +74,7 @@ database.
 
 ```
 supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-# applies the 15 migrations to a fresh Postgres, starts Auth, the REST layer, Kong and Mailpit (http://127.0.0.1:54324)
+# applies every migration to a fresh Postgres, starts Auth, the REST layer, Kong and Mailpit (http://127.0.0.1:54324)
 supabase db reset                 # re-applies the migrations after you change one
 npm run real:test                 # 50 API, staff and gateway tests against the real services
 npm run real:e2e                  # 22 browser journeys (customers and staff, desktop and phone width); builds the site if needed
@@ -86,6 +86,29 @@ The tests read the stack's address and keys from `supabase status -o json` (set 
 or from `M1_STACK_*` variables; keys are never written to a file. The staff gateway login is given a throw-away password
 for the test run only, and set back to no login afterwards. They run **serially** (`--test-concurrency=1`) because they
 share one database.
+
+### Without Docker: the native runtime (proven in PLAT-0021)
+
+The CLI 3.x can run the same official services (real Auth, REST layer, Postgres 15 image, Mailpit) as plain processes. Used for the PLAT-0021 verification; reuse it as is:
+
+```
+mkdir /tmp/sbcli /tmp/sbwork && cd /tmp/sbcli && npm init -y && npm i supabase        # scratch folders, not this project
+useradd -m supabase-postgres                                                         # Postgres will not run as root: any non-root user
+cp -r <repo>/supabase /tmp/sbwork/supabase && rm -rf /tmp/sbwork/supabase/tests && chmod -R a+rX /tmp/sbwork
+cd /tmp/sbwork && SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_NATIVE_POSTGRES_USER=supabase-postgres \
+  /tmp/sbcli/node_modules/.bin/supabase start --runtime native -x realtime,storage,functions,studio > /tmp/stack.log
+```
+
+* It applies every migration itself (about a minute). After a migration changes, run `supabase db reset` (a plain restart keeps the old data).
+* `-x` accepts only: rest, auth, realtime, storage, functions, studio, mail, analytics, pooler.
+* `supabase status` prints no keys in this mode; the start output's last JSON line has an `env` object (`API_URL`, `ANON_KEY`, `SERVICE_ROLE_KEY`, `DB_URL`). Export them as `M1_STACK_URL`, `M1_STACK_ANON_KEY`, `M1_STACK_SERVICE_KEY`, `M1_STACK_DB_URL` (and `M1_STACK_MAIL_URL=http://127.0.0.1:54324`) into a private file that is deleted afterwards. The local default JWT secret (`super-secret-jwt-token-with-at-least-32-characters-long`) is `M1_STACK_JWT_SECRET`; without it one API test is skipped, and a skip is not a pass.
+* Run `npm run real:test` (API 37, staff 13, second step 6 tests). The second-step suite takes about 100 s because TOTP codes are accepted once per 30-second step.
+* Stop with `supabase stop` (not `--no-backup`), then delete `/tmp/sbwork`, `/tmp/sbcli`, the env file and `~/.supabase`, and the temporary user.
+* The CLI documentation host may be blocked in a sandbox; the CLI's own `--help` and this section are enough.
+
+### These suites are for a disposable local stack ONLY
+
+They change settings, gateway credentials, staff fixtures and authentication timestamps. `tests/real/stack.mjs` refuses (the run fails, it does not skip) any target whose API, database or mail address is not on this machine, before any test connects; `tests/real-stack-guard.test.mjs` proves that in CI. Never work around it. Checking a hosted project is a separate, read-only matter: `docs/project-memory/architecture/AUTH_HOSTED_SMOKE_CHECKLIST.md`.
 
 **This is not a test of a hosted project.** What it can and cannot prove is in
 `docs/project-memory/architecture/CUSTOMER_ACCOUNTS.md` (section 9) and `tests/REAL_SUPABASE_CHECKS.md`.

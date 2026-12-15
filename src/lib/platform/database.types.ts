@@ -350,7 +350,7 @@ export interface CustomerFunctions {
   /** Checks the six-digit e-mail code of the caller's own sign-in. A wrong answer says only invalid, expired or locked. */
   verify_login_code: { args: { p_code: string }; returns: { ok: boolean; reason?: "invalid" | "expired" | "locked"; expires_at?: Timestamp; already?: boolean } };
   /** Records the authorization of a session whose authenticator the auth service verified; the deadline is calculated by the database. */
-  complete_totp_login: { args: { p_remember?: boolean }; returns: { method: "email_otp" | "totp"; expires_at: Timestamp } };
+  complete_totp_login: { args: { p_challenge: string; p_remember?: boolean }; returns: { method: "email_otp" | "totp"; expires_at: Timestamp } };
   /** Ends the authorization of every other sign-in of the caller's account. Returns how many. */
   revoke_my_other_sessions: { args: Record<string, never>; returns: number };
 }

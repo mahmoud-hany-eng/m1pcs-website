@@ -178,4 +178,23 @@ describe("what the Security page says after a change (PLAT-0021)", () => {
     assert.deepEqual(a, { othersSignedOut: false, notified: false });
     assert.ok(!/secret|credential|smtp|@|[0-9]{6}/i.test(m), m);
   });
+  it("removing the authenticator: a failed revocation of its record is retried once, then reported plainly, never hidden and never as a full success", async () => {
+    let tries = 0;
+    assert.equal(await outcome.succeedsWithin(async () => { tries += 1; if (tries === 1) throw new Error("db detail"); }), true, "the retry succeeds");
+    assert.equal(tries, 2);
+    tries = 0;
+    assert.equal(await outcome.succeedsWithin(async () => { tries += 1; throw new Error("db detail"); }), false);
+    assert.equal(tries, 2, "exactly two attempts");
+    for (const [steps, devices] of [[{}, /Your other devices were signed out\./], [{ signOutOthers: bad }, /could not confirm that your other devices were signed out[^]*change your password/]]) {
+      const a = { ...(await run(steps)), factorRecordRevoked: false };
+      const m = outcome.aftermathMessage("Your authenticator app was removed.", a);
+      assert.equal(m.complete, false);
+      assert.match(m.message, /can no longer be used to sign in, but we could not finish tidying its record/);
+      assert.match(m.message, devices);
+      assert.match(m.message, /contact support/);
+      assert.ok(!/db detail|secret|@|[0-9]{6}/i.test(m.message), m.message);
+    }
+    // success of the record keeps the ordinary messages
+    assert.equal(outcome.aftermathMessage("Your authenticator app was removed.", { ...(await run({})), factorRecordRevoked: true }).complete, true);
+  });
 });

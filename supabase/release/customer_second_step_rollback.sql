@@ -28,7 +28,7 @@ begin
   end loop;
 end
 $pol$;
-drop function if exists public.complete_totp_login(boolean);
+drop function if exists public.complete_totp_login(uuid, boolean);
 drop function if exists public.verify_login_code(text);
 drop function if exists public.revoke_my_other_sessions();
 drop function if exists public.my_auth_status();
@@ -53,6 +53,7 @@ drop function if exists private.auth_session_id();
 drop function if exists private.auth_setting(text);
 drop table if exists private.auth_reauth;
 drop table if exists private.customer_factors;
+drop table if exists private.totp_challenges_used;
 drop table if exists private.auth_attempts;
 drop table if exists private.login_challenges;
 drop table if exists private.customer_sessions;
