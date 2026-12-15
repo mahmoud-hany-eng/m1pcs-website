@@ -40,7 +40,7 @@ suite("business expenses (PLAT-0020)", () => {
     (select md5(string_agg(private.financial_report_data(2026, m)::text || private.financial_report_data(2027, m)::text, '|' order by m)) from generate_series(1, 12) m)));`);
 
   before(() => {
-    db = startDatabase({ schedule: "confirmed" });
+    db = startDatabase({ schedule: "confirmed", before: "20261218120000_customer_second_step_and_sessions.sql" });
     // a genuine completed order so the reports have real figures to protect
     const items = [{ kind: "component", description: "SYNTHETIC TEST item", quantity: 1, unit_price_minor: 300000 }];
     const r = db.cluster.psql(`begin;\n${newOrder({ customer: ID.custA, items, into: "o", who: AS.olivia })}commit;`);

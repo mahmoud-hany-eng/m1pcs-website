@@ -244,7 +244,8 @@ describe("there is no passwordless sign-in: one email-and-password form, and not
 
   it("the only way to sign in anywhere in the source is signInWithPassword: no OTP, magic link, anonymous, OAuth, ID-token, SSO or web3 sign-in is called", () => {
     const signIns = authCalls().filter((c) => /:signIn/.test(c));
-    assert.deepEqual(signIns, ["src/lib/accounts/server/actions.ts:signInWithPassword"]);
+    // The second one is the Security page asking for the password again before a security change: a throwaway client that keeps no session (PLAT-0021).
+    assert.deepEqual(signIns, ["src/lib/accounts/server/actions.ts:signInWithPassword", "src/lib/accounts/server/actions.ts:signInWithPassword"]);
     for (const file of sourceFiles()) {
       const text = strip(read(file));
       assert.doesNotMatch(text, /signInWithOtp|signInAnonymously|signInWithOAuth|signInWithIdToken|signInWithSSO|signInWithWeb3|shouldCreateUser/, `${file} must not offer a passwordless sign-in`);
@@ -253,7 +254,7 @@ describe("there is no passwordless sign-in: one email-and-password form, and not
 
   it("the account server actions are exactly the known set: a new one (for instance an e-mail-link action) must be added to this list on purpose", () => {
     const names = [...actions.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1]).sort();
-    assert.deepEqual(names, ["claimAction", "createProfileAction", "requestPasswordResetAction", "resendConfirmationAction", "signInAction", "signOutAction", "signUpAction", "updatePasswordAction", "updateProfileAction"]);
+    assert.deepEqual(names, ["cancelSecondStepAction", "claimAction", "confirmAuthenticatorSetupAction", "confirmPasswordAction", "createProfileAction", "removeAuthenticatorAction", "requestPasswordResetAction", "resendConfirmationAction", "sendEmailCodeAction", "signInAction", "signOutAction", "signUpAction", "startAuthenticatorSetupAction", "updatePasswordAction", "updateProfileAction", "verifyAuthenticatorAction", "verifyEmailCodeAction"]);
     assert.doesNotMatch(actions, /emailLinkAction/);
   });
 
