@@ -7,6 +7,7 @@ register("./support/alias-loader.mjs", import.meta.url);
 const { loginCodeEmail, securityNoticeEmail } = await import("../../src/lib/accounts/server/email-templates.ts");
 const second = await import("../../src/lib/accounts/shared/second-step.ts");
 const cookies = await import("../../src/lib/accounts/shared/cookies.ts");
+const outcome = await import("../../src/lib/accounts/shared/security-outcome.ts");
 
 const ORIGIN = "https://example.test";
 
@@ -123,5 +124,58 @@ describe("the mail sender fails closed (PLAT-0021)", () => {
       server.close();
     }
     await assert.rejects(sendSecurityEmail("customer@example.test", msg, { ...env, RESEND_API_URL: "http://127.0.0.1:1" }), EmailDeliveryError, "unreachable");
+  });
+});
+
+describe("what the Security page says after a change (PLAT-0021)", () => {
+  const ok = async () => ({ error: null });
+  const bad = async () => ({ error: { message: "secret detail the customer must never see" } });
+  const sent = async () => undefined;
+  const refused = async () => {
+    throw new Error("smtp credential or address detail");
+  };
+  const run = (steps) => outcome.runAftermath({ signOutOthers: ok, revokeAuthorization: ok, sendNotice: sent, ...steps });
+
+  it("everything done: it says so", async () => {
+    const a = await run({});
+    assert.deepEqual(a, { othersSignedOut: true, notified: true });
+    const m = outcome.aftermathMessage("Your authenticator app is set up.", a);
+    assert.equal(m.complete, true);
+    assert.match(m.message, /other devices were signed out, and we sent a notice/);
+  });
+  it("a notice that was not accepted is never reported as sent, while the change and the sign-outs are", async () => {
+    const a = await run({ sendNotice: refused });
+    assert.deepEqual(a, { othersSignedOut: true, notified: false });
+    const m = outcome.aftermathMessage("Your authenticator app was removed.", a);
+    assert.equal(m.complete, false);
+    assert.match(m.message, /^Your authenticator app was removed\. Your other devices were signed out\. We could not send the notice email\.$/);
+    assert.ok(!/sent a notice/.test(m.message));
+  });
+  it("a failed sign-out of the other devices, at the auth service or in the database, is never reported as done, and the advice is to change the password", async () => {
+    for (const steps of [{ signOutOthers: bad }, { revokeAuthorization: bad }, { signOutOthers: async () => { throw new Error("network"); } }, { revokeAuthorization: async () => { throw new Error("network"); } }]) {
+      const a = await run(steps);
+      assert.equal(a.othersSignedOut, false);
+      const m = outcome.aftermathMessage("Your authenticator app is set up.", a);
+      assert.equal(m.complete, false);
+      assert.match(m.message, /could not confirm that your other devices were signed out/);
+      assert.match(m.message, /change your password/);
+      assert.match(m.message, /We sent a notice to your email address\./, "the notice was still sent and is reported");
+      assert.ok(!/signed out, and we sent/.test(m.message));
+    }
+  });
+  it("every step runs even when another failed (a failed notice must not skip the revocation, nor the reverse)", async () => {
+    const calls = [];
+    await outcome.runAftermath({
+      signOutOthers: async () => { calls.push("auth"); return { error: { message: "x" } }; },
+      revokeAuthorization: async () => { calls.push("db"); return { error: null }; },
+      sendNotice: async () => { calls.push("mail"); throw new Error("x"); },
+    });
+    assert.deepEqual(calls, ["auth", "db", "mail"]);
+  });
+  it("no message carries an error text, an address, a code or a secret", async () => {
+    const a = await run({ signOutOthers: bad, sendNotice: refused, revokeAuthorization: bad });
+    const m = outcome.aftermathMessage("Your authenticator app was removed.", a).message;
+    assert.deepEqual(a, { othersSignedOut: false, notified: false });
+    assert.ok(!/secret|credential|smtp|@|[0-9]{6}/i.test(m), m);
   });
 });

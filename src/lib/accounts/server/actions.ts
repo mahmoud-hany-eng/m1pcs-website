@@ -30,7 +30,8 @@ import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
-import { sendSecurityEmail } from "./mailer";
+import { aftermathMessage, runAftermath } from "../shared/security-outcome";
+import { EmailDeliveryError, sendSecurityEmail } from "./mailer";
 
 function assertEnabled(): void {
   if (!customerAccountsGate(process.env).enabled) notFound();
@@ -348,10 +349,9 @@ export async function verifyAuthenticatorAction(_previous: FormState, formData: 
     if (error instanceof AuthLimitError) return { status: "error", message: CODE_MESSAGES.totp_limit };
     return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
   }
-  const { data: factors } = await supabase.auth.mfa.listFactors();
-  const factor = factors?.totp?.find((f) => f.status === "verified");
-  if (!factor) redirect("/auth/verify");
-  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+  // Only the authenticator set up through the Security page counts; the database names it.
+  if (!status.authorized_factor_id) redirect("/auth/verify");
+  const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: status.authorized_factor_id, code });
   if (error) {
     await authCall(auth, "record_totp_failure", [ip]).catch(() => undefined);
     return { status: "error", fieldErrors: { code: CODE_MESSAGES.totp_invalid } };
@@ -387,18 +387,18 @@ async function verifiedContext() {
   return { user, supabase, auth };
 }
 
-async function notify(email: string | null, kind: SecurityNotice): Promise<void> {
-  if (!email) return;
-  try {
-    await sendSecurityEmail(email, securityNoticeEmail(kind, await siteOrigin()));
-  } catch {
-    // The change is already made; a notice that could not be sent is reported on the page, never hidden, but never blocks the change.
-  }
-}
-
-async function endOtherSessions(supabase: AppSupabaseClient): Promise<void> {
-  await supabase.auth.signOut({ scope: "others" });
-  await supabase.rpc("revoke_my_other_sessions");
+/** The aftermath of a change to the second step: the other devices signed out, their authorization revoked, the notice emailed. Reports what really happened (see security-outcome.ts). */
+async function securityAftermath(supabase: AppSupabaseClient, email: string | null, kind: SecurityNotice, change: string): Promise<SecurityState> {
+  const outcome = await runAftermath({
+    signOutOthers: () => supabase.auth.signOut({ scope: "others" }),
+    revokeAuthorization: async () => supabase.rpc("revoke_my_other_sessions"),
+    sendNotice: async () => {
+      if (!email) throw new EmailDeliveryError();
+      await sendSecurityEmail(email, securityNoticeEmail(kind, await siteOrigin()));
+    },
+  });
+  if (!outcome.othersSignedOut || !outcome.notified) logFailure(`security change aftermath (other devices ${outcome.othersSignedOut}, notice ${outcome.notified})`, null);
+  return { status: "success", message: aftermathMessage(change, outcome).message };
 }
 
 /** The password typed again. It is checked by the auth service with a throwaway client (no cookies, no session kept), and the server records, in the database, that it was just checked. */
@@ -439,12 +439,21 @@ export async function startAuthenticatorSetupAction(_previous: SecurityState, _f
   const { supabase, auth } = await verifiedContext();
   const stale = await freshOrMessage(auth);
   if (stale) return stale;
-  const { data: factors } = await supabase.auth.mfa.listFactors();
-  if (factors?.totp?.some((f) => f.status === "verified")) return { status: "error", message: "An authenticator app is already set up. Remove it first to set up another." };
+  const status = await getAuthStatus(supabase);
+  if (status?.authenticator_enabled) return { status: "error", message: "An authenticator app is already set up. Remove it first to set up another." };
+  if (status?.unrecognized_authenticator) return { status: "error", message: "An authenticator that was not set up on this page is on your account, so it cannot be used to sign in. Contact us to have it removed." };
   // An earlier attempt that was never finished is discarded, so abandoned setups do not pile up (an unverified factor never grants anything).
+  const { data: factors } = await supabase.auth.mfa.listFactors();
   for (const f of factors?.all ?? []) if (f.factor_type === "totp" && f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
   const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `Authenticator ${new Date().toISOString().slice(0, 10)}`, issuer: "M1 Gaming PCs" });
   if (error || !data) return { status: "error", message: GENERIC };
+  // The factor counts for sign-in only if it is begun HERE, by this verified session after the password was confirmed, and activated by the same session after its first code.
+  try {
+    await authCall(auth, "begin_factor", [data.id]);
+  } catch {
+    await supabase.auth.mfa.unenroll({ factorId: data.id });
+    return { status: "error", message: GENERIC };
+  }
   return { status: "enroll", factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
 }
 
@@ -470,10 +479,15 @@ export async function confirmAuthenticatorSetupAction(_previous: SecurityState, 
     await authCall(auth, "record_totp_failure", [null]).catch(() => undefined);
     return { status: "error", message: CODE_MESSAGES.totp_invalid, field: "code" };
   }
-  await endOtherSessions(supabase);
-  await notify(user.email, "authenticator_enabled");
+  // The auth service has verified it; now the database activates it for sign-in, only if it was begun through this page by this session. If that is refused, the factor is removed again.
+  try {
+    await authCall(auth, "authorize_factor", [factorId]);
+  } catch {
+    await supabase.auth.mfa.unenroll({ factorId });
+    return { status: "error", message: "We could not turn the authenticator app on. Nothing was changed. Please start again." };
+  }
   revalidatePath("/account/security");
-  return { status: "success", message: "Your authenticator app is set up. Other devices were signed out, and we emailed you a notice." };
+  return securityAftermath(supabase, user.email, "authenticator_enabled", "Your authenticator app is set up.");
 }
 
 /** Removing it needs the password again AND a current code from the app (the auth service allows a verified factor to be removed only from a session that used it). */
@@ -489,8 +503,9 @@ export async function removeAuthenticatorAction(_previous: SecurityState, formDa
   } catch (error) {
     return { status: "error", message: error instanceof AuthLimitError ? CODE_MESSAGES.totp_limit : GENERIC };
   }
+  const status = await getAuthStatus(supabase);
   const { data: factors } = await supabase.auth.mfa.listFactors();
-  const factor = factors?.totp?.find((f) => f.status === "verified");
+  const factor = factors?.totp?.find((f) => f.status === "verified" && (!status?.authorized_factor_id || f.id === status.authorized_factor_id));
   if (!factor) return { status: "error", message: "No authenticator app is set up." };
   const verified = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
   if (verified.error) {
@@ -499,8 +514,8 @@ export async function removeAuthenticatorAction(_previous: SecurityState, formDa
   }
   const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
   if (error) return { status: "error", message: GENERIC };
-  await endOtherSessions(supabase);
-  await notify(user.email, "authenticator_removed");
+  // The factor is gone; its authorization and the sign-ins that used it end too. (If this call fails the factor cannot sign anyone in anyway: the auth service no longer has it.)
+  await authCall(auth, "revoke_factor", [factor.id]).catch(() => undefined);
   revalidatePath("/account/security");
-  return { status: "success", message: "Your authenticator app was removed. Other devices were signed out, and we emailed you a notice." };
+  return securityAftermath(supabase, user.email, "authenticator_removed", "Your authenticator app was removed.");
 }

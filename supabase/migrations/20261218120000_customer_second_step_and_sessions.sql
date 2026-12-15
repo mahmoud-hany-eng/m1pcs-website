@@ -93,12 +93,25 @@ create table if not exists private.auth_attempts (
 );
 create index if not exists auth_attempts_user_idx on private.auth_attempts (user_id, kind, at desc);
 create index if not exists auth_attempts_ip_idx on private.auth_attempts (ip_hash, kind, at desc) where ip_hash is not null;
+-- The authenticator factors that were set up THROUGH OUR ENROLLMENT: begun by a fully verified customer session after a recent password confirmation (begun_at), and activated by the same session
+-- once the auth service verified the factor (authorized_at). Only such a factor can authorize a customer sign-in. A factor made directly with the auth API, or by a password-only session, is
+-- never in this table, so it can never satisfy the second step.
+create table if not exists private.customer_factors (
+  factor_id uuid primary key,
+  user_id uuid not null,
+  session_id uuid not null,
+  begun_at timestamptz not null default now(),
+  authorized_at timestamptz,
+  revoked_at timestamptz
+);
+create index if not exists customer_factors_user_idx on private.customer_factors (user_id);
 create table if not exists private.auth_reauth (session_id uuid primary key, user_id uuid not null, at timestamptz not null default now());
 alter table private.customer_sessions enable row level security;
 alter table private.login_challenges enable row level security;
 alter table private.auth_attempts enable row level security;
 alter table private.auth_reauth enable row level security;
-revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth from public, anon, authenticated, service_role;
+alter table private.customer_factors enable row level security;
+revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth, private.customer_factors from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -263,7 +276,10 @@ revoke all on function private.start_customer_session(text, boolean) from public
 
 create or replace function public.complete_totp_login(p_remember boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare sid uuid := private.auth_session_id();
+declare
+  sid uuid := private.auth_session_id();
+  fid uuid;
+  verified_at timestamptz;
 begin
   if (select auth.uid()) is null then
     raise exception 'permission denied' using errcode = '42501';
@@ -272,6 +288,16 @@ begin
   if coalesce((select auth.jwt()) ->> 'aal', '') <> 'aal2' or not private.jwt_has_amr('password') or not private.jwt_has_amr('totp')
      or not exists (select 1 from auth.mfa_amr_claims c where c.session_id = sid and c.authentication_method = 'totp' and c.updated_at > now() - interval '2 minutes') then
     raise exception 'permission denied: the authenticator was not verified for this sign-in' using errcode = '42501';
+  end if;
+  -- ...and the factor that was just verified must be one that was set up through our enrollment (see private.customer_factors). The auth service does not name the factor in the token, so the check is:
+  -- the user's most recent successful verification (in the auth service's own challenge record) belongs to an authorized, not revoked factor. A password-only session that enrols and verifies its own
+  -- factor through the auth API is therefore refused, whatever aal2 the token then shows.
+  select c.factor_id, c.verified_at into fid, verified_at
+    from auth.mfa_challenges c join auth.mfa_factors f on f.id = c.factor_id
+   where f.user_id = (select auth.uid()) and c.verified_at is not null order by c.verified_at desc limit 1;
+  if fid is null or verified_at < now() - interval '2 minutes'
+     or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = (select auth.uid()) and cf.authorized_at is not null and cf.revoked_at is null) then
+    raise exception 'permission denied: this authenticator was not set up through the account Security page' using errcode = '42501';
   end if;
   return private.start_customer_session('totp', coalesce(p_remember, false));
 end;
@@ -458,6 +484,54 @@ begin
 end;
 $$;
 
+
+-- Enrollment authorization (gateway only). begin: right after the auth service created the (unverified) factor, by a fully verified customer session that confirmed the password in the last 10 minutes.
+create or replace function admin.auth_begin_factor(p_factor_id uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare uid uuid := (select auth.uid());
+begin
+  if not private.via_gateway() or not private.customer_session_ok() or not coalesce(admin.auth_reauth_fresh(), false) then
+    raise exception 'permission denied: a verified sign-in and a recent password confirmation are required' using errcode = '42501';
+  end if;
+  if not exists (select 1 from auth.mfa_factors f where f.id = p_factor_id and f.user_id = uid and f.factor_type = 'totp' and f.status = 'unverified' and f.created_at > now() - interval '15 minutes') then
+    raise exception 'permission denied: no such new authenticator' using errcode = '42501';
+  end if;
+  insert into private.customer_factors (factor_id, user_id, session_id) values (p_factor_id, uid, private.auth_session_id())
+  on conflict (factor_id) do nothing;
+end;
+$$;
+
+-- authorize: after the auth service verified the factor with a code. Same account, the very session that began it, a fresh password confirmation, and a successful verification of THIS factor just now.
+create or replace function admin.auth_authorize_factor(p_factor_id uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare uid uuid := (select auth.uid());
+begin
+  if not private.via_gateway() or not private.customer_session_ok() or not coalesce(admin.auth_reauth_fresh(), false) then
+    raise exception 'permission denied: a verified sign-in and a recent password confirmation are required' using errcode = '42501';
+  end if;
+  if not exists (select 1 from private.customer_factors cf where cf.factor_id = p_factor_id and cf.user_id = uid and cf.session_id = private.auth_session_id() and cf.authorized_at is null and cf.revoked_at is null
+                 and cf.begun_at > now() - interval '30 minutes')
+     or not exists (select 1 from auth.mfa_factors f where f.id = p_factor_id and f.user_id = uid and f.status = 'verified')
+     or not exists (select 1 from auth.mfa_challenges c where c.factor_id = p_factor_id and c.verified_at is not null and c.verified_at > now() - interval '2 minutes') then
+    raise exception 'permission denied: this authenticator cannot be activated' using errcode = '42501';
+  end if;
+  update private.customer_factors set authorized_at = now() where factor_id = p_factor_id;
+end;
+$$;
+
+-- revoke: after the auth service removed the factor (or when one must stop counting). It also ends the authorization of every OTHER session that signed in with an authenticator.
+create or replace function admin.auth_revoke_factor(p_factor_id uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare uid uuid := (select auth.uid());
+begin
+  if not private.via_gateway() or not private.customer_session_ok() or not coalesce(admin.auth_reauth_fresh(), false) then
+    raise exception 'permission denied: a verified sign-in and a recent password confirmation are required' using errcode = '42501';
+  end if;
+  update private.customer_factors set revoked_at = now() where factor_id = p_factor_id and user_id = uid and revoked_at is null;
+  update private.customer_sessions set revoked_at = now() where user_id = uid and method = 'totp' and session_id is distinct from private.auth_session_id() and revoked_at is null;
+end;
+$$;
+
 -- what the sign-in screens need (readable without the second step: it says nothing about the account's data)
 create or replace function public.my_auth_status()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
@@ -471,7 +545,13 @@ begin
   select * into p from private.customer_sessions where session_id = private.auth_session_id() and user_id = uid and revoked_at is null and expires_at > now();
   return jsonb_build_object('verified', found, 'method', p.method, 'remember', p.remember, 'expires_at', p.expires_at,
     'password_authenticated', private.jwt_has_amr('password'),
-    'authenticator_enabled', exists (select 1 from auth.mfa_factors f where f.user_id = uid and f.factor_type = 'totp' and f.status = 'verified'),
+    -- only an authenticator set up through our enrollment counts; one made directly with the auth service is not offered at sign-in
+    'authenticator_enabled', exists (select 1 from private.customer_factors cf join auth.mfa_factors f on f.id = cf.factor_id where cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null
+                                      and f.user_id = uid and f.factor_type = 'totp' and f.status = 'verified'),
+    'authorized_factor_id', (select cf.factor_id from private.customer_factors cf join auth.mfa_factors f on f.id = cf.factor_id where cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null
+                              and f.user_id = uid and f.factor_type = 'totp' and f.status = 'verified' order by cf.authorized_at desc limit 1),
+    'unrecognized_authenticator', exists (select 1 from auth.mfa_factors f where f.user_id = uid and f.factor_type = 'totp' and f.status = 'verified'
+                                           and not exists (select 1 from private.customer_factors cf where cf.factor_id = f.id and cf.authorized_at is not null and cf.revoked_at is null)),
     'code_sent_at', (select max(a.at) from private.auth_attempts a where a.session_id = private.auth_session_id() and a.kind = 'code_issue'),
     'code_live', exists (select 1 from private.login_challenges c where c.session_id = private.auth_session_id() and c.user_id = uid and c.consumed_at is null and c.superseded_at is null
                            and c.expires_at > now() and c.attempts < 5),
@@ -491,7 +571,7 @@ begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
   foreach f in array array['admin.auth_issue_login_code(boolean, text)', 'admin.auth_cancel_login_code(uuid)', 'admin.auth_check_totp_allowed(text)', 'admin.auth_record_totp_failure(text)',
-                           'admin.auth_mark_reauth()', 'admin.auth_reauth_fresh()', 'admin.my_mfa_fresh()'] loop
+                           'admin.auth_mark_reauth()', 'admin.auth_reauth_fresh()', 'admin.my_mfa_fresh()', 'admin.auth_begin_factor(uuid)', 'admin.auth_authorize_factor(uuid)', 'admin.auth_revoke_factor(uuid)'] loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role', f);
     execute format('grant execute on function %s to m1_staff_gateway', f);
   end loop;

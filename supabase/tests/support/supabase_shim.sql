@@ -54,6 +54,14 @@ create table auth.mfa_factors (
   created_at timestamptz not null default now()
 );
 
+-- one row per challenge; verified_at is set when the code was right
+create table auth.mfa_challenges (
+  id uuid primary key default gen_random_uuid(),
+  factor_id uuid not null references auth.mfa_factors (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  verified_at timestamptz
+);
+
 create function auth.jwt() returns jsonb
   language sql stable
 as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;

@@ -205,26 +205,146 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     assert.match(b.code, /^\d{6}$/, "no cooldown after our own delivery failure");
   });
 
+  // an authenticator the way our enrollment makes one: begun and activated through the server's connection by a verified customer session after a password confirmation
+  const factor = (user = ID.alice, status = "verified") => val(`insert into auth.mfa_factors (user_id, factor_type, status) values ('${user}', 'totp', '${status}') returning id;`).split("\n")[0].trim();
+  const challenge = (factorId, ago = "0 seconds") => db.commit(`insert into auth.mfa_challenges (factor_id, verified_at) values ('${factorId}', now() - interval '${ago}');`);
+  const reauth = (n) => db.commit(`insert into private.auth_reauth (session_id, user_id, at) values ('${S(n)}', '${ID.alice}', now()) on conflict (session_id) do update set at = now();`);
+  const enrolThroughOurPage = (n) => {
+    reauth(n);
+    const f = factor(ID.alice, "unverified");
+    assert.equal(val(`select 1 from (select admin.auth_begin_factor('${f}')) x;`, gw(ID.alice, S(n), pwTotp, "aal2")), "1");
+    db.commit(`update auth.mfa_factors set status = 'verified' where id = '${f}';`);
+    challenge(f);
+    assert.equal(val(`select 1 from (select admin.auth_authorize_factor('${f}')) x;`, gw(ID.alice, S(n), pwTotp, "aal2")), "1");
+    return f;
+  };
+  const fresh2fa = (n) => db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method) values ('${S(n)}', 'totp') on conflict (session_id, authentication_method) do update set updated_at = now();`);
+
   it("the authenticator: needs the verified second factor in the token AND the auth service's own record for this session; a customer aal2 never grants staff access", () => {
     reset();
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims;");
+    // a customer who is already authorized by the e-mail code enrols an authenticator through our page
     session(3);
-    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), pw, "aal1")), "42501", "aal1");
-    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), pwTotp, "aal2")), "42501", "no record of a verification in the auth service");
-    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), [{ method: "totp", timestamp: 2 }], "aal2")), "42501", "no password in the token");
-    db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method) values ('${S(3)}', 'totp');`);
-    const r = json(`select public.complete_totp_login(true)::text;`, as(ID.alice, S(3), pwTotp, "aal2"));
-    assert.equal(r.method, "totp");
-    assert.equal(val(`select (expires_at - verified_at) = interval '720 hours' from private.customer_sessions where session_id = '${S(3)}';`), "t", "the authenticator supports Remember me too");
-    assert.ok(orders(3) > 0);
-    // a stale record (an old verification) does not count
+    assert.equal(verify(3, issue(3).code).ok, true);
+    const f = enrolThroughOurPage(3);
+    // a later sign-in (another session) with a password and that authenticator
     session(4);
-    db.commit(`delete from private.customer_sessions where session_id = '${S(4)}'; insert into auth.mfa_amr_claims (session_id, authentication_method, created_at, updated_at) values ('${S(4)}', 'totp', now() - interval '1 hour', now() - interval '1 hour');`);
-    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(4), pwTotp, "aal2")), "42501");
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(4), pw, "aal1")), "42501", "aal1");
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(4), pwTotp, "aal2")), "42501", "no record of a verification in the auth service");
+    fresh2fa(4);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(4), [{ method: "totp", timestamp: 2 }], "aal2")), "42501", "no password in the token");
+    challenge(f);
+    const r = json(`select public.complete_totp_login(true)::text;`, as(ID.alice, S(4), pwTotp, "aal2"));
+    assert.equal(r.method, "totp");
+    assert.equal(val(`select (expires_at - verified_at) = interval '720 hours' from private.customer_sessions where session_id = '${S(4)}';`), "t", "the authenticator supports Remember me too");
+    assert.ok(orders(4) > 0);
+    // a stale verification (older than two minutes) does not count
+    session(5);
+    db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method, created_at, updated_at) values ('${S(5)}', 'totp', now() - interval '1 hour', now() - interval '1 hour');`);
+    db.commit(`update auth.mfa_challenges set verified_at = now() - interval '1 hour';`);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(5), pwTotp, "aal2")), "42501");
     // a customer with aal2 is still not staff: no permission, no admin function
-    const asAal2 = as(ID.alice, S(3), pwTotp, "aal2");
+    const asAal2 = as(ID.alice, S(4), pwTotp, "aal2");
     assert.equal(fail(`select admin.list_expenses(2026, null)`, asAal2), "42501");
     assert.equal(val("select private.is_staff();", asAal2), "f");
     assert.equal(val("select private.has_permission('orders.read');", asAal2), "f");
+  });
+
+  it("a PASSWORD-ONLY session cannot make its own second factor: a factor made and verified directly with the auth service never authorizes a sign-in, however valid its code was", () => {
+    reset();
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims;");
+    session(6);
+    // the attacker knows only the password: enrols and verifies a factor of their own, directly (the auth service allows it), and the token becomes aal2 with the totp method
+    const mine = factor(ID.alice, "verified");
+    challenge(mine);
+    fresh2fa(6);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(6), pwTotp, "aal2")), "42501", "an unauthorized authenticator authorizes nothing");
+    assert.equal(orders(6), 0, "still no access");
+    // it is not offered at sign-in either, and the status says it is not recognized
+    const st = json(`select public.my_auth_status()::text;`, as(ID.alice, S(6), pwTotp, "aal2"));
+    assert.deepEqual([st.authenticator_enabled, st.authorized_factor_id, st.unrecognized_authenticator, st.verified], [false, null, true, false]);
+    // our enrollment functions refuse that session (it has no authorization) even with a fresh password mark
+    reauth(6);
+    const unverified = factor(ID.alice, "unverified");
+    assert.equal(fail(`select admin.auth_begin_factor('${unverified}')`, gw(ID.alice, S(6), pwTotp, "aal2")), "42501", "a session that has not completed the second step cannot begin an enrolment");
+    assert.equal(fail(`select admin.auth_authorize_factor('${mine}')`, gw(ID.alice, S(6), pwTotp, "aal2")), "42501", "nor activate a factor");
+    // the same functions are not callable with a customer's own token at all
+    for (const sql of [`select admin.auth_begin_factor('${unverified}')`, `select admin.auth_authorize_factor('${mine}')`, `select admin.auth_revoke_factor('${mine}')`]) assert.equal(fail(sql, as(ID.alice, S(6), pwTotp, "aal2")), "42501", sql);
+  });
+
+  it("enrolment authorization has conditions: a fresh password confirmation, the same session, this account's own new factor, a code that was verified just now; and a second factor verified later does not borrow the first one's authorization", () => {
+    reset();
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims;");
+    session(7); session(8);
+    assert.equal(verify(7, issue(7).code).ok, true);
+    db.commit("update private.auth_attempts set at = at - interval '2 minutes';");
+    assert.equal(verify(8, issue(8).code).ok, true);
+    const gwOf = (n) => gw(ID.alice, S(n), pwTotp, "aal2");
+    const f = factor(ID.alice, "unverified");
+    assert.equal(fail(`select admin.auth_begin_factor('${f}')`, gwOf(7)), "42501", "no recent password confirmation");
+    reauth(7);
+    assert.equal(fail(`select admin.auth_begin_factor('${factor(ID.bob, "unverified")}')`, gwOf(7)), "42501", "another account's factor");
+    assert.equal(fail(`select admin.auth_begin_factor('${factor(ID.alice, "verified")}')`, gwOf(7)), "42501", "a factor that is already verified");
+    assert.equal(val(`select 1 from (select admin.auth_begin_factor('${f}')) x;`, gwOf(7)), "1");
+    // not verified yet: cannot be activated; another session cannot activate it
+    assert.equal(fail(`select admin.auth_authorize_factor('${f}')`, gwOf(7)), "42501", "the auth service has not verified it");
+    db.commit(`update auth.mfa_factors set status = 'verified' where id = '${f}';`);
+    challenge(f);
+    reauth(8);
+    assert.equal(fail(`select admin.auth_authorize_factor('${f}')`, gwOf(8)), "42501", "a different session");
+    db.commit("update private.auth_reauth set at = now() - interval '11 minutes' where session_id = '" + S(7) + "';");
+    assert.equal(fail(`select admin.auth_authorize_factor('${f}')`, gwOf(7)), "42501", "the password confirmation is older than ten minutes");
+    reauth(7);
+    assert.equal(val(`select 1 from (select admin.auth_authorize_factor('${f}')) x;`, gwOf(7)), "1");
+    assert.equal(fail(`select admin.auth_authorize_factor('${f}')`, gwOf(7)), "42501", "only once");
+    // the authorized factor signs a session in...
+    session(9);
+    fresh2fa(9);
+    challenge(f);
+    assert.equal(json(`select public.complete_totp_login(false)::text;`, as(ID.alice, S(9), pwTotp, "aal2")).method, "totp");
+    // ...but an attacker's factor verified AFTER it (the most recent verification) does not ride on it
+    session(10);
+    fresh2fa(10);
+    const evil = factor(ID.alice, "verified");
+    challenge(evil);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(10), pwTotp, "aal2")), "42501", "the latest verification was not an authorized factor");
+    // the status names the authorized factor, and an unrecognized one beside it
+    const st = json(`select public.my_auth_status()::text;`, as(ID.alice, S(9), pwTotp, "aal2"));
+    assert.deepEqual([st.authenticator_enabled, st.authorized_factor_id, st.unrecognized_authenticator], [true, f, true]);
+  });
+
+  it("removing or replacing the authenticator ends its authorization and the sign-ins that used it; a removed factor authorizes nothing", () => {
+    reset();
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims;");
+    session(11); session(12);
+    assert.equal(verify(11, issue(11).code).ok, true);
+    const f = enrolThroughOurPage(11);
+    // another device signs in with the authenticator
+    fresh2fa(12);
+    challenge(f);
+    assert.equal(json(`select public.complete_totp_login(false)::text;`, as(ID.alice, S(12), pwTotp, "aal2")).method, "totp");
+    assert.ok(orders(12) > 0);
+    // removal from the first device: not without a fresh password
+    db.commit("delete from private.auth_reauth;");
+    assert.equal(fail(`select admin.auth_revoke_factor('${f}')`, gw(ID.alice, S(11), pwTotp, "aal2")), "42501");
+    reauth(11);
+    db.commit(`delete from auth.mfa_factors where id = '${f}';`);   // what the auth service's own removal does
+    assert.equal(val(`select 1 from (select admin.auth_revoke_factor('${f}')) x;`, gw(ID.alice, S(11), pwTotp, "aal2")), "1");
+    assert.equal(orders(12), 0, "the other device that signed in with it lost its authorization");
+    assert.ok(orders(11) > 0, "this device keeps the authorization it earned with the e-mail code");
+    assert.equal(val("select count(*) from private.customer_factors where revoked_at is not null;"), "1");
+    // a new authenticator replaces it, and the old one can never come back
+    const g = enrolThroughOurPage(11);
+    assert.notEqual(g, f);
+    session(13);
+    fresh2fa(13);
+    challenge(g);
+    assert.equal(json(`select public.complete_totp_login(false)::text;`, as(ID.alice, S(13), pwTotp, "aal2")).method, "totp");
+    assert.equal(val(`select 1 from (select admin.auth_revoke_factor('${g}')) x;`, gw(ID.alice, S(11), pwTotp, "aal2")), "1");
+    session(14);
+    fresh2fa(14);
+    challenge(g);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(14), pwTotp, "aal2")), "42501", "a revoked authorization does not work even if the auth service still verified the factor");
   });
 
   it("switched ON, staff are unaffected: the owner with the authenticator reads customer data as before, a staff token without it does not", () => {
@@ -248,7 +368,7 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     const st = json(`select public.my_auth_status()::text;`, as(ID.alice, S(1)));
     assert.deepEqual([st.verified, st.method, st.password_authenticated, st.authenticator_enabled, st.enforced], [true, "email_otp", true, false, true]);
     db.commit(`insert into auth.mfa_factors (user_id, factor_type, status) values ('${ID.alice}', 'totp', 'verified');`);
-    assert.equal(json(`select public.my_auth_status()::text;`, as(ID.alice, S(1))).authenticator_enabled, true);
+    assert.equal(json(`select public.my_auth_status()::text;`, as(ID.alice, S(1))).authenticator_enabled, false, "a factor that was not set up through our enrolment is not an enabled authenticator");
     assert.equal(fail(`select admin.auth_mark_reauth()`, as(ID.alice, S(1))), "42501");
     assert.equal(val("select admin.auth_reauth_fresh();", gw(ID.alice, S(1))), "f");
     assert.equal(val("select 1 from (select admin.auth_mark_reauth()) x;", gw(ID.alice, S(1))), "1");

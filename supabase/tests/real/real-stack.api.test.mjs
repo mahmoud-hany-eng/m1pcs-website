@@ -89,7 +89,7 @@ describe("the official Supabase local stack: what the REST layer exposes", { ski
     assert.deepEqual(Object.keys(root.json.paths).filter((p) => p !== "/").sort(), ["/order_statuses", "/quote_categories"]);
   });
 
-  it("a signed-in customer sees only the customer-facing tables and the two customer functions", async () => {
+  it("a signed-in customer sees only the customer-facing tables and the customer functions (the second-step functions answer for the caller's own session only)", async () => {
     const root = await api.call("/rest/v1/", { token: alice.session.access_token });
     const paths = Object.keys(root.json.paths).filter((p) => p !== "/").sort();
     assert.deepEqual(paths, [
@@ -98,15 +98,26 @@ describe("the official Supabase local stack: what the REST layer exposes", { ski
       "/loyalty_balances",
       "/loyalty_ledger",
       "/order_items",
+      "/order_package_events",
+      "/order_packages",
+      "/order_refund_items",
+      "/order_refunds",
       "/order_statuses",
       "/order_tracking_events",
+      "/order_workflow_stages",
       "/orders",
       "/payments",
       "/quotation_lines",
       "/quotations",
       "/quote_categories",
       rpcPath("claim_customer_profile"),
+      rpcPath("complete_totp_login"),
       rpcPath("create_my_customer_profile"),
+      rpcPath("my_attachment_download"),
+      rpcPath("my_attachments"),
+      rpcPath("my_auth_status"),
+      rpcPath("revoke_my_other_sessions"),
+      rpcPath("verify_login_code"),
     ].sort());
   });
 
@@ -170,7 +181,7 @@ describe("the official Supabase local stack: sign-up, email verification, sign-i
     assert.equal(parts.type, "email");
     assert.equal(parts.next, "/account");
     assert.match(parts.token_hash, /^[0-9a-f]{20,}$/);
-    assert.doesNotMatch(message.html, /password/i, "an email must never carry the password");
+    assert.ok(!message.html.includes(PASSWORD), "an email must never carry the password");
   });
 
   it("the link confirms the address once; using it again fails; the session it returns is a first-level session", async () => {

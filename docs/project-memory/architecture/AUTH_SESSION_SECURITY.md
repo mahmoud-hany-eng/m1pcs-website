@@ -9,7 +9,7 @@ Status: implemented and tested locally; NOT applied to hosted DEV. Hosted releas
 | Customer password | Minimum **8** characters (was 12). Maximum (72 bytes), the common-password screen and the distinct-character rule are kept. Staff keep **12** on every route the application controls. Existing customers are not forced to change anything. |
 | Second step | A customer signs in with email + password, then must verify with an **email code** or, if enrolled, an **authenticator app**. No second step, no customer data. |
 | Email code | 6 digits from the database's cryptographic generator, 10 minutes, single use, 5 wrong tries per code, 60 s between codes, 6 codes/hour/account, 30 codes/hour/network address, 15 wrong tries/hour/account across all codes. Stored only as an HMAC keyed with a database-held secret and bound to code id + account + session + purpose. Sent only after the password was accepted, to the account's own address, only through the server's secret connection. |
-| Authenticator | The auth service's native TOTP factor. Verified with `mfa.challengeAndVerify`; attempts are counted (10 failures / 15 min / account, 40 / address) before and after. The database then records the authorization only if the token is `aal2` with `password` and `totp` and the auth service's own record (`auth.mfa_amr_claims`) shows a TOTP verification for this session in the last 2 minutes. |
+| Authenticator | The auth service's native TOTP factor, **set up only through the Security page** (see "Enrolment authorization"). Verified with `mfa.challengeAndVerify`; attempts are counted (10 failures / 15 min / account, 40 / address) before and after. The database then records the authorization only if the token is `aal2` with `password` and `totp`, the auth service's own record (`auth.mfa_amr_claims`) shows a TOTP verification for this session in the last 2 minutes, **and the user's most recent successful verification (`auth.mfa_challenges`) belongs to an authorized, not revoked factor**. |
 | Sessions | **7 days**, or **30 days** with Remember me (unchecked by default). The deadline is computed in the database when the second step completes, stored with the session id, and **never moves** (a token refresh does not touch it). Checked on every protected read. Cookies are capped to the remaining lifetime. |
 | Developer / staff | Unchanged permissions and mandatory authenticator. Optional **maximum age of the authenticator verification** (`staff.mfa_max_age_hours`, set it to 24): measured from the auth service's own record for the session, not renewed by refresh, one extra gateway call per staff request. Off (0) until the owner turns it on. |
 
@@ -22,6 +22,22 @@ Status: implemented and tested locally; NOT applied to hosted DEV. Hosted releas
 * Issuing a code (`admin.auth_issue_login_code`) works only through the server's gateway role (`private.via_gateway()`), so a customer calling the database with their own token can never read a code. The gateway passes the claims the server verified (the real `aal` and `amr`), never a synthesized `aal2`.
 * The switch `private.auth_settings 'customer.second_step_enforced'` (false at install; **a missing row means enforced**). The application has its own `CUSTOMER_SECOND_STEP=on`.
 
+## Enrolment authorization (the trust boundary)
+
+A native authenticator factor proves only that someone holding a password also holds a secret **they chose**. If a password-only session could enrol and verify its own factor, a stolen password would defeat the second step. So only factors set up through our page count:
+
+1. `admin.auth_begin_factor(factor)` (server connection only) runs right after the auth service creates the unverified factor. It requires a **fully authorized customer session** and a **password confirmation in the last 10 minutes**, and a new factor of this account (created in the last 15 minutes).
+2. `admin.auth_authorize_factor(factor)` runs after the auth service verified the first code. It requires the same account and **the same session that began it**, a fresh password confirmation, a verified factor and a successful verification of that factor in the last 2 minutes. Only then is the factor usable for sign-in.
+3. `public.complete_totp_login` accepts a session only if the account's latest verified challenge is for an authorized, not revoked factor. A factor made directly with the auth API (by anyone, including a verified session) is never authorized; it does not enable the authenticator option in the status either (`unrecognized_authenticator` is reported).
+4. Removal or replacement (`admin.auth_revoke_factor`, after the auth service removed the factor) revokes the factor's authorization **and every other session that signed in with an authenticator**; the application also signs the other devices out.
+5. The email code stays available for every customer: it is the recovery path.
+
+Not achievable without a privileged credential: stopping a *verified* session from creating or deleting factors directly in the auth service (it cannot be blocked or notified from the database without touching managed tables). Such factors never authorize anything, but no notice email is sent for them.
+
+## Verification on the real service
+
+`supabase/tests/real/real-stack.second-step.test.mjs` runs against the official stack (Auth, REST layer, Postgres, Mailpit). It was executed with the CLI's native runtime (no Docker): `SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_NATIVE_POSTGRES_USER=<non-root user> supabase start --runtime native -x realtime,storage,functions,studio`, then `supabase db reset`, then the tests with `M1_STACK_URL`, `M1_STACK_ANON_KEY`, `M1_STACK_DB_URL` (and the local default JWT secret) in the environment.
+
 ## Alternate authentication paths
 
 | Path | Result |
@@ -31,13 +47,13 @@ Status: implemented and tested locally; NOT applied to hosted DEV. Hosted releas
 | Email confirmation link | Same as above; the confirmation page sends the person to sign in. |
 | Password recovery | The recovery session can only choose a new password; afterwards **all sessions of the account end** and the person signs in again with password + second step. |
 | Token refresh | Same session id, same authorization row, same deadline. |
-| MFA enroll / verify through the auth API | Verification of a factor changes the token to `aal2` but never writes an authorization row by itself. |
+| MFA enroll / verify through the auth API | The token becomes `aal2`, but no authorization row is written, and a factor not set up through our page never qualifies (tested on the real service). |
 
 ## Staff password policy: an honest limitation
 
 The auth service has **one project-wide** minimum password length. Lowering it to 8 for customers (`minimum_password_length = 8`, and the same value in the hosted project's Auth settings) lowers it for staff too **at the auth API**. What is enforced for staff is: the application's reset page requires 12 for anyone the staff check does not clearly identify as a customer; staff must have an enrolled authenticator (`aal2`) to use any staff function, so a weak staff password alone gives no staff access. A staff member who calls the auth API directly can still set a password of 8 or more characters; stricter per-role enforcement would need the paid password-verification hook. This is reported, not hidden.
 
-## Lost authenticator: an honest limitation
+## Lost authenticator: an honest limitation (decided: email code only)
 
 The auth service allows a **verified** factor to be removed only from a session that already used it (assurance level 2). A customer who lost the app therefore cannot remove it themselves, and this release does **not** bypass that rule (no direct deletion from the auth tables, no service-role key). They are not locked out: the second step always accepts the **email code**, and every security change they can still make needs the password again. Removing a dead factor is an owner/operator action (auth admin API) that needs the owner's approval of a service-role mechanism. Decision requested in the report.
 

@@ -20,6 +20,8 @@ export interface AuthStatus {
   expires_at: string | null;
   password_authenticated: boolean;
   authenticator_enabled: boolean;
+  authorized_factor_id: string | null;
+  unrecognized_authenticator: boolean;
   code_sent_at: string | null;
   code_live: boolean;
   enforced: boolean;
