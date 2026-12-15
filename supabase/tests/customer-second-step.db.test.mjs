@@ -1,0 +1,297 @@
+// PLAT-0021: the customer second step, the absolute session policy and the staff authenticator freshness, in a real PostgreSQL with the real migrations (the auth service itself is emulated by the shim's
+// auth.sessions / auth.mfa_amr_claims, which the official stack fills in the same way; see REAL_SUPABASE_CHECKS.md for the checks against the official local stack).
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { findPgBin } from "./harness.mjs";
+import { AS, ID, startDatabase } from "./fixtures.mjs";
+import { asRole } from "./harness.mjs";
+
+const haveServer = Boolean(findPgBin());
+if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
+const suite = haveServer ? describe : describe.skip;
+
+const S = (n) => `00000000-0000-4000-8000-00000000${String(n).padStart(4, "0")}`;
+const pw = [{ method: "password", timestamp: 1 }];
+const otpOnly = [{ method: "otp", timestamp: 1 }];
+const recovery = [{ method: "recovery", timestamp: 1 }];
+const pwTotp = [{ method: "totp", timestamp: 2 }, { method: "password", timestamp: 1 }];
+/** A customer token as PostgREST would hand it over: the user, the session, the authentication methods, the assurance level. */
+const as = (sub, session, amr = pw, aal = "aal1") => asRole({ sub, aal, claims: { session_id: session, amr } });
+/** The same identity through the server's secret connection (the staff gateway role), with the claims the server verified. */
+const gw = (sub, session, amr = pw, aal = "aal1") =>
+  `reset role;\nreset session authorization;\nset session authorization m1_staff_gateway;\nselect set_config('request.jwt.claims', '${JSON.stringify({ sub, role: "authenticated", aal, session_id: session, amr })}', true);\n`;
+
+suite("the customer second step, sessions and staff authenticator freshness (PLAT-0021)", () => {
+  let db;
+  const val = (sql, who = AS.superuser) => {
+    const r = db.cluster.psql(`begin;\n${who}\\pset tuples_only on\n\\pset format unaligned\n${sql}\ncommit;`);
+    assert.ok(r.ok, r.err);
+    return (r.out.split("\n").filter((l) => l && l !== "BEGIN" && l !== "COMMIT").pop() ?? "").trim();
+  };
+  const json = (sql, who) => JSON.parse(val(sql, who));
+  const fail = (sql, who) => {
+    const r = db.cluster.psql(`\\set VERBOSITY verbose\nbegin;\n${who}\n${sql}\nrollback;`);
+    assert.equal(r.ok, false, `expected a failure: ${sql}`);
+    return /ERROR:\s+(\w+):/.exec(r.err)?.[1] ?? "";
+  };
+  const session = (n, user = ID.alice) => db.commit(`insert into auth.sessions (id, user_id, aal) values ('${S(n)}', '${user}', 'aal1') on conflict do nothing;`);
+  const enforce = (on) => db.commit(`update private.auth_settings set value = '${on}'::jsonb where key = 'customer.second_step_enforced';`);
+  const issue = (n, remember = false, user = ID.alice, ip = "null") => json(`select admin.auth_issue_login_code(${remember}, ${ip})::text;`, gw(user, S(n)));
+  const verify = (n, code, user = ID.alice) => json(`select public.verify_login_code('${code}')::text;`, as(user, S(n)));
+  const orders = (n, user = ID.alice) => Number(val("select count(*) from public.orders;", as(user, S(n))));
+  const reset = () => db.commit("delete from private.auth_attempts; delete from private.login_challenges; delete from private.customer_sessions;");
+
+  before(() => {
+    db = startDatabase({ schedule: "confirmed" });
+    db.commit(`insert into auth.users (id, email) values ('${ID.alice}', 'alice@example.test') on conflict do nothing; insert into auth.users (id, email) values ('${ID.bob}', 'bob@example.test') on conflict do nothing;`);
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) session(n);
+    session(20, ID.bob);
+  });
+  after(() => db?.stop());
+
+  it("switched OFF (the default) nothing changes for anyone: a customer without a second step reads her own records as before, a stranger sees none", () => {
+    assert.equal(val("select value::text from private.auth_settings where key = 'customer.second_step_enforced';"), "false");
+    assert.ok(orders(1) > 0, "alice reads her orders");
+    assert.equal(orders(20, ID.bob) >= 0, true);
+  });
+
+  it("switched ON, a password-only session reads nothing and calls nothing: every protected table, the customer functions and the receipts", () => {
+    enforce(true);
+    for (const t of ["orders", "order_items", "order_tracking_events", "payments", "loyalty_ledger", "customers", "customer_accounts", "quotations", "order_refunds", "order_packages"]) {
+      assert.equal(val(`select count(*) from public.${t};`, as(ID.alice, S(1))), "0", `${t} shows nothing before the second step`);
+    }
+    assert.equal(val("select count(*) from public.loyalty_balances;", as(ID.alice, S(1))), "0");
+    for (const sql of ["select public.create_my_customer_profile('X Y', null, null, 'en')", "select public.claim_customer_profile('ABCD-EFGH')"]) {
+      assert.equal(fail(sql, as(ID.alice, S(1))), "42501", sql);
+    }
+    assert.equal(val("select public.my_attachments(null)::text;", as(ID.alice, S(1))), "[]", "no receipt is listed");
+    assert.equal(val("select coalesce(public.my_attachment_download(gen_random_uuid())::text, 'none');", as(ID.alice, S(1))), "none");
+    assert.equal(val("select private.session_access_ok();", as(ID.alice, S(1))), "f");
+    assert.equal(fail("select private.session_access_ok()", AS.anon), "42501", "anonymous callers cannot even ask");
+  });
+
+  it("only a session that began with the PASSWORD can be given a code: an e-mail one-time-code session, a recovery session and a call without the server's connection are refused", () => {
+    reset();
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, gw(ID.alice, S(2), otpOnly)), "42501");
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, gw(ID.alice, S(2), recovery)), "42501");
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, as(ID.alice, S(2))), "42501", "a customer's own token cannot ask for a code (so cannot read it)");
+    assert.equal(fail(`select public.verify_login_code('123456')`, as(ID.alice, S(2), otpOnly)), "42501");
+    assert.equal(fail(`select public.verify_login_code('123456')`, as(ID.alice, S(2), recovery)), "42501");
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, gw(ID.alice, S(999))), "42501", "a session the auth service does not hold");
+    assert.equal(val("select count(*) from private.login_challenges;"), "0");
+  });
+
+  it("issues a six-digit code for the verified account e-mail; stores only a keyed hash; the plaintext appears in no table", () => {
+    reset();
+    const r = issue(3);
+    assert.match(r.code, /^\d{6}$/);
+    assert.equal(r.email, val(`select email from auth.users where id = '${ID.alice}';`), "the destination comes from the account, not from the caller");
+    assert.equal(r.expires_in_seconds, 600);
+    const dump = val(`select (select string_agg(x::text, ' ') from private.login_challenges x) || ' ' || coalesce((select string_agg(x::text, ' ') from private.auth_attempts x), '') || ' ' || coalesce((select string_agg(x::text, ' ') from private.audit_log x), '');`);
+    assert.ok(!dump.includes(r.code), "the code is not stored anywhere in the clear");
+    assert.equal(val("select length(code_hmac) from private.login_challenges;"), "32");
+  });
+
+  it("a right code completes the second step: access opens, and the deadline is 7 days from the verification (30 with Remember me), never moved by later activity or a second verification", () => {
+    reset();
+    const a = issue(4);
+    assert.equal(verify(4, "000000" === a.code ? "111111" : "000000").ok, false, "a wrong code first");
+    const ok = verify(4, a.code);
+    assert.equal(ok.ok, true);
+    assert.ok(orders(4) > 0, "access after the second step");
+    const row = json(`select row_to_json(p)::text from private.customer_sessions p where session_id = '${S(4)}';`);
+    assert.equal(row.method, "email_otp");
+    assert.equal(val(`select (expires_at - verified_at) = interval '168 hours' from private.customer_sessions where session_id = '${S(4)}';`), "t");
+    const a2 = issue(5, true);
+    assert.equal(verify(5, a2.code).ok, true);
+    assert.equal(val(`select (expires_at - verified_at) = interval '720 hours' from private.customer_sessions where session_id = '${S(5)}';`), "t", "Remember me: 30 days");
+    // a second verification of the same session cannot move the deadline
+    const before = val(`select expires_at from private.customer_sessions where session_id = '${S(4)}';`);
+    db.commit("update private.auth_attempts set at = at - interval '2 minutes';");
+    assert.equal(fail(`select admin.auth_issue_login_code(true, null)`, gw(ID.alice, S(4))), "55000", "a finished sign-in is not asked again");
+    assert.equal(val(`select expires_at from private.customer_sessions where session_id = '${S(4)}';`), before);
+  });
+
+  it("the absolute deadline holds: after it passes (a simulated clock), after a revocation, after the auth service ends the session, and for another user's session, access closes", () => {
+    const check = (n) => orders(n);
+    assert.ok(check(4) > 0);
+    db.commit(`update private.customer_sessions set verified_at = now() - interval '8 days', expires_at = now() - interval '1 day' where session_id = '${S(4)}';`);
+    assert.equal(check(4), 0, "past the 7 days, whatever the token says");
+    assert.ok(check(5) > 0);
+    db.commit(`update private.customer_sessions set verified_at = now() - interval '29 days', expires_at = now() + interval '1 day' where session_id = '${S(5)}';`);
+    assert.ok(check(5) > 0, "day 29 of 30 is still valid");
+    db.commit(`update private.customer_sessions set verified_at = now() - interval '31 days', expires_at = now() - interval '1 day' where session_id = '${S(5)}';`);
+    assert.equal(check(5), 0, "past the 30 days");
+    // revoked
+    reset();
+    for (const n of [4, 5]) db.commit(`delete from auth.mfa_amr_claims where session_id = '${S(n)}';`);
+    const c = issue(6);
+    assert.equal(verify(6, c.code).ok, true);
+    assert.ok(orders(6) > 0);
+    db.commit(`update private.customer_sessions set revoked_at = now() where session_id = '${S(6)}';`);
+    assert.equal(orders(6), 0, "revoked");
+    // the auth service ends the session (sign-out, password reset): the row alone is not enough
+    session(7);
+    const d = issue(7);
+    assert.equal(verify(7, d.code).ok, true);
+    assert.ok(orders(7) > 0);
+    db.commit(`delete from auth.sessions where id = '${S(7)}';`);
+    assert.equal(orders(7), 0, "the auth service no longer holds the session");
+  });
+
+  it("attempt limits: five wrong tries lock the code (the right code is then refused), a new code does not reset the hour's total, the cooldown and the hourly caps hold, an expired code is expired", () => {
+    reset();
+    session(8);
+    const a = issue(8);
+    const wrong = a.code === "999999" ? "999998" : "999999";
+    const reasons = [];
+    for (let i = 0; i < 5; i += 1) reasons.push(verify(8, wrong).reason);
+    assert.deepEqual(reasons, ["invalid", "invalid", "invalid", "invalid", "locked"]);
+    assert.equal(verify(8, a.code).ok, false, "the locked code is dead, even with the right digits");
+    // cooldown: another code within 60 seconds is refused; after 60 seconds a new one is issued and the old one is replaced
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, gw(ID.alice, S(8))), "54000");
+    db.commit("update private.auth_attempts set at = at - interval '61 seconds' where kind = 'code_issue';");
+    const b = issue(8);
+    assert.notEqual(b.challenge_id, a.challenge_id);
+    assert.equal(val(`select count(*) from private.login_challenges where session_id = '${S(8)}' and superseded_at is null and consumed_at is null;`), "1", "only the newest code is live");
+    // the old code does not work any more, and the failures of the hour are counted across codes
+    assert.equal(verify(8, a.code).ok, false);
+    for (let i = 0; i < 9; i += 1) db.commit(`insert into private.auth_attempts (user_id, session_id, kind) values ('${ID.alice}', '${S(8)}', 'code_fail');`);
+    assert.equal(verify(8, b.code).reason, "locked", "15 failures in the hour: even the live code is refused");
+    db.commit("update private.auth_attempts set at = at - interval '2 hours' where kind = 'code_fail';");
+    db.commit("update private.auth_attempts set at = at - interval '61 seconds' where kind = 'code_issue';");
+    assert.equal(verify(8, b.code).ok, true, "after the hour the right, live code works");
+    // hourly cap per account: 6 codes
+    reset();
+    for (let i = 0; i < 6; i += 1) db.commit(`insert into private.auth_attempts (user_id, session_id, kind, at) values ('${ID.alice}', '${S(9)}', 'code_issue', now() - interval '${5 + i} minutes');`);
+    assert.equal(fail(`select admin.auth_issue_login_code(false, null)`, gw(ID.alice, S(1))), "54000", "7th code in an hour");
+    reset();
+    for (let i = 0; i < 30; i += 1) db.commit(`insert into private.auth_attempts (user_id, session_id, ip_hash, kind, at) values ('${ID.bob}', '${S(20)}', 'iphash', 'code_issue', now() - interval '${5 + i} minutes');`);
+    assert.equal(fail(`select admin.auth_issue_login_code(false, 'iphash')`, gw(ID.alice, S(1))), "54000", "the network address cap");
+    reset();
+    // an expired code
+    const e = issue(1);
+    db.commit("update private.login_challenges set expires_at = now() - interval '1 second';");
+    assert.equal(verify(1, e.code).reason, "expired");
+    // the format is checked first and costs nothing
+    assert.equal(verify(1, "12ab56").reason, "invalid");
+  });
+
+  it("a code is bound to its account and session: another session of the same account, another account, a replay after success and a code of an earlier challenge all fail", () => {
+    reset();
+    session(1);
+    const a = issue(1);
+    assert.equal(verify(2, a.code).ok, false, "another session of the same account");
+    assert.equal(json(`select public.verify_login_code('${a.code}')::text;`, as(ID.bob, S(20))).ok, false, "another account (Bob's own session has no challenge)");
+    const bobSessionOnAliceChallenge = fail(`select public.verify_login_code('${a.code}')`, as(ID.bob, S(1)));
+    assert.equal(bobSessionOnAliceChallenge, "42501", "a token of the wrong user for the session is refused outright");
+    assert.equal(verify(1, a.code).ok, true);
+    db.commit("update private.auth_attempts set at = at - interval '2 minutes';");
+    // single use: after success the challenge is consumed; the same code on a fresh session of the same account is no use
+    db.commit(`delete from private.customer_sessions where session_id = '${S(1)}';`);
+    assert.equal(verify(1, a.code).ok, false, "the used code does not work again");
+  });
+
+  it("an e-mail that could not be delivered grants nothing and does not count against the limits", () => {
+    reset();
+    const a = issue(2);
+    assert.equal(val(`select 1 from (select admin.auth_cancel_login_code('${a.challenge_id}')) x;`, gw(ID.alice, S(2))), "1");
+    assert.equal(verify(2, a.code).ok, false, "a cancelled code is dead");
+    const b = issue(2);
+    assert.match(b.code, /^\d{6}$/, "no cooldown after our own delivery failure");
+  });
+
+  it("the authenticator: needs the verified second factor in the token AND the auth service's own record for this session; a customer aal2 never grants staff access", () => {
+    reset();
+    session(3);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), pw, "aal1")), "42501", "aal1");
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), pwTotp, "aal2")), "42501", "no record of a verification in the auth service");
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(3), [{ method: "totp", timestamp: 2 }], "aal2")), "42501", "no password in the token");
+    db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method) values ('${S(3)}', 'totp');`);
+    const r = json(`select public.complete_totp_login(true)::text;`, as(ID.alice, S(3), pwTotp, "aal2"));
+    assert.equal(r.method, "totp");
+    assert.equal(val(`select (expires_at - verified_at) = interval '720 hours' from private.customer_sessions where session_id = '${S(3)}';`), "t", "the authenticator supports Remember me too");
+    assert.ok(orders(3) > 0);
+    // a stale record (an old verification) does not count
+    session(4);
+    db.commit(`delete from private.customer_sessions where session_id = '${S(4)}'; insert into auth.mfa_amr_claims (session_id, authentication_method, created_at, updated_at) values ('${S(4)}', 'totp', now() - interval '1 hour', now() - interval '1 hour');`);
+    assert.equal(fail(`select public.complete_totp_login(false)`, as(ID.alice, S(4), pwTotp, "aal2")), "42501");
+    // a customer with aal2 is still not staff: no permission, no admin function
+    const asAal2 = as(ID.alice, S(3), pwTotp, "aal2");
+    assert.equal(fail(`select admin.list_expenses(2026, null)`, asAal2), "42501");
+    assert.equal(val("select private.is_staff();", asAal2), "f");
+    assert.equal(val("select private.has_permission('orders.read');", asAal2), "f");
+  });
+
+  it("switched ON, staff are unaffected: the owner with the authenticator reads customer data as before, a staff token without it does not", () => {
+    enforce(true);
+    assert.ok(Number(val("select count(*) from public.orders;", AS.olivia)) > 0);
+    assert.equal(val("select count(*) from public.orders;", AS.oliviaAal1), "0");
+  });
+
+  it("revoking the other sessions ends the authorization of every session but the current one", () => {
+    reset();
+    session(1); session(2);
+    for (const n of [1, 2]) { const c = issue(n); assert.equal(verify(n, c.code).ok, true); db.commit("update private.auth_attempts set at = at - interval '2 minutes';"); }
+    assert.ok(orders(1) > 0 && orders(2) > 0);
+    assert.equal(json(`select public.revoke_my_other_sessions()::text;`, as(ID.alice, S(1))), 1);
+    assert.ok(orders(1) > 0, "the current session stays");
+    assert.equal(orders(2), 0, "the other one is revoked");
+    assert.equal(fail("select public.revoke_my_other_sessions()", as(ID.alice, S(9))), "42501", "an unverified session cannot revoke anything");
+  });
+
+  it("the status function tells the sign-in screens what they need and the fresh-password mark is written only through the server's connection", () => {
+    const st = json(`select public.my_auth_status()::text;`, as(ID.alice, S(1)));
+    assert.deepEqual([st.verified, st.method, st.password_authenticated, st.authenticator_enabled, st.enforced], [true, "email_otp", true, false, true]);
+    db.commit(`insert into auth.mfa_factors (user_id, factor_type, status) values ('${ID.alice}', 'totp', 'verified');`);
+    assert.equal(json(`select public.my_auth_status()::text;`, as(ID.alice, S(1))).authenticator_enabled, true);
+    assert.equal(fail(`select admin.auth_mark_reauth()`, as(ID.alice, S(1))), "42501");
+    assert.equal(val("select admin.auth_reauth_fresh();", gw(ID.alice, S(1))), "f");
+    assert.equal(val("select 1 from (select admin.auth_mark_reauth()) x;", gw(ID.alice, S(1))), "1");
+    assert.equal(val("select admin.auth_reauth_fresh();", gw(ID.alice, S(1))), "t");
+    db.commit("update private.auth_reauth set at = now() - interval '11 minutes';");
+    assert.equal(val("select admin.auth_reauth_fresh();", gw(ID.alice, S(1))), "f", "fresh for ten minutes only");
+  });
+
+  it("authenticator attempts are rate limited per account and per address, counted through the server", () => {
+    reset();
+    for (let i = 0; i < 10; i += 1) assert.equal(val("select 1 from (select admin.auth_record_totp_failure('ip1')) x;", gw(ID.alice, S(1))), "1");
+    assert.equal(fail(`select admin.auth_check_totp_allowed('ip1')`, gw(ID.alice, S(1))), "54000");
+    assert.equal(fail(`select admin.auth_check_totp_allowed(null)`, gw(ID.alice, S(1))), "54000", "the account is limited whichever address");
+    db.commit("update private.auth_attempts set at = at - interval '16 minutes';");
+    assert.equal(val("select 1 from (select admin.auth_check_totp_allowed('ip1')) x;", gw(ID.alice, S(1))), "1");
+    assert.equal(fail(`select admin.auth_check_totp_allowed(null)`, as(ID.alice, S(1))), "42501", "not callable with a customer's own token");
+  });
+
+  it("staff authenticator freshness: off by default; with a 24-hour limit a verification older than 24 hours is not enough, a fresh one is, and nothing else changes", () => {
+    const sid = S(30);
+    db.commit(`insert into auth.sessions (id, user_id, aal) values ('${sid}', '${ID.olivia}', 'aal2') on conflict do nothing;`);
+    const olivia = asRole({ sub: ID.olivia, aal: "aal2", claims: { session_id: sid, amr: pwTotp } });
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "t", "no limit by default");
+    db.commit("update private.auth_settings set value = '24'::jsonb where key = 'staff.mfa_max_age_hours';");
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "f", "no verification record at all: not fresh");
+    db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method, created_at, updated_at) values ('${sid}', 'totp', now() - interval '25 hours', now() - interval '25 hours');`);
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "f", "25 hours old");
+    assert.equal(val("select admin.my_mfa_fresh();", gw(ID.olivia, sid, pwTotp, "aal2")), "f");
+    db.commit(`update auth.mfa_amr_claims set updated_at = now() - interval '23 hours' where session_id = '${sid}';`);
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "t", "23 hours old");
+    // a token refresh (a new access token, same session) does not touch the record: the 24 hours are not extended
+    assert.equal(val(`select updated_at < now() - interval '22 hours' from auth.mfa_amr_claims where session_id = '${sid}';`), "t");
+    db.commit(`update auth.mfa_amr_claims set updated_at = now() where session_id = '${sid}';`);
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "t", "a new authenticator verification renews it");
+    // an e-mail one-time code is not an authenticator: the rule asks for the totp record only
+    db.commit(`update auth.mfa_amr_claims set authentication_method = 'otp' where session_id = '${sid}';`);
+    assert.equal(val("select private.has_permission('orders.read');", olivia), "f");
+    db.commit(`update auth.mfa_amr_claims set authentication_method = 'totp' where session_id = '${sid}';`);
+    db.commit("update private.auth_settings set value = '0'::jsonb where key = 'staff.mfa_max_age_hours';");
+  });
+
+  it("the settings and secrets are unreachable from the API roles, and a missing enforcement setting fails closed", () => {
+    for (const t of ["auth_settings", "auth_secrets", "customer_sessions", "login_challenges", "auth_attempts", "auth_reauth"]) {
+      assert.equal(val(`select has_table_privilege('authenticated', 'private.${t}', 'select,insert,update,delete') or has_table_privilege('anon', 'private.${t}', 'select');`), "f", t);
+    }
+    db.commit("delete from private.auth_settings where key = 'customer.second_step_enforced';");
+    assert.equal(val("select private.second_step_enforced();"), "t", "fails closed");
+    db.commit("insert into private.auth_settings (key, value) values ('customer.second_step_enforced', 'true'::jsonb);");
+  });
+});

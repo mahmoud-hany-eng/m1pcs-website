@@ -13,6 +13,10 @@ create role service_role nologin noinherit bypassrls;
 
 create schema auth;
 
+-- pgcrypto lives in the extensions schema on every Supabase project
+create schema extensions;
+create extension pgcrypto with schema extensions;
+
 create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text unique,
@@ -30,6 +34,23 @@ create table auth.sessions (
   user_id uuid not null references auth.users (id) on delete cascade,
   aal auth.aal_level,
   not_after timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- the auth service's own record of each verification a session completed (one row per session and method), and of each enrolled factor
+create table auth.mfa_amr_claims (
+  id uuid primary key default gen_random_uuid(),
+  session_id uuid not null references auth.sessions (id) on delete cascade,
+  authentication_method text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (session_id, authentication_method)
+);
+create table auth.mfa_factors (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  factor_type text not null default 'totp',
+  status text not null default 'unverified',
   created_at timestamptz not null default now()
 );
 
