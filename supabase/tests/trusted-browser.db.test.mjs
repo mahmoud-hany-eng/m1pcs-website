@@ -257,6 +257,12 @@ suite("PLAT-0022: first enrolment, signup continuation and the staff trusted bro
     for (const call of ["select admin.set_policy('orders.deposit', '{}'::jsonb, 'unconfirmed_default', 'x')", "select admin.records_delete(array[]::uuid[], array[]::uuid[], 'x', 'x')"]) {
       const r = fail(call, trusted);
       assert.equal(r.code, "42501", call);
+      assert.match(r.text, /verify your authenticator again/, call);
+    }
+    // the same calls with a genuine second-level token are not refused for that reason
+    for (const call of ["select admin.set_policy('orders.deposit', '{}'::jsonb, 'unconfirmed_default', 'x')"]) {
+      const r = fail(call, strict);
+      assert.doesNotMatch(r.text, /verify your authenticator again/, call);
     }
     // an ordinary read-only staff function works for the trusted session
     assert.equal(val("select jsonb_typeof(admin.dashboard_summary());", trusted), "object");

@@ -31,7 +31,6 @@ import { parseCooldownSeconds, RESEND_COOLDOWN_SECONDS, secondsLeft, type Resend
 import { readSignupContext, writeSignupContext } from "./signup-context";
 import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
-import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
 import { aftermathMessage, runAftermath, succeedsWithin, type Aftermath } from "../shared/security-outcome";
@@ -610,7 +609,8 @@ export async function startOnboardingSetupAction(): Promise<void> {
     if (!(await authCall<boolean>(auth, "onboarding_pending"))) redirect("/auth/continue");
     await authCall(auth, "open_first_enrollment");
   } catch (error) {
-    if (isRedirectError(error)) throw error;
+    // a redirect is how the framework leaves an action: let it through (it carries a digest that starts with NEXT_REDIRECT)
+    if (String((error as { digest?: unknown } | null)?.digest ?? "").startsWith("NEXT_REDIRECT")) throw error;
     redirect("/auth/continue");
   }
   redirect("/auth/verify/setup");

@@ -1,5 +1,5 @@
 -- PLAT-0022 rollback of 20261219120000_trusted_browser_and_signup_continuation.sql (an OPERATOR script, not a migration; run in ONE transaction: psql -1 -f ...). The functions that migration replaced
--- (private.mfa_satisfied, the two enrolment functions and the sensitive staff functions) come back from the copies it kept; the new functions, triggers and tables are dropped. It changes no order, payment,
+-- (private.mfa_satisfied, private.require_permission and the two enrolment functions) come back from the copies it kept; the new functions, triggers and tables are dropped. It changes no order, payment,
 -- customer, loyalty, report, expense or permission record. Staff who were signed in only because of a trusted browser lose access and sign in again with the authenticator; first customer sessions made by a
 -- signup continuation stay (their method is recorded as 'email_otp'). Switch the application back to the PLAT-0021-B build at the same time (or earlier).
 do $rb$
@@ -14,7 +14,7 @@ begin
     execute rec.def;
     n := n + 1;
   end loop;
-  if n < 3 then
+  if n < 4 then
     raise exception 'the saved earlier definitions are missing (% found): nothing rolled back', n using errcode = '55000';
   end if;
 end

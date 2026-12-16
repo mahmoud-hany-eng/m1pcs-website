@@ -19,7 +19,7 @@ $need$;
 
 insert into private.release_function_backups (signature, def)
 select 'plat0022:' || sig, pg_get_functiondef(sig::regprocedure)
-from (values ('private.mfa_satisfied()'), ('admin.auth_begin_factor(uuid)'), ('admin.auth_authorize_factor(uuid)')) v (sig)
+from (values ('private.mfa_satisfied()'), ('private.require_permission(text)'), ('admin.auth_begin_factor(uuid)'), ('admin.auth_authorize_factor(uuid)')) v (sig)
 on conflict (signature) do nothing;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------
@@ -423,26 +423,23 @@ revoke all on function private.revoke_trust_for_permissions() from public;
 drop trigger if exists role_permissions_revoke_trust on private.role_permissions;
 create trigger role_permissions_revoke_trust after insert or update or delete on private.role_permissions for each statement execute function private.revoke_trust_for_permissions();
 
--- the particularly sensitive functions: record deletion, synthetic cleanup, policy changes and the historical import commit demand the real authenticator rule (originals kept for the rollback)
-do $sens$
-declare
-  r record;
-  def text;
-  patched text;
+-- Particularly sensitive permissions demand the real authenticator rule: a session that is staff ONLY because of a trusted browser is refused ("verify your authenticator again"). Everyone else passes
+-- through unchanged. The check is in the shared permission guard, so no function body is touched (the earlier definition is kept for the rollback).
+create or replace function private.require_permission(p_permission text)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
 begin
-  for r in select p.oid::regprocedure::text as sig, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'admin' and p.prokind = 'f' and p.prolang = (select oid from pg_language where lanname = 'plpgsql')
-              and p.proname in ('records_delete', 'synthetic_customer_delete', 'synthetic_batch_delete', 'synthetic_selection_delete', 'set_policy', 'hist_commit_batch') loop
-    def := pg_get_functiondef(r.sig::regprocedure);
-    insert into private.release_function_backups (signature, def) values ('plat0022:' || r.sig, def) on conflict (signature) do nothing;
-    patched := regexp_replace(def, E'\nbegin\n', E'\nbegin\n  perform private.require_strict_mfa();\n', '');
-    if patched = def then
-      raise exception 'could not add the strict authenticator check to %', r.sig;
-    end if;
-    execute patched;
-  end loop;
-end
-$sens$;
+  if not private.has_permission(p_permission) then
+    raise exception 'permission denied: % is required', p_permission using errcode = '42501';
+  end if;
+  if p_permission in ('records.delete', 'policies.manage', 'import.manage', 'staff.manage') then
+    perform private.require_strict_mfa();
+  end if;
+end;
+$$;
 
 do $grants$
 declare f text;
