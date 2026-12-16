@@ -106,13 +106,15 @@ create table if not exists private.customer_factors (
 );
 create index if not exists customer_factors_user_idx on private.customer_factors (user_id);
 
--- Verification evidence is single use: each successful authenticator verification (an auth-service challenge) can complete exactly one sign-in, for the session that presented it.
-create table if not exists private.totp_challenges_used (
+-- Ownership of an authenticator challenge is fixed BEFORE the code is checked: the server registers the challenge it just opened (admin.auth_register_challenge, gateway only) against the customer, the
+-- originating session and the authorized factor, and the sign-in can later be completed only by that same session, once.
+create table if not exists private.totp_challenges (
   challenge_id uuid primary key,
   user_id uuid not null,
   session_id uuid not null,
   factor_id uuid not null,
-  used_at timestamptz not null default now()
+  registered_at timestamptz not null default now(),
+  used_at timestamptz
 );
 create table if not exists private.auth_reauth (session_id uuid primary key, user_id uuid not null, at timestamptz not null default now());
 alter table private.customer_sessions enable row level security;
@@ -120,8 +122,8 @@ alter table private.login_challenges enable row level security;
 alter table private.auth_attempts enable row level security;
 alter table private.auth_reauth enable row level security;
 alter table private.customer_factors enable row level security;
-alter table private.totp_challenges_used enable row level security;
-revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth, private.customer_factors, private.totp_challenges_used from public, anon, authenticated, service_role;
+alter table private.totp_challenges enable row level security;
+revoke all on table private.customer_sessions, private.login_challenges, private.auth_attempts, private.auth_reauth, private.customer_factors, private.totp_challenges from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -290,7 +292,6 @@ declare
   uid uuid := (select auth.uid());
   sid uuid := private.auth_session_id();
   fid uuid;
-  rows int;
 begin
   if uid is null or sid is null or p_challenge is null then
     raise exception 'permission denied' using errcode = '42501';
@@ -300,24 +301,19 @@ begin
      or not exists (select 1 from auth.mfa_amr_claims c where c.session_id = sid and c.authentication_method = 'totp' and c.updated_at > now() - interval '2 minutes') then
     raise exception 'permission denied: the authenticator was not verified for this sign-in' using errcode = '42501';
   end if;
-  -- The verification is named, not guessed: the caller presents the id of the challenge the auth service verified. It must (1) be a verification the auth service itself recorded as successful, just now,
-  -- (2) have been opened after this session began, (3) belong to a factor of this very account that was set up through our enrolment and is not revoked, and (4) never have been used before. A challenge
-  -- is created by whoever opens it, but it only becomes verified with the correct code, so an id that was not verified for the authorized factor proves nothing; an id used once is spent, so one
-  -- session cannot borrow the verification of another.
-  select c.factor_id into fid
-    from auth.mfa_challenges c
-    join auth.mfa_factors f on f.id = c.factor_id
-    join auth.sessions s on s.id = sid and s.user_id = uid
-   where c.id = p_challenge and f.user_id = uid and f.status = 'verified' and c.verified_at is not null
-     and c.verified_at > now() - interval '2 minutes' and c.created_at >= s.created_at - interval '5 seconds';
-  if fid is null
-     or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null) then
-    raise exception 'permission denied: this authenticator was not set up through the account Security page' using errcode = '42501';
+  -- The verification is named and OWNED. Before the code was checked, the server registered the challenge it opened for this customer, this very session and an authorized factor
+  -- (admin.auth_register_challenge). Here the challenge is consumed atomically (one statement, row locked), only by the session that owns it, once, within five minutes of registration;
+  -- then the auth service's own record must show it verified just now for a factor of this account that is still authorized and not revoked. Nothing depends on the challenge id being secret.
+  update private.totp_challenges t set used_at = now()
+   where t.challenge_id = p_challenge and t.user_id = uid and t.session_id = sid and t.used_at is null and t.registered_at > now() - interval '5 minutes'
+  returning t.factor_id into fid;
+  if fid is null then
+    raise exception 'permission denied: this verification does not belong to this sign-in, or was already used' using errcode = '42501';
   end if;
-  insert into private.totp_challenges_used (challenge_id, user_id, session_id, factor_id) values (p_challenge, uid, sid, fid) on conflict do nothing;
-  get diagnostics rows = row_count;
-  if rows = 0 then
-    raise exception 'permission denied: this verification was already used' using errcode = '42501';
+  if not exists (select 1 from auth.mfa_challenges c join auth.mfa_factors f on f.id = c.factor_id
+                  where c.id = p_challenge and c.factor_id = fid and f.user_id = uid and f.status = 'verified' and c.verified_at is not null and c.verified_at > now() - interval '2 minutes')
+     or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null) then
+    raise exception 'permission denied: this authenticator was not set up through the account Security page' using errcode = '42501';   -- rolls the consumption back
   end if;
   return private.start_customer_session('totp', coalesce(p_remember, false));
 end;
@@ -506,6 +502,36 @@ $$;
 
 
 -- Enrollment authorization (gateway only). begin: right after the auth service created the (unverified) factor, by a fully verified customer session that confirmed the password in the last 10 minutes.
+-- register: the server opened an authenticator challenge for the signed-in customer's authorized factor and records its owner BEFORE the code is checked. Gateway only; the owner is taken from the
+-- verified token (customer and session), never from a parameter. A challenge can be registered once, and only while it is new and unverified.
+create or replace function admin.auth_register_challenge(p_challenge uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  uid uuid := (select auth.uid());
+  sid uuid := private.auth_session_id();
+  fid uuid;
+  rows int;
+begin
+  if not private.via_gateway() or uid is null or sid is null or p_challenge is null or not private.jwt_has_amr('password')
+     or not exists (select 1 from auth.sessions s where s.id = sid and s.user_id = uid and (s.not_after is null or s.not_after > now())) then
+    raise exception 'permission denied' using errcode = '42501';
+  end if;
+  select c.factor_id into fid
+    from auth.mfa_challenges c join auth.mfa_factors f on f.id = c.factor_id
+    join auth.sessions s on s.id = sid
+   where c.id = p_challenge and f.user_id = uid and f.status = 'verified' and c.verified_at is null
+     and c.created_at > now() - interval '2 minutes' and c.created_at >= s.created_at - interval '5 seconds';
+  if fid is null or not exists (select 1 from private.customer_factors cf where cf.factor_id = fid and cf.user_id = uid and cf.authorized_at is not null and cf.revoked_at is null) then
+    raise exception 'permission denied: no such new challenge of your authenticator' using errcode = '42501';
+  end if;
+  insert into private.totp_challenges (challenge_id, user_id, session_id, factor_id) values (p_challenge, uid, sid, fid) on conflict do nothing;
+  get diagnostics rows = row_count;
+  if rows = 0 then
+    raise exception 'permission denied: this challenge already has an owner' using errcode = '42501';
+  end if;
+end;
+$$;
+
 create or replace function admin.auth_begin_factor(p_factor_id uuid)
 returns void language plpgsql volatile security definer set search_path = '' as $$
 declare uid uuid := (select auth.uid());
@@ -591,7 +617,7 @@ begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
   foreach f in array array['admin.auth_issue_login_code(boolean, text)', 'admin.auth_cancel_login_code(uuid)', 'admin.auth_check_totp_allowed(text)', 'admin.auth_record_totp_failure(text)',
-                           'admin.auth_mark_reauth()', 'admin.auth_reauth_fresh()', 'admin.my_mfa_fresh()', 'admin.auth_begin_factor(uuid)', 'admin.auth_authorize_factor(uuid)', 'admin.auth_revoke_factor(uuid)'] loop
+                           'admin.auth_mark_reauth()', 'admin.auth_reauth_fresh()', 'admin.my_mfa_fresh()', 'admin.auth_begin_factor(uuid)', 'admin.auth_authorize_factor(uuid)', 'admin.auth_revoke_factor(uuid)', 'admin.auth_register_challenge(uuid)'] loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role', f);
     execute format('grant execute on function %s to m1_staff_gateway', f);
   end loop;

@@ -72,9 +72,17 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     assert.equal(enrol.status, 200, enrol.text);
     return enrol.json;
   };
-  const verifyFactor = async (token, factor, code = totp(factor.totp?.secret ?? factor.secret)) => {
+  // The authorization policy answers "permission denied" (SQLSTATE 42501, HTTP 403) and nothing else: any other status would mean something else went wrong.
+  const assertRefused = (res, why) => {
+    assert.equal(res.status, 403, `${why}: ${res.text}`);
+    assert.equal(res.json.code, "42501", why);
+    assert.match(res.json.message, /^permission denied/, why);
+  };
+  /** register: the server records, BEFORE the code is checked, that the challenge belongs to this customer, session and authorized factor (the sign-in flow does exactly this). */
+  const verifyFactor = async (token, factor, code = totp(factor.totp?.secret ?? factor.secret), { register = false } = {}) => {
     const ch = await api.call(`/auth/v1/factors/${factor.id}/challenge`, { method: "POST", token, body: {} });
     assert.equal(ch.status, 200, ch.text);
+    if (register) await gw.authCall(verifiedAuth(token), "register_challenge", [ch.json.id]);
     const result = await api.call(`/auth/v1/factors/${factor.id}/verify`, { method: "POST", token, body: { challenge_id: ch.json.id, code } });
     result.challengeId = ch.json.id; // the id the database is shown as the proof of this very verification
     return result;
@@ -143,7 +151,7 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     assert.deepEqual([status.verified, status.password_authenticated], [false, false]);
     assert.notEqual((await rpc("verify_login_code", token, { p_code: "123456" })).status, 200, "refused outright, not answered as an invalid code");
     await assert.rejects(gw.authCall(verifiedAuth(token), "issue_login_code", [false, null]), "no code can be issued to a recovery session");
-    assert.notEqual((await rpc("complete_totp_login", token, { p_challenge: "00000000-0000-4000-8000-000000000000", p_remember: true })).status, 200);
+    assertRefused(await rpc("complete_totp_login", token, { p_challenge: "00000000-0000-4000-8000-000000000000", p_remember: true }), "a recovery session cannot complete a sign-in");
     // the new password is set, every session of the account ends (as the application's reset action does), and the old tokens no longer read anything
     const changed = await api.call("/auth/v1/user", { method: "PUT", token, body: { password: "Another-synthetic-passphrase-2" } });
     assert.equal(changed.status, 200, changed.text);
@@ -199,7 +207,9 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     const claims = jwtClaims(aal2);
     assert.equal(claims.aal, "aal2");
     assert.ok(claims.amr.some((a) => a.method === "totp") && claims.amr.some((a) => a.method === "password"));
-    assert.notEqual((await rpc("complete_totp_login", aal2, { p_remember: false })).status, 200, "aal2 with a genuine code is still not authorization");
+    assertRefused(await rpc("complete_totp_login", aal2, { p_challenge: verify.challengeId, p_remember: false }), "aal2 with a genuine code of a self-made factor is still not authorization");
+    // the server cannot register that challenge for the sign-in either: its factor was never authorized through our enrolment
+    await assert.rejects(gw.authCall(verifiedAuth(aal2), "register_challenge", [verify.challengeId]));
     assert.deepEqual((await customers(aal2)).json, []);
     const status = (await rpc("my_auth_status", aal2)).json;
     assert.deepEqual([status.verified, status.authenticator_enabled, status.unrecognized_authenticator], [false, false, true]);
@@ -230,21 +240,26 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     await sleep(31_000); // the next time step: a code is accepted once
     const s2 = await passwordSession(u.email);
     assert.deepEqual((await customers(s2.access_token)).json, []);
-    const verify2 = await verifyFactor(s2.access_token, factor, totp(factor.totp.secret));
+    const verify2 = await verifyFactor(s2.access_token, factor, totp(factor.totp.secret), { register: true });
     assert.equal(verify2.status, 200, verify2.text);
     const aal2 = verify2.json.access_token;
     assert.deepEqual((await customers(aal2)).json, [], "aal2 alone is not authorization");
-    // a second password-only session of the same account: the auth service itself refuses it a factor of its own (an account that has one cannot enrol another below aal2), and it cannot use
-    // an invented id nor the verification of this session
+    // a second password-only session of the same account: the auth service itself refuses it a factor of its own (an account that has one cannot enrol another below aal2); it can open and own a
+    // challenge of its own, but it cannot take this session's challenge, nor use it, and the refusals are the authorization policy's
     const other = await passwordSession(u.email);
     assert.equal((await api.call("/auth/v1/factors", { method: "POST", token: other.access_token, body: { factor_type: "totp", friendly_name: "rogue", issuer: "M1 test" } })).status, 403);
-    for (const id of ["11111111-1111-4111-8111-111111111111", verify2.challengeId]) {
-      assert.notEqual((await rpc("complete_totp_login", other.access_token, { p_challenge: id, p_remember: false })).status, 200, `the other session must not complete with ${id}`);
+    const otherChallenge = await api.call(`/auth/v1/factors/${factor.id}/challenge`, { method: "POST", token: other.access_token, body: {} });
+    assert.equal(otherChallenge.status, 200, otherChallenge.text);
+    await gw.authCall(verifiedAuth(other.access_token), "register_challenge", [otherChallenge.json.id]);
+    await assert.rejects(gw.authCall(verifiedAuth(other.access_token), "register_challenge", [verify2.challengeId]), "the first session already owns its challenge");
+    await assert.rejects(gw.authCall(verifiedAuth(s2.access_token), "register_challenge", [otherChallenge.json.id]), "and the other session owns its own");
+    for (const id of ["11111111-1111-4111-8111-111111111111", verify2.challengeId, otherChallenge.json.id]) {
+      assertRefused(await rpc("complete_totp_login", other.access_token, { p_challenge: id, p_remember: false }), `the other session must not complete with ${id}`);
     }
     assert.deepEqual((await customers(other.access_token)).json, [], "the other session still reads nothing");
     const done = await rpc("complete_totp_login", aal2, { p_challenge: verify2.challengeId, p_remember: false });
     assert.equal(done.status, 200, done.text);
-    assert.notEqual((await rpc("complete_totp_login", aal2, { p_challenge: verify2.challengeId, p_remember: false })).status, 200, "a verification is spent once");
+    assertRefused(await rpc("complete_totp_login", aal2, { p_challenge: verify2.challengeId, p_remember: false }), "a verification is spent once");
     assert.equal((await customers(aal2)).json.length, 1);
     const st = (await rpc("my_auth_status", aal2)).json;
     const hours = (new Date(st.expires_at).getTime() - Date.now()) / 3_600_000;

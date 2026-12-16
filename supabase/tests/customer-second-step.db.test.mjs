@@ -220,6 +220,12 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     assert.equal(val(`select 1 from (select admin.auth_authorize_factor('${f}')) x;`, gw(ID.alice, S(n), pwTotp, "aal2")), "1");
     return f;
   };
+  // ownership is fixed before the code is checked: open an (unverified) challenge, have the server register it for session n, then the auth service verifies it
+  const open = (factorId) => val(`insert into auth.mfa_challenges (factor_id) values ('${factorId}') returning id;`).split("\n")[0].trim();
+  const registerSql = (id) => `select admin.auth_register_challenge('${id}')`;
+  const registerAs = (n, id) => val(`select 1 from (${registerSql(id)}) x;`, gw(ID.alice, S(n), pwTotp, "aal2"));
+  const verifyC = (id, ago = "0 seconds") => { db.commit(`update auth.mfa_challenges set verified_at = now() - interval '${ago}' where id = '${id}';`); lastC = id; return id; };
+  const owned = (n, factorId, ago) => { const id = open(factorId); assert.equal(registerAs(n, id), "1"); return verifyC(id, ago); };
   const fresh2fa = (n) => db.commit(`insert into auth.mfa_amr_claims (session_id, authentication_method) values ('${S(n)}', 'totp') on conflict (session_id, authentication_method) do update set updated_at = now();`);
 
   it("the authenticator: needs the verified second factor in the token AND the auth service's own record for this session; a customer aal2 never grants staff access", () => {
@@ -235,7 +241,7 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     assert.equal(fail(`select public.complete_totp_login('${lastC}', false)`, as(ID.alice, S(4), pwTotp, "aal2")), "42501", "no record of a verification in the auth service");
     fresh2fa(4);
     assert.equal(fail(`select public.complete_totp_login('${lastC}', false)`, as(ID.alice, S(4), [{ method: "totp", timestamp: 2 }], "aal2")), "42501", "no password in the token");
-    challenge(f);
+    owned(4, f);
     const r = json(`select public.complete_totp_login('${lastC}', true)::text;`, as(ID.alice, S(4), pwTotp, "aal2"));
     assert.equal(r.method, "totp");
     assert.equal(val(`select (expires_at - verified_at) = interval '720 hours' from private.customer_sessions where session_id = '${S(4)}';`), "t", "the authenticator supports Remember me too");
@@ -258,8 +264,10 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     session(6);
     // the attacker knows only the password: enrols and verifies a factor of their own, directly (the auth service allows it), and the token becomes aal2 with the totp method
     const mine = factor(ID.alice, "verified");
-    challenge(mine);
+    const mineC = open(mine);
     fresh2fa(6);
+    assert.equal(fail(registerSql(mineC), gw(ID.alice, S(6), pwTotp, "aal2")), "42501", "a challenge of an unauthorized factor cannot be registered");
+    verifyC(mineC);
     assert.equal(fail(`select public.complete_totp_login('${lastC}', false)`, as(ID.alice, S(6), pwTotp, "aal2")), "42501", "an unauthorized authenticator authorizes nothing");
     assert.equal(orders(6), 0, "still no access");
     // it is not offered at sign-in either, and the status says it is not recognized
@@ -302,13 +310,14 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     // the authorized factor signs a session in...
     session(9);
     fresh2fa(9);
-    challenge(f);
+    owned(9, f);
     assert.equal(json(`select public.complete_totp_login('${lastC}', false)::text;`, as(ID.alice, S(9), pwTotp, "aal2")).method, "totp");
     // ...but an attacker's factor verified AFTER it (the most recent verification) does not ride on it
     session(10);
     fresh2fa(10);
     const evil = factor(ID.alice, "verified");
-    challenge(evil);
+    assert.equal(fail(registerSql(open(evil)), gw(ID.alice, S(10), pwTotp, "aal2")), "42501", "an attacker's factor has no owned challenge");
+    verifyC(open(evil));
     assert.equal(fail(`select public.complete_totp_login('${lastC}', false)`, as(ID.alice, S(10), pwTotp, "aal2")), "42501", "the latest verification was not an authorized factor");
     // the status names the authorized factor, and an unrecognized one beside it
     const st = json(`select public.my_auth_status()::text;`, as(ID.alice, S(9), pwTotp, "aal2"));
@@ -323,7 +332,7 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     const f = enrolThroughOurPage(11);
     // another device signs in with the authenticator
     fresh2fa(12);
-    challenge(f);
+    owned(12, f);
     assert.equal(json(`select public.complete_totp_login('${lastC}', false)::text;`, as(ID.alice, S(12), pwTotp, "aal2")).method, "totp");
     assert.ok(orders(12) > 0);
     // removal from the first device: not without a fresh password
@@ -340,48 +349,72 @@ suite("the customer second step, sessions and staff authenticator freshness (PLA
     assert.notEqual(g, f);
     session(13);
     fresh2fa(13);
-    challenge(g);
+    owned(13, g);
     assert.equal(json(`select public.complete_totp_login('${lastC}', false)::text;`, as(ID.alice, S(13), pwTotp, "aal2")).method, "totp");
     assert.equal(val(`select 1 from (select admin.auth_revoke_factor('${g}')) x;`, gw(ID.alice, S(11), pwTotp, "aal2")), "1");
     session(14);
     fresh2fa(14);
-    challenge(g);
+    const lateC = open(g);
+    assert.equal(fail(registerSql(lateC), gw(ID.alice, S(14), pwTotp, "aal2")), "42501", "a revoked factor's challenge cannot be registered");
+    verifyC(lateC);
     assert.equal(fail(`select public.complete_totp_login('${lastC}', false)`, as(ID.alice, S(14), pwTotp, "aal2")), "42501", "a revoked authorization does not work even if the auth service still verified the factor");
   });
 
   it("CONCURRENT sessions of one customer cannot satisfy or borrow each other's authenticator verification: the proof is the exact challenge, spent once, for the exact session and the authorized factor", () => {
     reset();
-    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims; delete from private.totp_challenges_used;");
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims; delete from private.totp_challenges;");
     session(40);
     assert.equal(verify(40, issue(40).code).ok, true);
     const f = enrolThroughOurPage(40);
     session(41); session(42); session(43);
     fresh2fa(41); fresh2fa(42); fresh2fa(43);
-    const cA = challenge(f);        // session 41 verifies the authenticator
-    const cB = challenge(f);        // session 42 verifies it too, at the same time
-    const call = (n, c) => `select public.complete_totp_login('${c}', false)`;
-    // session 43 never verified anything: neither verification (nor an invented one) is its own proof once spent; and an unknown id never works
-    assert.equal(fail(call(43, "11111111-1111-4111-8111-111111111111"), as(ID.alice, S(43), pwTotp, "aal2")), "42501", "an invented challenge");
-    assert.equal(json(call(41, cA) + "::text;", as(ID.alice, S(41), pwTotp, "aal2")).method, "totp");
-    assert.equal(fail(call(42, cA), as(ID.alice, S(42), pwTotp, "aal2")), "42501", "session 42 cannot reuse the verification session 41 already spent");
-    assert.equal(fail(call(43, cA), as(ID.alice, S(43), pwTotp, "aal2")), "42501", "nor can session 43");
-    assert.equal(fail(call(41, cA), as(ID.alice, S(41), pwTotp, "aal2")), "42501", "the same session cannot replay it either");
-    assert.equal(json(call(42, cB) + "::text;", as(ID.alice, S(42), pwTotp, "aal2")).method, "totp", "each session completes with its own verification");
+    const call = (c) => `select public.complete_totp_login('${c}', false)`;
+    const aal2 = (n) => as(ID.alice, S(n), pwTotp, "aal2");
+    // each session's server opens its own challenge and the database records the owner BEFORE any code is checked
+    const cA = open(f), cB = open(f);
+    assert.equal(registerAs(41, cA), "1");
+    assert.equal(registerAs(42, cB), "1");
+    assert.equal(val(`select session_id from private.totp_challenges where challenge_id = '${cA}';`), S(41));
+    assert.equal(val(`select session_id from private.totp_challenges where challenge_id = '${cB}';`), S(42));
+    // ownership is exclusive: nobody else can take or share a challenge that has an owner, nor register one that is not theirs to open
+    assert.equal(fail(registerSql(cA), gw(ID.alice, S(42), pwTotp, "aal2")), "42501", "42 cannot take 41's challenge");
+    assert.equal(fail(registerSql(cA), gw(ID.alice, S(41), pwTotp, "aal2")), "42501", "not even twice by the owner");
+    assert.equal(fail(registerSql("11111111-1111-4111-8111-111111111111"), gw(ID.alice, S(43), pwTotp, "aal2")), "42501", "an invented challenge");
+    assert.equal(fail(registerSql(cA), as(ID.alice, S(43), pwTotp, "aal2")), "42501", "a customer's own token cannot register (gateway only)");
+    // the auth service verifies both (the codes are right); BEFORE the owner consumes, no other session can use them
+    verifyC(cA); verifyC(cB);
+    assert.equal(fail(call(cA), aal2(42)), "42501", "42 cannot consume 41's verified challenge before 41 does");
+    assert.equal(fail(call(cA), aal2(43)), "42501", "43 cannot either");
+    assert.equal(fail(call(cB), aal2(41)), "42501", "nor 41 consume 42's");
+    assert.equal(fail(call("11111111-1111-4111-8111-111111111111"), aal2(43)), "42501", "an invented challenge");
+    assert.equal(orders(41) + orders(42) + orders(43), 0, "nothing was authorized by the refusals");
+    // the owners consume theirs, once
+    assert.equal(json(call(cA) + "::text;", aal2(41)).method, "totp");
+    assert.equal(fail(call(cA), aal2(41)), "42501", "replay by the owner");
+    assert.equal(fail(call(cA), aal2(42)), "42501", "replay by another session");
+    assert.equal(json(call(cB) + "::text;", aal2(42)).method, "totp", "each session completes with its own verification");
     assert.ok(orders(41) > 0 && orders(42) > 0);
     assert.equal(orders(43), 0, "the third session has no authorization");
-    assert.equal(val("select count(*) from private.totp_challenges_used;"), "2");
-    // a verification of ANOTHER account's factor, or of an unrecognized or removed factor, or one older than the session or two minutes, proves nothing
+    assert.equal(val("select count(*) from private.totp_challenges where used_at is not null;"), "2");
+    // an owned challenge that was never verified, an expired registration, a revoked factor and a factor that is no longer verified all prove nothing
     session(44); fresh2fa(44);
-    const bobFactor = factor(ID.bob, "verified");
-    assert.equal(fail(call(44, challenge(bobFactor)), as(ID.alice, S(44), pwTotp, "aal2")), "42501", "another account's verified factor");
-    assert.equal(fail(call(44, challenge(factor(ID.alice, "verified"))), as(ID.alice, S(44), pwTotp, "aal2")), "42501", "an unrecognized factor of this account");
-    assert.equal(fail(call(44, challenge(f, "3 minutes")), as(ID.alice, S(44), pwTotp, "aal2")), "42501", "a verification older than two minutes");
-    const early = challenge(f);
-    db.commit(`update auth.mfa_challenges set created_at = now() - interval '1 day' where id = '${early}'; update auth.sessions set created_at = now() where id = '${S(44)}';`);
-    assert.equal(fail(call(44, early), as(ID.alice, S(44), pwTotp, "aal2")), "42501", "a verification opened before this session began");
+    const unverified = open(f);
+    assert.equal(registerAs(44, unverified), "1");
+    assert.equal(fail(call(unverified), aal2(44)), "42501", "owned but not verified by the auth service");
+    verifyC(unverified, "3 minutes");
+    assert.equal(fail(call(unverified), aal2(44)), "42501", "a verification older than two minutes");
+    const stale = owned(44, f);
+    db.commit(`update private.totp_challenges set registered_at = now() - interval '6 minutes' where challenge_id = '${stale}';`);
+    assert.equal(fail(call(stale), aal2(44)), "42501", "a registration older than five minutes");
+    const toRemove = owned(44, f);
     db.commit(`update auth.mfa_factors set status = 'unverified' where id = '${f}';`);
-    assert.equal(fail(call(44, challenge(f)), as(ID.alice, S(44), pwTotp, "aal2")), "42501", "a factor that is no longer verified");
-    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims; delete from private.totp_challenges_used;");
+    assert.equal(fail(call(toRemove), aal2(44)), "42501", "a factor that is no longer verified");
+    db.commit(`update auth.mfa_factors set status = 'verified' where id = '${f}';`);
+    assert.equal(val(`select 1 from (select admin.auth_revoke_factor('${f}')) x;`, gw(ID.alice, S(40), pwTotp, "aal2")), "1");
+    assert.equal(fail(call(toRemove), aal2(44)), "42501", "a revoked authorization does not work even for an owned, verified challenge");
+    // the consumption is atomic: a refused completion leaves the challenge unspent (nothing half done)
+    assert.equal(val(`select count(*) from private.totp_challenges where challenge_id = '${toRemove}' and used_at is null;`), "1");
+    db.commit("delete from auth.mfa_challenges; delete from auth.mfa_factors; delete from private.customer_factors; delete from private.auth_reauth; delete from auth.mfa_amr_claims; delete from private.totp_challenges;");
   });
 
   it("switched ON, staff are unaffected: the owner with the authenticator reads customer data as before, a staff token without it does not", () => {

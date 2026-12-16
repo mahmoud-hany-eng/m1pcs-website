@@ -260,6 +260,7 @@ const CALLS = {
   auth_begin_factor: "select admin.auth_begin_factor($1::uuid)::text as r",
   auth_authorize_factor: "select admin.auth_authorize_factor($1::uuid)::text as r",
   auth_revoke_factor: "select admin.auth_revoke_factor($1::uuid)::text as r",
+  auth_register_challenge: "select admin.auth_register_challenge($1::uuid)::text as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -277,7 +278,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
   // sign-in security (PLAT-0021): issuing and cancelling a code, counting a failure and the fresh-password mark write
-  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor",
+  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
@@ -459,7 +460,7 @@ export async function closeGateway(): Promise<void> {
 // taken from the browser. Only the functions that must not be callable with a customer's own token are here: issuing the e-mail code (the code
 // is returned to the server once), the attempt counting of the authenticator, the fresh-password mark and the staff authenticator freshness.
 // ---------------------------------------------------------------------------------------------------------------
-export type AuthCallName = "issue_login_code" | "cancel_login_code" | "check_totp_allowed" | "record_totp_failure" | "mark_reauth" | "reauth_fresh" | "staff_mfa_fresh" | "begin_factor" | "authorize_factor" | "revoke_factor";
+export type AuthCallName = "issue_login_code" | "cancel_login_code" | "check_totp_allowed" | "record_totp_failure" | "mark_reauth" | "reauth_fresh" | "staff_mfa_fresh" | "begin_factor" | "authorize_factor" | "revoke_factor" | "register_challenge";
 
 /** What the server verified about the token of this request. */
 export interface VerifiedAuthSession {

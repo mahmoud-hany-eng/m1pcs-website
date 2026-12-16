@@ -355,6 +355,13 @@ export async function verifyAuthenticatorAction(_previous: FormState, formData: 
   const opened = await supabase.auth.mfa.challenge({ factorId: status.authorized_factor_id });
   if (opened.error || !opened.data) return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
   const challengeId = opened.data.id;
+  // Ownership is fixed BEFORE the code is checked: the database records that this challenge belongs to this customer, this session and this authorized factor. If that fails, the code is never sent
+  // to the auth service, so a challenge that someone else registered first can never be verified by this person's code.
+  try {
+    await authCall(auth, "register_challenge", [challengeId]);
+  } catch {
+    return { status: "error", message: "We could not check the code just now. Nothing was changed. Please try again." };
+  }
   const { error } = await supabase.auth.mfa.verify({ factorId: status.authorized_factor_id, challengeId, code });
   if (error) {
     await authCall(auth, "record_totp_failure", [ip]).catch(() => undefined);
