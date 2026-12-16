@@ -7,7 +7,7 @@ import { ownerClient, readStack } from "./stack.mjs";
 
 export { loadPlaywright };
 
-export async function startRealSite({ staffAdmin = true } = {}) {
+export async function startRealSite({ staffAdmin = true, env = {} } = {}) {
   const stack = readStack();
   if (!stack) throw new Error("the official Supabase local stack is not running");
   ensureBuild();
@@ -23,6 +23,7 @@ export async function startRealSite({ staffAdmin = true } = {}) {
     CUSTOMER_ACCOUNTS_PREVIEW_LABEL: "Local test: official Supabase stack, synthetic data",
     NEXT_PUBLIC_SUPABASE_URL: stack.url,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: stack.anonKey,
+    ...env,
   });
   return {
     stack,

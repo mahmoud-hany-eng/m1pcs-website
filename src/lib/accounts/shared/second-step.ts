@@ -47,6 +47,8 @@ export const CODE_MESSAGES = {
   format: "Enter the six-digit code.",
   sent: "We sent a six-digit code to your email address. It works once and expires in 10 minutes.",
   delivery_failed: "We could not send the email just now, so nothing was changed. Please try again in a moment.",
+  delivery_unavailable: "Email verification is not available right now, so nothing was sent. Please verify with your authenticator app, or try again later.",
+  delivery_rate_limited: "Too many emails are being sent right now, so nothing was sent. Please wait a minute and try again.",
   cooldown: "Please wait a minute before asking for another code.",
   limit: "Too many codes were requested. Please try again later.",
   totp_invalid: "That code is not right. Open your authenticator app and use the current code.",

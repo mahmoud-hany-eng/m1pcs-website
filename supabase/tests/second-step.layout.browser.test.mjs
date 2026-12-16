@@ -30,9 +30,10 @@ suite("the second sign-in step in a real browser: desktop, laptop, tablet and ph
     const forms = await import("../../src/components/account/forms.tsx");
     const React = require("react");
     const h = React.createElement;
-    html.email = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in", description: "We sent a six-digit code to cu******@example.com. It expires in 10 minutes." }, h(sf.CodeForm, { kind: "email" }), h(sf.SendCodeForm, { label: "Send a new code", secondsLeft: 42, tone: "glass" }), h(sf.BackToSignIn)))); 
-    html.authenticator = doc(renderToStaticMarkup(h(AuthCard, { title: "Authenticator verification", description: "Open your authenticator app." }, h(sf.CodeForm, { kind: "authenticator" }), h(sf.SendCodeForm, { label: "Use email instead", tone: "glass" }), h(sf.BackToSignIn))));
-    html.choice = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in" }, h("a", { href: "/auth/verify/authenticator", className: "btn-sheen btn-red inline-flex min-h-[2.75rem] items-center justify-center rounded-full px-6 py-3 text-sm font-semibold" }, "Use my authenticator app"), h(sf.SendCodeForm, { label: "Email me a code instead", tone: "glass" }))));
+    html.email = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your email", description: "Enter the six-digit code we sent to cu******@example.com." }, h(sf.CodeForm, { kind: "email" }), h(sf.SendCodeForm, { label: "Resend code", secondsLeft: 42, tone: "glass" }), h(sf.BackToMethods), h(sf.BackToSignIn))));
+    html.authenticator = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify using your authenticator", description: "Open your authenticator app." }, h(sf.CodeForm, { kind: "authenticator" }), h(sf.BackToMethods), h(sf.BackToSignIn))));
+    html.choice = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in", description: "Choose how you would like to verify your identity." }, h(sf.ChooseEmailForm, { tone: "red" }, "Verify using an email OTP"), h(sf.ChooseEmailForm, { tone: "glass", setup: true }, "Set up your authenticator app"), h(sf.BackToSignIn))));
+    html.choiceEnrolled = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in", description: "Choose how you would like to verify your identity." }, h(sf.ChooseEmailForm, { tone: "red" }, "Verify using an email OTP"), h(sf.ChooseAuthenticatorLink), h(sf.BackToSignIn))));
     html.signin = doc(renderToStaticMarkup(h(AuthCard, { title: "Welcome back" }, h(forms.SignInForm, { next: "" }))));
     html.security = doc(renderToStaticMarkup(h(AuthCard, { title: "Security" }, h(sec.ConfirmPasswordForm, { fresh: false }), h(sec.SetupAuthenticator), h(sec.RemoveAuthenticator, { canRemove: true }))));
     browser = await playwright.chromium.launch({ args: ["--no-sandbox"] });
@@ -74,31 +75,57 @@ suite("the second sign-in step in a real browser: desktop, laptop, tablet and ph
       assert.equal(await input.getAttribute("pattern"), "[0-9]*");
       assert.match(await page.locator('label[for="email-code"]').innerText(), /Six-digit code from your email/);
       assert.ok((await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))) >= 20, "large digits");
-      assert.match(await page.locator("button[type=submit]").first().innerText(), /Verify and sign in/);
+      assert.match(await page.locator("button[type=submit]").first().innerText(), /^Verify$/);
       assert.match(await page.locator('[data-testid="back-to-sign-in"]').innerText(), /Back to sign in/);
-      assert.match(await page.locator('[data-testid="send-code-form"] button').innerText(), /Send a new code \(42s\)/, "the resend countdown starts from the cooldown that is left");
+      assert.match(await page.locator('[data-testid="send-code-form"] button').innerText(), /Resend code \(42s\)/, "the resend countdown starts from the cooldown that is left");
       assert.equal(await page.locator('[data-testid="send-code-form"] button').isDisabled(), true, "no resend during the cooldown");
     } finally {
       await close();
     }
   });
 
-  it("keyboard order follows the reading order: the code, Verify and sign in, the resend, Back to sign in; the authenticator screen offers email instead", async () => {
+  it("keyboard order follows the reading order: the code, Verify, the resend, Back to methods, Back to sign in; the authenticator screen sends no email", async () => {
     const { page, close } = await open("email", WIDTHS[0][1]);
     try {
       const order = await page.evaluate(() => [...document.querySelectorAll("input, button:not([disabled]), a[href]")].map((el) => el.id || el.textContent?.trim().slice(0, 24)));
       const filtered = order.filter((x) => x && !/^M1|Cart|Quote/i.test(x));
-      assert.ok(filtered.indexOf("email-code") < filtered.findIndex((x) => /Verify and sign in/.test(x)), JSON.stringify(filtered));
-      assert.ok(filtered.findIndex((x) => /Verify and sign in/.test(x)) < filtered.findIndex((x) => /Back to sign in/.test(x)));
+      assert.ok(filtered.indexOf("email-code") < filtered.findIndex((x) => /^Verify$/.test(x)), JSON.stringify(filtered));
+      assert.ok(filtered.findIndex((x) => /^Verify$/.test(x)) < filtered.findIndex((x) => /Back to sign in/.test(x)));
     } finally {
       await close();
     }
     const a = await open("authenticator", WIDTHS[0][1]);
     try {
-      assert.match(await a.page.locator("body").innerText(), /Use email instead/);
+      assert.doesNotMatch(await a.page.locator("body").innerText(), /email/i, "no email option or wording on the authenticator screen");
+      assert.match(await a.page.locator("body").innerText(), /Back to verification methods/);
       assert.equal(await a.page.locator("#authenticator-code").getAttribute("autocomplete"), "one-time-code");
     } finally {
       await a.close();
+    }
+  });
+
+  it("the method page: two full-width, stacked, equally tall buttons (red email, glass second method), correct wording for an unenrolled and an enrolled customer, Back to sign in below", async () => {
+    for (const viewport of [WIDTHS[0][1], WIDTHS[3][1]]) {
+      for (const [name, second] of [["choice", /Set up your authenticator app/], ["choiceEnrolled", /Verify using your authenticator app/]]) {
+        const { page, close } = await open(name, viewport);
+        try {
+          const text = await page.locator("body").innerText();
+          assert.match(text, /Choose how you would like to verify your identity\./);
+          assert.doesNotMatch(text, /Email me a code/);
+          const buttons = await page.evaluate(() => [...document.querySelectorAll("form button[data-testid^='choose'], a[data-testid='choose-authenticator']")].map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height), top: r.top, cls: el.className }; }));
+          assert.equal(buttons.length, 2, JSON.stringify(buttons));
+          assert.match(buttons[0].text, /Verify using an email OTP/);
+          assert.match(buttons[1].text, second);
+          assert.ok(/btn-red/.test(buttons[0].cls) && /btn-glass/.test(buttons[1].cls), "primary red, secondary glass");
+          assert.equal(buttons[0].w, buttons[1].w, "same width");
+          assert.equal(buttons[0].h, buttons[1].h, "same height");
+          assert.ok(buttons[1].top > buttons[0].top + buttons[0].h - 1, "stacked vertically");
+          assert.ok(await page.locator("svg").count() >= 2, "an icon on each button");
+          assert.match(await page.locator('[data-testid="back-to-sign-in"]').innerText(), /Back to sign in/);
+        } finally {
+          await close();
+        }
+      }
     }
   });
 

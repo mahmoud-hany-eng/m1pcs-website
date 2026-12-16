@@ -10,7 +10,7 @@ import { isSecureRequest } from "../shared/cookies";
 import { PENDING_COOKIE_SECONDS, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE } from "../shared/second-step";
 import type { AppSupabaseClient } from "./client";
 import { loginCodeEmail } from "./email-templates";
-import { EmailDeliveryError, sendSecurityEmail } from "./mailer";
+import { EmailDeliveryError, sendSecurityEmail, type MailFailure } from "./mailer";
 import { resolveSiteOrigin } from "../shared/site-url";
 
 export interface AuthStatus {
@@ -76,7 +76,7 @@ export async function finishSecondStep(supabase: AppSupabaseClient, expiresAt: s
   await supabase.auth.refreshSession();
 }
 
-export type SendCodeResult = { ok: true } | { ok: false; reason: "cooldown" | "limit" | "delivery" | "refused" | "unavailable"; message: string };
+export type SendCodeResult = { ok: true } | { ok: false; reason: "cooldown" | "limit" | "delivery" | "refused" | "unavailable"; message: string; category?: MailFailure };
 
 /** Issues a code through the server's connection and e-mails it to the account's own address. A failure to deliver cancels the code. */
 export async function issueAndEmailCode(supabase: AppSupabaseClient, remember: boolean): Promise<SendCodeResult> {
@@ -97,7 +97,7 @@ export async function issueAndEmailCode(supabase: AppSupabaseClient, remember: b
   } catch (error) {
     if (!(error instanceof EmailDeliveryError)) throw error;
     await authCall(auth, "cancel_login_code", [issued.challenge_id]).catch(() => undefined);
-    return { ok: false, reason: "delivery", message: "We could not send the email just now, so nothing was changed. Please try again in a moment." };
+    return { ok: false, reason: "delivery", message: "We could not send the email just now, so nothing was changed. Please try again in a moment.", category: error.category };
   }
   return { ok: true };
 }

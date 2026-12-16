@@ -127,6 +127,63 @@ describe("the mail sender fails closed (PLAT-0021)", () => {
   });
 });
 
+describe("the mail sender tells an operator WHY it failed, and nothing else (PLAT-0021-B)", () => {
+  it("categories: missing settings, provider rejection, rate limit, provider outage, network, and acceptance; the log never holds the address, the key, the code or the message", async () => {
+    const { sendSecurityEmail, EmailDeliveryError, classifyMailStatus, missingMailSettings } = await import("../../src/lib/accounts/server/mailer.ts");
+    const msg = loginCodeEmail("654321", ORIGIN);
+    const lines = [];
+    const realError = console.error;
+    const realInfo = console.info;
+    console.error = (...a) => lines.push(a.join(" "));
+    console.info = (...a) => lines.push(a.join(" "));
+    let reply = { status: 200, body: { id: "msg_123abc" } };
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => res.writeHead(reply.status, { "content-type": "application/json" }).end(JSON.stringify(reply.body)));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const env = { RESEND_API_KEY: "re_SECRETKEYVALUE12345", AUTH_EMAIL_FROM: "M1 <noreply@example.test>", RESEND_API_URL: `http://127.0.0.1:${server.address().port}` };
+    const categoryOf = async (e) => {
+      try {
+        await sendSecurityEmail("private.person@example.test", msg, e);
+        return "accepted";
+      } catch (error) {
+        assert.ok(error instanceof EmailDeliveryError);
+        return error.category;
+      }
+    };
+    try {
+      assert.deepEqual(missingMailSettings({ RESEND_API_KEY: "x" }), ["AUTH_EMAIL_FROM"]);
+      assert.equal(await categoryOf({}), "missing_config");
+      assert.equal(await categoryOf({ ...env, AUTH_EMAIL_FROM: "" }), "missing_config");
+      assert.equal(await categoryOf(env), "accepted");
+      reply = { status: 401, body: { name: "invalid_api_key", message: "API key is invalid re_SECRETKEYVALUE12345" } };
+      assert.equal(await categoryOf(env), "rejected");
+      reply = { status: 403, body: { name: "restricted_api_key", message: "x" } };
+      assert.equal(await categoryOf(env), "rejected");
+      reply = { status: 429, body: { name: "rate_limit_exceeded" } };
+      assert.equal(await categoryOf(env), "rate_limited");
+      reply = { status: 503, body: {} };
+      assert.equal(await categoryOf(env), "provider_unavailable");
+      assert.equal(await categoryOf({ ...env, RESEND_API_URL: "http://127.0.0.1:1" }), "network");
+      assert.deepEqual([classifyMailStatus(422), classifyMailStatus(429), classifyMailStatus(500)], ["rejected", "rate_limited", "provider_unavailable"]);
+    } finally {
+      server.close();
+      console.error = realError;
+      console.info = realInfo;
+    }
+    const log = lines.join("\n");
+    assert.match(log, /provider accepted status=200 provider_error=none id=msg_123abc/);
+    assert.match(log, /send failed \(rejected\) status=401 provider_error=invalid_api_key/);
+    assert.match(log, /send failed \(rejected\) status=403 provider_error=restricted_api_key/);
+    assert.match(log, /send failed \(rate_limited\) status=429/);
+    assert.match(log, /send failed \(provider_unavailable\) status=503/);
+    assert.match(log, /send failed \(network\) status=none/);
+    assert.match(log, /send failed \(missing_config\) missing=RESEND_API_KEY,AUTH_EMAIL_FROM/);
+    assert.ok(!/private\.person|example\.test|SECRETKEY|re_|654321|Bearer|verification code/i.test(log.replace(/missing=RESEND_API_KEY,AUTH_EMAIL_FROM/g, "")), log);
+  });
+});
+
 describe("what the Security page says after a change (PLAT-0021)", () => {
   const ok = async () => ({ error: null });
   const bad = async () => ({ error: { message: "secret detail the customer must never see" } });

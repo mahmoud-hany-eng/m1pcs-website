@@ -102,12 +102,7 @@ export async function signInAction(_previous: FormState, formData: FormData): Pr
     await setPendingRemember(remember);
     const staff = await getStaffState();
     if (staff.state === "not_staff" || staff.state === "disabled") {
-      const status = await getAuthStatus(supabase);
-      if (status?.authenticator_enabled) redirect("/auth/verify");
-      // No authenticator: the e-mail code is sent now, only after the password was right. If it cannot be sent, nothing was granted and the screen offers to try again.
-      const sent = await issueAndEmailCode(supabase, remember);
-      if (!sent.ok && sent.reason === "refused") redirect("/auth/sign-in?reason=required");
-      if (sent.ok) redirect("/auth/verify/email");
+      // The customer always chooses how to verify; nothing is sent until they choose email.
       redirect("/auth/verify");
     }
   }
@@ -303,16 +298,26 @@ async function pendingSession() {
   return { supabase, status };
 }
 
-/** "Send me a code" and "Send a new code": the only place the e-mail is sent besides the sign-in itself. */
-export async function sendEmailCodeAction(_previous: FormState, _formData: FormData): Promise<FormState> {
+/** The choice of the e-mail on the method page ("from" = method) and "send a new code" on the e-mail page: the only places the e-mail is sent. "then=setup" carries the first-time authenticator journey. */
+export async function sendEmailCodeAction(_previous: FormState, formData: FormData): Promise<FormState> {
   assertEnabled();
-  void _formData;
-  const { supabase } = await pendingSession();
+  const setup = formData.get("then") === "setup";
+  const fromMethodPage = formData.get("from") === "method";
+  const { supabase, status } = await pendingSession();
+  // Choosing the method again while a code is already live (the customer went back): go on to the code page without sending another one.
+  if (fromMethodPage && status.code_live) {
+    if (setup) redirect("/auth/verify/email?then=setup");
+    redirect("/auth/verify/email");
+  }
   const sent = await issueAndEmailCode(supabase, await readPendingRemember());
   if (!sent.ok) {
     if (sent.reason === "refused") redirect("/auth/sign-in?reason=required");
-    return { status: "error", message: sent.reason === "cooldown" ? CODE_MESSAGES.cooldown : sent.reason === "limit" ? CODE_MESSAGES.limit : sent.reason === "delivery" ? CODE_MESSAGES.delivery_failed : sent.message };
+    if (sent.reason === "delivery") {
+      return { status: "error", message: sent.category === "missing_config" ? CODE_MESSAGES.delivery_unavailable : sent.category === "rate_limited" ? CODE_MESSAGES.delivery_rate_limited : CODE_MESSAGES.delivery_failed };
+    }
+    return { status: "error", message: sent.reason === "cooldown" ? CODE_MESSAGES.cooldown : sent.reason === "limit" ? CODE_MESSAGES.limit : sent.message };
   }
+  if (setup) redirect("/auth/verify/email?then=setup");
   redirect("/auth/verify/email");
 }
 
@@ -331,6 +336,8 @@ export async function verifyEmailCodeAction(_previous: FormState, formData: Form
   if (!result.ok) return { status: "error", fieldErrors: { code: CODE_MESSAGES[result.reason ?? "invalid"] } };
   const status = await getAuthStatus(supabase);
   if (status?.expires_at) await finishSecondStep(supabase, status.expires_at);
+  // First-time authenticator journey: the e-mail code proved the address; the setup page asks for the password again before it shows the QR code.
+  if (formData.get("then") === "setup" && !status?.authenticator_enabled) redirect("/auth/verify/setup");
   redirect("/auth/continue");
 }
 
@@ -432,6 +439,7 @@ export async function confirmPasswordAction(_previous: SecurityState, formData: 
     return { status: "error", message: GENERIC };
   }
   revalidatePath("/account/security");
+  revalidatePath("/auth/verify/setup");
   return { status: "success", message: "Password confirmed. You can change your security settings for the next 10 minutes." };
 }
 
@@ -499,7 +507,10 @@ export async function confirmAuthenticatorSetupAction(_previous: SecurityState, 
     return { status: "error", message: "We could not turn the authenticator app on. Nothing was changed. Please start again." };
   }
   revalidatePath("/account/security");
-  return securityAftermath(supabase, user.email, "authenticator_enabled", "Your authenticator app is set up.");
+  const finished = await securityAftermath(supabase, user.email, "authenticator_enabled", "Your authenticator app is set up.");
+  // Set up from the sign-in journey: the customer is already verified, so the router takes them on to the dashboard.
+  if (formData.get("finish") === "account") redirect("/auth/continue");
+  return finished;
 }
 
 /** Removing it needs the password again AND a current code from the app (the auth service allows a verified factor to be removed only from a session that used it). */

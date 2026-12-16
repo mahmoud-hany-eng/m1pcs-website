@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { AuthCard } from "@/components/account/AccountShell";
-import { BackToSignIn, CodeForm, SendCodeForm } from "@/components/account/second-step-forms";
+import { BackToMethods, BackToSignIn, CodeForm } from "@/components/account/second-step-forms";
 import { createSupabaseServerClient } from "@/lib/accounts/server/client";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
 import { getAuthStatus } from "@/lib/accounts/server/second-step";
@@ -24,10 +24,10 @@ export default async function VerifyAuthenticatorPage() {
   if (!status.authenticator_enabled) redirect("/auth/verify");
 
   return (
-    <AuthCard title="Authenticator verification" description="Open your authenticator app and enter the six-digit code for M1 Gaming PCs.">
+    <AuthCard title="Verify using your authenticator" description="Open your authenticator app and enter the six-digit code shown for M1 Gaming PCs.">
       <CodeForm kind="authenticator" />
       <div className="flex flex-col gap-3 border-t border-border pt-4">
-        <SendCodeForm label="Use email instead" tone="glass" />
+        <BackToMethods />
         <BackToSignIn />
       </div>
     </AuthCard>

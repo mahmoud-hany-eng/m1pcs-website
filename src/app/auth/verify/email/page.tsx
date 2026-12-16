@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AuthCard } from "@/components/account/AccountShell";
-import { BackToSignIn, CodeForm, SendCodeForm } from "@/components/account/second-step-forms";
+import { BackToMethods, BackToSignIn, CodeForm, SendCodeForm } from "@/components/account/second-step-forms";
 import { createSupabaseServerClient } from "@/lib/accounts/server/client";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
 import { getAuthStatus } from "@/lib/accounts/server/second-step";
@@ -12,7 +11,8 @@ import { signInUrl } from "@/lib/accounts/shared/redirect";
 
 export const dynamic = "force-dynamic";
 
-export default async function VerifyEmailPage() {
+export default async function VerifyEmailPage({ searchParams }: { searchParams: Promise<{ then?: string }> }) {
+  const then = (await searchParams).then === "setup" ? ("setup" as const) : undefined;
   if (!customerAccountsGate(process.env).enabled || !isSecondStepEnforced(process.env)) notFound();
   const supabase = await createSupabaseServerClient();
   if (!supabase) notFound();
@@ -31,15 +31,11 @@ export default async function VerifyEmailPage() {
   const secondsLeft = Math.max(0, Math.ceil((sent + 60_000 - Date.now()) / 1000));
 
   return (
-    <AuthCard title="Verify your sign-in" description={`We sent a six-digit code to ${maskEmail(email)}. It expires in 10 minutes.`}>
-      <CodeForm kind="email" />
+    <AuthCard title="Verify your email" description={`Enter the six-digit code we sent to ${maskEmail(email)}. It works once and expires in 10 minutes.`}>
+      <CodeForm kind="email" then={then} />
       <div className="flex flex-col gap-3 border-t border-border pt-4">
-        <SendCodeForm label="Send a new code" secondsLeft={secondsLeft} tone="glass" />
-        {status.authenticator_enabled ? (
-          <Link href="/auth/verify/authenticator" className="text-sm text-accent underline-offset-2 hover:underline" data-testid="use-authenticator-instead">
-            Use my authenticator app instead
-          </Link>
-        ) : null}
+        <SendCodeForm label="Resend code" secondsLeft={secondsLeft} tone="glass" then={then} />
+        <BackToMethods />
         <BackToSignIn />
       </div>
     </AuthCard>

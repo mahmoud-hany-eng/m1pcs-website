@@ -63,7 +63,7 @@ export function ConfirmPasswordForm({ fresh }: { fresh: boolean }) {
   );
 }
 
-export function SetupAuthenticator() {
+export function SetupAuthenticator({ finishToAccount = false }: { finishToAccount?: boolean }) {
   const [start, startAction, starting] = useActionState(startAuthenticatorSetupAction, idleSecurity);
   const [confirm, confirmAction, confirming] = useActionState(confirmAuthenticatorSetupAction, idleSecurity);
   if (confirm.status === "success") return <Result state={confirm} />;
@@ -82,10 +82,11 @@ export function SetupAuthenticator() {
         </div>
         <form action={confirmAction} className="flex flex-col gap-3" noValidate>
           <input type="hidden" name="factor_id" value={start.factorId} />
+          {finishToAccount ? <input type="hidden" name="finish" value="account" /> : null}
           <Result state={confirm} />
           <CodeInput id="setup-code" error={fieldMsg(confirm, "code")} />
-          <button type="submit" disabled={confirming} aria-busy={confirming} className={`${btn} btn-red self-start`}>
-            {confirming ? "Checking…" : "Turn on authenticator app"}
+          <button type="submit" disabled={confirming} aria-busy={confirming} className={`${btn} btn-red ${finishToAccount ? "w-full" : "self-start"}`}>
+            {confirming ? "Checking…" : finishToAccount ? "Verify" : "Turn on authenticator app"}
           </button>
         </form>
         <p className="text-xs text-text-muted">The authenticator app is switched on only after you enter a correct code. If you stop now, nothing is changed.</p>
