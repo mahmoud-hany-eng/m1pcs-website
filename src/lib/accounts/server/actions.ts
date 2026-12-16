@@ -25,9 +25,9 @@ import { requireCustomerContext, requireLinkedCustomer, requireSignedIn } from "
 import { isSecondStepEnforced, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE, CODE_MESSAGES, normalizeCode } from "../shared/second-step";
 import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth, siteOrigin } from "./second-step";
 import { getStaffState } from "@/lib/staff/session";
-import { AuthLimitError, authCall, isGatewayConfigured, signupCall } from "@/lib/staff/gateway";
+import { AuthLimitError, authCall, isGatewayConfigured, signupCall, signupStatus } from "@/lib/staff/gateway";
 import { randomBytes } from "node:crypto";
-import { parseCooldownSeconds, RESEND_COOLDOWN_SECONDS, secondsLeft, type ResendState } from "../shared/signup";
+import { DUPLICATE_EMAIL_MESSAGE, parseCooldownSeconds, pauseSeconds, RESEND_COOLDOWN_SECONDS, secondsLeft, type ResendState } from "../shared/signup";
 import { readSignupContext, writeSignupContext } from "./signup-context";
 import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
@@ -65,31 +65,60 @@ export async function signUpAction(_previous: FormState, formData: FormData): Pr
   if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return failureState("unavailable");
-
+  const { email, password } = parsed.value;
   const redirectTo = await emailLinkTarget();
-  const { data, error } = await supabase.auth.signUp({
-    email: parsed.value.email,
-    password: parsed.value.password,
-    options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
-  });
-  if (error && error.code !== "user_already_exists") {
+  const duplicate: FormState = { status: "error", fieldErrors: { email: DUPLICATE_EMAIL_MESSAGE } };
+
+  // 1. The trusted server-side check (PLAT-0022-B): rate limited first, then the actual authentication account status. The auth service hides it on purpose, so its own answer is never the only evidence.
+  let known: "new" | "unconfirmed" | "confirmed" | "unknown" = "unknown";
+  if (isGatewayConfigured()) {
+    const found = await signupStatus(email, await clientAddressHash());
+    if (found.status === "limited") return failureState("rate_limited");
+    if (found.status === "invalid") return { status: "error", fieldErrors: { email: "Enter a valid email address." } };
+    if (found.status !== "unavailable") known = found.status;
+  }
+  if (known === "confirmed") return duplicate;
+  // 2. An address that started registration but never confirmed: the link is sent again. The password typed now is NOT used (a repeated sign-up must not replace the credentials of an account).
+  if (known === "unconfirmed") return resendForUnconfirmed(supabase, email, redirectTo);
+
+  const { data, error } = await supabase.auth.signUp({ email, password, options: redirectTo ? { emailRedirectTo: redirectTo } : undefined });
+  const alreadyThere = error?.code === "user_already_exists" || (!error && !data?.session && (data?.user?.identities?.length ?? 1) === 0);
+  if (error && !alreadyThere) {
     const failure = classifyAuthError(error);
     logFailure("sign-up", error);
     return failureState(["weak_password", "rate_limited", "signups_closed", "unavailable"].includes(failure) ? failure : "unknown");
   }
-  // An address that already has an account is handled exactly like a new one: the same screen, no hint. The real auth
-  // service does NOT hide it (it answers 422 user_already_exists, even with email confirmation on: verified against the
-  // official local stack), so this mapping is what keeps the two cases indistinguishable on screen.
+  if (alreadyThere) {
+    // Two requests at once, or the check was not available: ask again, and only a confirmed account is a duplicate.
+    const again = isGatewayConfigured() ? await signupStatus(email, null) : ({ status: "confirmed" } as const);
+    if (again.status === "unconfirmed") return resendForUnconfirmed(supabase, email, redirectTo);
+    return duplicate;
+  }
   // A sign-up that is signed in at once (no confirmation step) goes through the same router as every other sign-in.
   if (data?.session) redirect(continueUrl());
-  // Remember the sign-up in this browser (HttpOnly cookie): the address for "send the link again", the moment the email went out, and, for a genuinely new account, the secret of the signup
-  // continuation (only its hash reaches the database). An address that already has an account gets the same cookie and the same screen, with no secret.
+  // Remember the sign-up in this browser (HttpOnly cookie): the address for "send the link again", the moment the email went out, and the secret of the signup continuation (only its hash reaches the database).
   let secret: string | null = null;
-  if (!error && data?.user?.id && (data.user.identities?.length ?? 1) > 0 && isSecondStepEnforced(process.env) && isGatewayConfigured()) {
+  if (data?.user?.id && isSecondStepEnforced(process.env) && isGatewayConfigured()) {
     const candidate = randomBytes(32).toString("hex");
     if (await signupCall(data.user.id, candidate)) secret = candidate;
   }
-  await writeSignupContext({ email: parsed.value.email, secret, sentAt: Date.now() });
+  await writeSignupContext({ email, secret, sentAt: Date.now() });
+  redirect("/auth/check-email");
+}
+
+/** The confirmation link again for an address that never completed registration; the cooldown of the auth service becomes the countdown on the next page. */
+async function resendForUnconfirmed(supabase: AppSupabaseClient, email: string, redirectTo: string | undefined): Promise<FormState> {
+  const previous = await readSignupContext();
+  const { error } = await supabase.auth.resend({ type: "signup", email, options: redirectTo ? { emailRedirectTo: redirectTo } : undefined });
+  let sentAt = Date.now();
+  if (error) {
+    const pause = parseCooldownSeconds(error.message);
+    if (pause !== null) sentAt = Date.now() - (RESEND_COOLDOWN_SECONDS - pauseSeconds(pause)) * 1000;
+    else if (classifyAuthError(error) === "rate_limited") return failureState("rate_limited");
+    else if (classifyAuthError(error) === "unavailable") return failureState("unavailable");
+  }
+  // The secret of an earlier sign-up from this same browser stays valid (the continuation is never replaced by a repeated attempt).
+  await writeSignupContext({ email, secret: previous && previous.email === email ? previous.secret : null, sentAt });
   redirect("/auth/check-email");
 }
 
@@ -162,8 +191,9 @@ export async function resendSignupLinkAction(_previous: ResendState, _formData: 
     const pause = parseCooldownSeconds(error.message);
     if (pause !== null) {
       // The auth service's own pause: remember it so a reload shows the same countdown.
-      await writeSignupContext({ ...ctx, sentAt: Date.now() - (RESEND_COOLDOWN_SECONDS - pause) * 1000 });
-      return { status: "cooldown", retryAfter: pause };
+      const wait = pauseSeconds(pause);
+      await writeSignupContext({ ...ctx, sentAt: Date.now() - (RESEND_COOLDOWN_SECONDS - wait) * 1000 });
+      return { status: "cooldown", retryAfter: wait };
     }
     const failure = classifyAuthError(error);
     if (failure === "rate_limited") return { status: "error", message: authFailureMessage("rate_limited") };

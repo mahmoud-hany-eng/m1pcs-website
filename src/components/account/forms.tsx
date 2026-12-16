@@ -18,6 +18,7 @@ import {
   updateProfileAction,
 } from "@/lib/accounts/server/actions";
 import { PASSWORD_MIN_LENGTH } from "@/lib/accounts/shared/validation";
+import { DUPLICATE_EMAIL_MESSAGE, normalizeEmailForCompare } from "@/lib/accounts/shared/signup";
 import { FieldWrapper } from "@/components/forms/FieldWrapper";
 import { TextArea } from "@/components/forms/TextArea";
 import { TextInput } from "@/components/forms/TextInput";
@@ -143,12 +144,35 @@ export function SignUpForm() {
   const [state, action, pending] = useActionState(signUpAction, idleState);
   // Controlled, so the address survives an error: React clears an uncontrolled form after every submit.
   const [email, setEmail] = useState("");
+  // The "already registered" warning belongs to the address it was shown for: changing the address clears it (checked on submit only, never while typing).
+  const [duplicateFor, setDuplicateFor] = useState<string | null>(null);
+  const [seen, setSeen] = useState<FormState>(idleState);
+  if (state !== seen) {
+    setSeen(state);
+    if (errorOf(state, "email") === DUPLICATE_EMAIL_MESSAGE) setDuplicateFor(normalizeEmailForCompare(email));
+  }
+  const duplicate = duplicateFor !== null && duplicateFor === normalizeEmailForCompare(email);
+  useEffect(() => {
+    if (duplicateFor !== null) document.getElementById("signup-email")?.focus();
+  }, [duplicateFor, seen]);
+  const emailMessage = errorOf(state, "email");
+  const otherEmailError = emailMessage && emailMessage !== DUPLICATE_EMAIL_MESSAGE ? emailMessage : undefined;
   return (
     <form action={action} className="flex flex-col gap-4" noValidate>
       <Feedback state={state} />
       <FieldWrapper label="Email" htmlFor="signup-email" required>
-        <TextInput id="signup-email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" inputMode="email" required aria-invalid={Boolean(errorOf(state, "email"))} aria-describedby="signup-email-error" />
-        <FieldError id="signup-email-error" message={errorOf(state, "email")} />
+        <TextInput id="signup-email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" inputMode="email" required aria-invalid={Boolean(otherEmailError) || duplicate} aria-describedby="signup-email-error" />
+        {duplicate ? (
+          <p id="signup-email-error" role="alert" className="text-xs text-error" data-testid="duplicate-email">
+            This email is already registered. Please{" "}
+            <Link href="/auth/sign-in" className="font-semibold underline underline-offset-2">
+              sign in
+            </Link>{" "}
+            or use a different email address.
+          </p>
+        ) : (
+          <FieldError id="signup-email-error" message={otherEmailError} />
+        )}
       </FieldWrapper>
       <FieldWrapper label="Password" htmlFor="signup-password" required hint={`At least ${PASSWORD_MIN_LENGTH} characters. A longer, unique password is safer.`}>
         <TextInput id="signup-password" name="password" type="password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} required aria-invalid={Boolean(errorOf(state, "password"))} aria-describedby="signup-password-error" />

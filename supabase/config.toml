@@ -81,3 +81,7 @@ content_path = "./supabase/templates/recovery.html"
 [auth.mfa.totp]
 enroll_enabled = true
 verify_enabled = true
+
+# LOCAL stack only (never applied to a hosted project by anything in this repository): the default of two emails an hour is too low for the browser journey tests, which sign up many synthetic people.
+[auth.rate_limit]
+email_sent = 200

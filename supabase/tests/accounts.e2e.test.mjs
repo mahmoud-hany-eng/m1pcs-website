@@ -64,6 +64,11 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     await fillAndSubmit(page, { "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
     await page.waitForURL("**/auth/check-email", { timeout: 20_000 });
   }
+  /** Submits the Create account form and does not wait for the next page (a registered address stays on the form). */
+  async function submitSignUp(page, email, password = PASSWORD) {
+    await page.goto(`${on.base}/auth/sign-up`);
+    await fillAndSubmit(page, { "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
+  }
   const lastMail = (email, type = "signup") => [...emu.outbox].reverse().find((mail) => mail.to === email && mail.type === type);
   /** Registers and confirms a new account, in a context of its own (a different "device" from the sign-up). */
   async function registerAndConfirm(email) {
@@ -264,29 +269,33 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await context.close();
     });
 
-    it("signing up again with a registered address looks exactly like signing up with a new one", async () => {
+    it("signing up again with a registered address stays on the form with the inline message (PLAT-0022-B), sends nothing and starts no countdown", async () => {
       const before = emu.outbox.length;
       const context = await newContext();
       const page = await context.newPage();
-      await signUp(page, carol);
-      const existing = await text(page);
+      await submitSignUp(page, carol);
+      const duplicateMessage = "This email is already registered. Please sign in or use a different email address.";
+      await page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 15_000 });
+      assert.match(page.url(), /\/auth\/sign-up$/);
+      assert.equal((await page.locator('[data-testid="duplicate-email"]').innerText()).replace(/\s+/g, " "), duplicateMessage);
+      assert.equal(await page.locator('[data-testid="duplicate-email"] a').getAttribute("href"), "/auth/sign-in");
+      assert.equal(emu.outbox.length, before, "no confirmation is sent for the registered address");
+      assert.doesNotMatch(await text(page), /request another confirmation email/);
       await signUp(page, uniqueEmail("brand.new"));
-      // the page shows the person's own address, masked (PLAT-0022); everything else must be identical
-      const unmask = (t) => t.replace(/Sent to \S+/, "Sent to <masked>");
-      assert.equal(unmask(await text(page)), unmask(existing), "same page");
-      assert.equal(emu.outbox.length, before + 1, "no second confirmation is sent for the registered address");
+      assert.match(page.url(), /\/auth\/check-email$/, "a new address goes on");
+      assert.equal(emu.outbox.length, before + 1);
       await context.close();
     });
 
-    it("even a project that reveals registered addresses (email confirmation switched off) gets the same screen", async () => {
+    it("a project that reveals registered addresses (email confirmation switched off) gets the same inline message", async () => {
       emu.auth.control.revealExistingAddress = true;
       try {
         const context = await newContext();
         const page = await context.newPage();
-        await signUp(page, carol);
-        const existing = await text(page);
-        await signUp(page, uniqueEmail("brand.new.again"));
-        assert.equal((await text(page)).replace(/Sent to \S+/, "Sent to <masked>"), existing.replace(/Sent to \S+/, "Sent to <masked>"), "the service's 'already registered' error is not shown");
+        await submitSignUp(page, carol);
+        await page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 15_000 });
+        assert.match(page.url(), /\/auth\/sign-up$/);
+        assert.doesNotMatch(await text(page), /already registered error|user_already_exists/i, "the service's own error text is not shown");
         await context.close();
       } finally {
         emu.auth.control.revealExistingAddress = false;

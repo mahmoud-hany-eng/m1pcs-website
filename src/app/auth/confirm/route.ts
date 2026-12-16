@@ -6,6 +6,7 @@ import { continueUrl } from "@/lib/accounts/shared/post-auth";
 import { safeNextPath } from "@/lib/accounts/shared/redirect";
 import { createSupabaseServerClient } from "@/lib/accounts/server/client";
 import { continueNewSignup } from "@/lib/accounts/server/signup-continue";
+import { isSecondStepEnforced } from "@/lib/accounts/shared/second-step";
 
 /**
  * Where the link in a confirmation or password-recovery email lands. It completes the step on the server, so the session is
@@ -35,6 +36,16 @@ function isAllowedType(value: string | null): value is EmailOtpType {
   return value !== null && (ALLOWED_TYPES as readonly string[]).includes(value);
 }
 
+/**
+ * A confirmation that is not the first signup continuation (an older account, another browser, a used continuation). With the second step on, the confirmation session is only a link session: it
+ * cannot open the account, so it is ended (this device only) and the caller sends the person to the sign-in page with a plain message. Without the second step the router decides, as before.
+ */
+async function endLinkOnlySession(supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>): Promise<boolean> {
+  if (!isSecondStepEnforced(process.env)) return false;
+  await supabase.auth.signOut({ scope: "local" });
+  return true;
+}
+
 export async function GET(request: NextRequest) {
   if (!customerAccountsGate(process.env).enabled) return new NextResponse(null, { status: 404 });
 
@@ -52,13 +63,19 @@ export async function GET(request: NextRequest) {
     if (!error && type === "recovery") return redirect("/auth/reset-password");
     // A NEW signup confirmed in the browser that signed up goes on to the onboarding choice; anything else signs in the normal way.
     if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
-    if (!error) return redirect(continueUrl(next));
+    if (!error) {
+      if (await endLinkOnlySession(supabase)) return redirect("/auth/sign-in?reason=confirmed");
+      return redirect(continueUrl(next));
+    }
   } else if (code && code.length <= 512) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     // The default (PKCE) recovery link carries no type; it is recognised by the reset page it asks to land on.
     if (!error && searchParams.get("next") === "/auth/reset-password") return redirect("/auth/reset-password");
     if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
-    if (!error) return redirect(continueUrl(next));
+    if (!error) {
+      if (await endLinkOnlySession(supabase)) return redirect("/auth/sign-in?reason=confirmed");
+      return redirect(continueUrl(next));
+    }
   }
   return redirect("/auth/error?reason=link");
 }

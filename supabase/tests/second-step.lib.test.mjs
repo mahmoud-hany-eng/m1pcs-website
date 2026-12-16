@@ -261,7 +261,9 @@ describe("the sign-up resend pause (PLAT-0022)", () => {
     const signup = await import("../../src/lib/accounts/shared/signup.ts");
     assert.equal(signup.parseCooldownSeconds("For security purposes, you can only request this after 45 seconds."), 45);
     assert.equal(signup.parseCooldownSeconds("for security purposes, you can only request this after 1 second."), 1);
-    for (const other of ["email rate limit exceeded", "Too many requests", "", null, undefined, "after 99999 seconds", "after 0 seconds"]) assert.equal(signup.parseCooldownSeconds(other), null, String(other));
+    for (const other of ["email rate limit exceeded", "Too many requests", "", null, undefined, "after 99999 seconds"]) assert.equal(signup.parseCooldownSeconds(other), null, String(other));
+    assert.equal(signup.parseCooldownSeconds("For security purposes, you can only request this after 0 seconds."), 0, "the service sometimes does not know the remainder");
+    assert.deepEqual([signup.pauseSeconds(0), signup.pauseSeconds(45)], [60, 45]);
     assert.equal(signup.formatCountdown(45), "00:45");
     assert.equal(signup.formatCountdown(125), "02:05");
     assert.equal(signup.formatCountdown(-3), "00:00");

@@ -239,6 +239,7 @@ describe("the customer verification journeys, in a real browser, against the off
   // PLAT-0022: sign-up confirmation and onboarding
   // ---------------------------------------------------------------------------------------------------------------------------------
   async function browserSignUp(page, email) {
+    await db.query("delete from private.signup_attempts"); // every browser of this suite shares one network address; the limit itself is tested in the database suite
     await page.goto(`${site.base}/auth/sign-up`);
     await page.fill("#signup-email", email);
     await page.fill("#signup-password", PASSWORD);
@@ -422,6 +423,173 @@ describe("the customer verification journeys, in a real browser, against the off
       await trusted.page.waitForURL(/\/(admin\/mfa|auth\/sign-in)/, { timeout: 30_000 });
     } finally {
       await trusted.context.close();
+    }
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // PLAT-0022-B: duplicate e-mail, unconfirmed accounts, confirmation without a continuation, stable navigation
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  /** Counts the page's top-level navigations while it settles; a redirect loop shows as dozens, a settled page as a handful. */
+  async function settle(page, ms = 4000) {
+    let count = 0;
+    const onNav = (frame) => {
+      if (frame === page.mainFrame()) count += 1;
+    };
+    page.on("framenavigated", onNav);
+    await page.waitForTimeout(ms);
+    const first = page.url();
+    await page.waitForTimeout(1500);
+    page.off("framenavigated", onNav);
+    return { count, stable: page.url() === first, url: page.url() };
+  }
+  const authUser = async (email) => (await db.query("select id, encrypted_password, updated_at, email_confirmed_at from auth.users where lower(email) = lower($1)", [email])).rows;
+
+  it("a CONFIRMED address (in any capitals) stays on Create account with a red inline message and a sign-in link: no email, no second account, no change to the account, no continuation, no countdown; changing the address clears it", async () => {
+    const existing = await newCustomer("dupe");
+    const before = (await authUser(existing.email))[0];
+    const started = Date.now();
+    const { context, page } = await newPage();
+    try {
+      await db.query("delete from private.signup_attempts");
+      await page.goto(`${site.base}/auth/sign-up`);
+      await page.fill("#signup-email", existing.email.toUpperCase());
+      await page.fill("#signup-password", "Another-long-passphrase-9");
+      await page.click("form:has(#signup-email) button[type=submit]");
+      await page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 30_000 });
+      assert.match(page.url(), /\/auth\/sign-up$/, "stays on the form");
+      const message = await page.locator('[data-testid="duplicate-email"]').innerText();
+      assert.equal(message, "This email is already registered. Please sign in or use a different email address.");
+      assert.equal(await page.locator('[data-testid="duplicate-email"] a').getAttribute("href"), "/auth/sign-in", "sign in is a link");
+      assert.equal(await page.inputValue("#signup-email"), existing.email.toUpperCase(), "the address stays");
+      assert.equal(await page.locator("#signup-email").getAttribute("aria-invalid"), "true");
+      assert.match(await page.locator("#signup-email").getAttribute("aria-describedby"), /signup-email-error/);
+      await page.waitForTimeout(600); // the border colour fades in (a 0.25 s transition)
+      assert.match(await page.locator("#signup-email").evaluate((el) => getComputedStyle(el).borderColor), /^rgba?\(239, 68, 68/, "a red border");
+      assert.match(await page.locator("#signup-email-error").evaluate((el) => getComputedStyle(el).color), /^rgb\(239, 68, 68\)/, "red text");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "signup-email", "focus goes to the address");
+      assert.equal(await mail.waitFor(existing.email, { after: started, timeoutMs: 5000 }), null, "no confirmation email");
+      assert.equal((await context.cookies()).filter((c) => c.name === "m1_signup").length, 0, "no sign-up is remembered");
+      const after = await authUser(existing.email);
+      assert.equal(after.length, 1, "no second account");
+      assert.equal(after[0].encrypted_password, before.encrypted_password, "the credentials are untouched");
+      assert.equal(new Date(after[0].updated_at).getTime(), new Date(before.updated_at).getTime(), "the account is untouched");
+      assert.equal(Number((await db.query("select count(*) from private.signup_continuations where user_id = $1", [before.id])).rows[0].count), 0);
+      await page.fill("#signup-email", `x${existing.email}`);
+      assert.equal(await page.locator('[data-testid="duplicate-email"]').count(), 0, "changing the address clears the warning");
+      assert.equal(await page.locator("#signup-email").getAttribute("aria-invalid"), "false");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("an address that NEVER confirmed gets the link again (its password is not replaced); the link, with no signup continuation (an older account), ends on a stable sign-in page with the confirmation message; the ORIGINAL password then signs in normally", async () => {
+    const email = uniqueEmail("pending");
+    const firstPassword = PASSWORD;
+    const signup = await api.call(`/auth/v1/signup?redirect_to=${encodeURIComponent(`${site.base}/auth/confirm?next=%2Faccount`)}`, { method: "POST", body: { email, password: firstPassword } });
+    assert.equal(signup.status, 200, signup.text);
+    await db.query("update auth.users set created_at = now() - interval '1 day' where lower(email) = lower($1)", [email]);
+    const before = (await authUser(email))[0];
+    assert.equal(before.email_confirmed_at, null);
+    const { context, page } = await newPage();
+    try {
+      await db.query("delete from private.signup_attempts");
+      await page.goto(`${site.base}/auth/sign-up`);
+      await page.fill("#signup-email", email.toUpperCase());
+      await page.fill("#signup-password", "A-different-long-passphrase-7");
+      await page.click("form:has(#signup-email) button[type=submit]");
+      await page.waitForURL("**/auth/check-email", { timeout: 30_000 });
+      assert.equal(await page.locator('[data-testid="duplicate-email"]').count(), 0);
+      const after = (await authUser(email))[0];
+      assert.equal(after.encrypted_password, before.encrypted_password, "a repeated sign-up does not replace the password");
+      assert.equal(Number((await db.query("select count(*) from private.signup_continuations where user_id = $1", [before.id])).rows[0].count), 0, "no continuation for an older account");
+      // the auth service paused the resend (the first email was only seconds old), so the link is the one already sent; the countdown on the page tells the person when a new one may be asked for
+      assert.match(await text(page), /You can request another confirmation email in/);
+      const link = await confirmationLink(email);
+      await page.goto(link);
+      await page.waitForURL(/\/auth\/sign-in/, { timeout: 30_000 });
+      const result = await settle(page);
+      assert.ok(result.stable, `the page stays put (${result.url})`);
+      assert.ok(result.count <= 3, `no redirect loop (${result.count} navigations)`);
+      assert.match(result.url, /\/auth\/sign-in\?reason=confirmed/);
+      assert.match(await text(page), /Your email has been confirmed\. Sign in to continue\./);
+      assert.equal((await context.cookies()).filter((c) => /^sb-.*auth-token/.test(c.name)).length, 0, "the link-only session was ended");
+      // a normal sign-in with the ORIGINAL password, then the existing method page and an email code
+      await page.fill("#signin-email", email);
+      await page.fill("#signin-password", firstPassword);
+      await page.locator("form button[type=submit]").first().click();
+      await page.waitForURL(/\/auth\/verify$/, { timeout: 30_000 });
+      await page.locator('[data-testid="choose-email"]').click();
+      await page.waitForURL(/\/auth\/verify\/email/, { timeout: 30_000 });
+      await page.fill("#email-code", codeFromMail(sentTo(email)[0]));
+      await page.keyboard.press("Enter");
+      await page.waitForURL(/\/account/, { timeout: 30_000 });
+      assert.ok((await settle(page, 2000)).stable);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("a link-only session that is in the browser (the owner's recording) can never loop: the account page, the router and the sign-in page all settle on the sign-in form", async () => {
+    // newCustomer() returns the session the confirmation link itself created: confirmed by e-mail, no password step
+    const user = await newCustomer("linkonly");
+    const ref = new URL(stack.url).hostname.split(".")[0];
+    const cookieValue = `base64-${Buffer.from(JSON.stringify(user.session), "utf8").toString("base64url")}`;
+    for (const path of ["/account", "/auth/continue", "/auth/sign-in?reason=password_required", "/auth/verify"]) {
+      const { context, page } = await newPage();
+      try {
+        await context.addCookies([{ name: `sb-${ref}-auth-token`, value: cookieValue, url: site.base }]);
+        const requests = [];
+        page.on("request", (r) => requests.push(new URL(r.url()).pathname));
+        await page.goto(`${site.base}${path}`);
+        const result = await settle(page, 4000);
+        assert.ok(result.stable && result.count <= 4, `${path}: ${JSON.stringify(result)}`);
+        assert.match(result.url, /\/auth\/sign-in/, path);
+        assert.equal(await page.locator("#signin-password").count(), 1, `${path}: the sign-in form is shown`);
+        assert.ok(requests.filter((u) => u === "/account" || u === "/auth/continue").length <= 3, `${path}: the repeated requests stop`);
+        // and the form signs in properly from that very browser, with the password and the second step
+        await page.fill("#signin-email", user.email);
+        await page.fill("#signin-password", user.password);
+        await page.locator("form button[type=submit]").first().click();
+        await page.waitForURL(/\/auth\/verify$/, { timeout: 30_000 });
+        assert.ok((await settle(page, 1500)).stable);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it("a confirmation link opened in ANOTHER browser lands on a stable sign-in page (no shortcut), and the same link used again ends on a stable page that says what to do", async () => {
+    const email = uniqueEmail("otherbrowser");
+    const started = Date.now() - 1000;
+    const first = await newPage();
+    let link;
+    try {
+      await browserSignUp(first.page, email);
+      link = await confirmationLink(email, started);
+    } finally {
+      await first.context.close();
+    }
+    const other = await newPage();
+    try {
+      await other.page.goto(link);
+      const result = await settle(other.page, 4000);
+      assert.ok(result.stable && result.count <= 3, JSON.stringify(result));
+      assert.match(result.url, /\/auth\/sign-in\?reason=confirmed/);
+      assert.match(await text(other.page), /Your email has been confirmed\. Sign in to continue\./);
+      const user = (await db.query("select id from auth.users where email = $1", [email])).rows[0];
+      assert.equal(Number((await db.query("select count(*) from private.customer_sessions where user_id = $1", [user.id])).rows[0].count), 0, "no shortcut: no customer session");
+      const reused = await newPage();
+      try {
+        await reused.page.goto(link);
+        const again = await settle(reused.page, 3000);
+        assert.ok(again.stable && again.count <= 3, JSON.stringify(again));
+        assert.match(await text(reused.page), /That link did not work/);
+        assert.match(await text(reused.page), /sign in/i);
+      } finally {
+        await reused.context.close();
+      }
+    } finally {
+      await other.context.close();
     }
   });
 });

@@ -264,6 +264,7 @@ const CALLS = {
   auth_revoke_factor: "select admin.auth_revoke_factor($1::uuid)::text as r",
   auth_register_challenge: "select admin.auth_register_challenge($1::uuid)::text as r",
   // PLAT-0022: first enrolment, signup continuation, staff trusted browser
+  auth_signup_status: "select admin.auth_signup_status($1::text, $2::text) as r",
   auth_open_first_enrollment: "select admin.auth_open_first_enrollment() as r",
   auth_enroll_allowed: "select admin.auth_enroll_allowed() as r",
   auth_create_signup_continuation: "select admin.auth_create_signup_continuation($1::uuid, $2::text) as r",
@@ -293,7 +294,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
   // sign-in security (PLAT-0021): issuing and cancelling a code, counting a failure and the fresh-password mark write
-  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
+  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_signup_status", "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
@@ -527,6 +528,40 @@ export async function signupCall(userId: string, secret: string): Promise<boolea
     broken = (error as { severity?: string } | null)?.severity !== "ERROR";
     if (client && !broken) await client.query("rollback").catch(() => undefined);
     return false;
+  } finally {
+    client?.removeListener("error", absorb);
+    client?.release(broken ? true : undefined);
+  }
+}
+
+export type SignupStatus = { status: "new" | "unconfirmed" | "confirmed" } | { status: "limited" } | { status: "invalid" } | { status: "unavailable" };
+
+/**
+ * The sign-up form's one question (PLAT-0022-B): does this address already have an authentication account, and has it been confirmed? The attempt is counted and limited inside the database BEFORE the
+ * answer is given. There is no person yet, so no claims of a person are made up; the database accepts the call only on the server's secret connection. Nothing but the one word comes back.
+ */
+export async function signupStatus(email: string, ipHash: string | null): Promise<SignupStatus> {
+  let client: PoolClient | null = null;
+  let broken = false;
+  const absorb = () => {};
+  try {
+    client = await getPool().connect();
+    client.on("error", absorb);
+    await client.query("begin");
+    await client.query("set local statement_timeout = '10s'");
+    await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "authenticated" })]);
+    const statement = CALLS.auth_signup_status;
+    const result = await client.query(statement, [email, ipHash]);
+    await client.query("commit");
+    const word = (result.rows[0] as { r?: unknown } | undefined)?.r;
+    return word === "new" || word === "unconfirmed" || word === "confirmed" ? { status: word } : { status: "unavailable" };
+  } catch (error) {
+    const e = error as { code?: string; severity?: string } | null;
+    broken = e?.severity !== "ERROR";
+    if (client && !broken) await client.query("rollback").catch(() => undefined);
+    if (!broken && e?.code === "54000") return { status: "limited" };
+    if (!broken && e?.code === "22023") return { status: "invalid" };
+    return { status: "unavailable" };
   } finally {
     client?.removeListener("error", absorb);
     client?.release(broken ? true : undefined);

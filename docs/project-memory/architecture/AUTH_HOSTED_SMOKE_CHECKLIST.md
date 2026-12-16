@@ -23,3 +23,8 @@ Stop and roll back (`supabase/release/customer_second_step_rollback.sql`, then s
 13. **First-time authenticator setup from sign-in.** Sign in, choose "Set up your authenticator app", enter the email code. [The QR code and key appear at once; no password field; the code and Verify finish setup and open the dashboard.]
 14. **New signup.** Sign up with a test address. [Check your email shows the masked address and a countdown, no email field.] Open the link in the same browser. [Secure your account.] "No, I'll do it later" opens the dashboard; "Yes, set it up" shows the QR code at once.
 15. **Staff trusted browser.** Sign in as the staff test account, enter the authenticator with "Trust this browser for 24 hours", sign out, sign in with the password only. [Opens /admin.] A second browser asks for the authenticator. /admin/security shows the deadline; "Forget this device" ends it.
+
+## PLAT-0022-B additions
+16. **Duplicate address.** On Create account enter an address that already has an account (any capitals). [Stays on the form; red message with a "sign in" link; no email; no countdown.]
+17. **Never-confirmed address.** Start a sign-up with a test address, do not confirm, then submit the same address again. [Check your email with a countdown; one link works; the password you typed first is the one that signs in.]
+18. **Older account, link opened elsewhere.** Open a confirmation link in a different browser. [A calm sign-in page: "Your email has been confirmed. Sign in to continue."; no flashing or repeated loading.]
