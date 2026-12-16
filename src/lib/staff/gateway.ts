@@ -29,6 +29,8 @@ export interface VerifiedStaff {
   userId: string;
   sessionId: string;
   email: string | null;
+  /** The assurance level the auth service signed into the token. Absent means "aal2" (the only level staff were accepted at before PLAT-0022). A trusted-browser session is a genuine "aal1". */
+  aal?: "aal1" | "aal2";
 }
 
 /** A person the staff table does not name, or without the permission. Shown as "you cannot do that". */
@@ -261,6 +263,19 @@ const CALLS = {
   auth_authorize_factor: "select admin.auth_authorize_factor($1::uuid)::text as r",
   auth_revoke_factor: "select admin.auth_revoke_factor($1::uuid)::text as r",
   auth_register_challenge: "select admin.auth_register_challenge($1::uuid)::text as r",
+  // PLAT-0022: first enrolment, signup continuation, staff trusted browser
+  auth_open_first_enrollment: "select admin.auth_open_first_enrollment() as r",
+  auth_enroll_allowed: "select admin.auth_enroll_allowed() as r",
+  auth_create_signup_continuation: "select admin.auth_create_signup_continuation($1::uuid, $2::text) as r",
+  auth_start_signup_session: "select admin.auth_start_signup_session($1::text) as r",
+  auth_onboarding_pending: "select admin.auth_onboarding_pending() as r",
+  auth_finish_onboarding: "select admin.auth_finish_onboarding()::text as r",
+  auth_trust_browser: "select admin.auth_trust_browser($1::text, $2::uuid) as r",
+  auth_bind_trusted_browser: "select admin.auth_bind_trusted_browser($1::uuid, $2::text) as r",
+  auth_staff_trusted: "select admin.auth_staff_trusted() as r",
+  auth_forget_browser: "select admin.auth_forget_browser($1::uuid) as r",
+  auth_revoke_my_trusted_browsers: "select admin.auth_revoke_my_trusted_browsers($1::text)::text as r",
+  auth_my_trusted_browsers: "select admin.auth_my_trusted_browsers() as r",
 } as const;
 
 export type StaffCallName = keyof typeof CALLS;
@@ -278,7 +293,8 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
   // sign-in security (PLAT-0021): issuing and cancelling a code, counting a failure and the fresh-password mark write
-  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge",
+  "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
+  "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
@@ -361,6 +377,8 @@ function mapError(error: unknown, name: StaffCallName, stage: Stage): Error {
   if (reportedByDatabase) {
     switch (e?.code) {
       case "42501":
+        // A trusted browser is staff, but this action wants the authenticator again (see private.require_strict_mfa()).
+        if (/verify your authenticator again/.test(message)) return new StaffPermissionError("For your security this action needs a fresh authenticator check. Open the staff verification page, enter your code, then try again.");
         return new StaffPermissionError();
       case "M1K01": // the key was used for a different request
       case "M1K02": // the key was used, and the original can no longer be confirmed (expired, reversed, cancelled)
@@ -415,7 +433,7 @@ export async function staffCallMeta<T>(staff: VerifiedStaff, name: StaffCallName
     await client.query("set local statement_timeout = '10s'");
     // The claims the staff functions read through auth.uid() and auth.jwt(): the person, the assurance level the
     // server verified, and the sign-in session the database will check against the auth service's own record.
-    const claims = JSON.stringify({ sub: staff.userId, role: "authenticated", aal: "aal2", session_id: staff.sessionId, email: staff.email ?? undefined });
+    const claims = JSON.stringify({ sub: staff.userId, role: "authenticated", aal: staff.aal ?? "aal2", session_id: staff.sessionId, email: staff.email ?? undefined });
     await client.query("select set_config('request.jwt.claims', $1, true)", [claims]);
     stage = "call";
     const result = await client.query(sql, [...params]);
@@ -460,7 +478,7 @@ export async function closeGateway(): Promise<void> {
 // taken from the browser. Only the functions that must not be callable with a customer's own token are here: issuing the e-mail code (the code
 // is returned to the server once), the attempt counting of the authenticator, the fresh-password mark and the staff authenticator freshness.
 // ---------------------------------------------------------------------------------------------------------------
-export type AuthCallName = "issue_login_code" | "cancel_login_code" | "check_totp_allowed" | "record_totp_failure" | "mark_reauth" | "reauth_fresh" | "staff_mfa_fresh" | "begin_factor" | "authorize_factor" | "revoke_factor" | "register_challenge";
+export type AuthCallName = "issue_login_code" | "cancel_login_code" | "check_totp_allowed" | "record_totp_failure" | "mark_reauth" | "reauth_fresh" | "staff_mfa_fresh" | "begin_factor" | "authorize_factor" | "revoke_factor" | "register_challenge" | "open_first_enrollment" | "enroll_allowed" | "start_signup_session" | "onboarding_pending" | "finish_onboarding" | "trust_browser" | "bind_trusted_browser" | "staff_trusted" | "forget_browser" | "revoke_my_trusted_browsers" | "my_trusted_browsers";
 
 /** What the server verified about the token of this request. */
 export interface VerifiedAuthSession {
@@ -483,6 +501,35 @@ export class AuthLimitError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AuthLimitError";
+  }
+}
+
+/**
+ * The one call that has no signed-in person yet: right after a NEW signup the server stores the continuation of the browser that signed up (see admin.auth_create_signup_continuation).
+ * The database only accepts a brand-new, unconfirmed account and a long random secret, and only on the server's connection. No claims of a person are made up for it.
+ */
+export async function signupCall(userId: string, secret: string): Promise<boolean> {
+  if (!UUID.test(userId)) return false;
+  let client: PoolClient | null = null;
+  let broken = false;
+  const absorb = () => {};
+  try {
+    client = await getPool().connect();
+    client.on("error", absorb);
+    await client.query("begin");
+    await client.query("set local statement_timeout = '10s'");
+    await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "authenticated" })]);
+    const statement = CALLS.auth_create_signup_continuation;
+    const result = await client.query(statement, [userId, secret]);
+    await client.query("commit");
+    return (result.rows[0] as { r?: unknown } | undefined)?.r === true;
+  } catch (error) {
+    broken = (error as { severity?: string } | null)?.severity !== "ERROR";
+    if (client && !broken) await client.query("rollback").catch(() => undefined);
+    return false;
+  } finally {
+    client?.removeListener("error", absorb);
+    client?.release(broken ? true : undefined);
   }
 }
 

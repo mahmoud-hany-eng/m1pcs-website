@@ -5,6 +5,7 @@ import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { continueUrl } from "@/lib/accounts/shared/post-auth";
 import { safeNextPath } from "@/lib/accounts/shared/redirect";
 import { createSupabaseServerClient } from "@/lib/accounts/server/client";
+import { continueNewSignup } from "@/lib/accounts/server/signup-continue";
 
 /**
  * Where the link in a confirmation or password-recovery email lands. It completes the step on the server, so the session is
@@ -49,11 +50,14 @@ export async function GET(request: NextRequest) {
   if (tokenHash && isAllowedType(type)) {
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
     if (!error && type === "recovery") return redirect("/auth/reset-password");
+    // A NEW signup confirmed in the browser that signed up goes on to the onboarding choice; anything else signs in the normal way.
+    if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
     if (!error) return redirect(continueUrl(next));
   } else if (code && code.length <= 512) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     // The default (PKCE) recovery link carries no type; it is recognised by the reset page it asks to land on.
     if (!error && searchParams.get("next") === "/auth/reset-password") return redirect("/auth/reset-password");
+    if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
     if (!error) return redirect(continueUrl(next));
   }
   return redirect("/auth/error?reason=link");

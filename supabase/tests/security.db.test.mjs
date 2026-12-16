@@ -17,7 +17,7 @@ const NO_INLINE_CHECK = new Set([
   "my_permissions", "is_staff_member", "my_staff_profile", // answer for the caller only
   "create_refund", "confirm_refund", // old overloads delegating to the checked overloads
   "records_delete", "records_delete_preview", // private.record_cleanup_guard / record_run check permission, MFA and the deployment
-  "auth_issue_login_code", "auth_cancel_login_code", "auth_check_totp_allowed", "auth_record_totp_failure", "auth_mark_reauth", "auth_reauth_fresh", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", // reachable only through the server's connection (private.via_gateway()), and for the customer's own session
+  "auth_issue_login_code", "auth_cancel_login_code", "auth_check_totp_allowed", "auth_record_totp_failure", "auth_mark_reauth", "auth_reauth_fresh", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_open_first_enrollment", "auth_first_enrollment_ok", "auth_enroll_allowed", "auth_create_signup_continuation", "auth_start_signup_session", "auth_onboarding_pending", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_staff_trusted", "auth_forget_browser", "auth_revoke_my_trusted_browsers", "auth_my_trusted_browsers", // reachable only through the server's connection (private.via_gateway()), and for the customer's own session
   "my_mfa_fresh", // answers for the caller's own session only
   "synthetic_customer_delete", "synthetic_customer_preview", "synthetic_batch_delete", "synthetic_batch_preview", "synthetic_selection_delete", "synthetic_selection_preview", // private.synthetic_* guards
 ]);

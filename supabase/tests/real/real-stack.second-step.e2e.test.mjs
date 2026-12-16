@@ -26,13 +26,13 @@ describe("the customer verification journeys, in a real browser, against the off
     await page.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: 20_000 }).catch(() => {});
     return page.locator("body").innerText();
   };
-  async function signIn(page, user, { remember = false } = {}) {
+  async function signIn(page, user, { remember = false, expect = /\/auth\/verify/ } = {}) {
     await page.goto(`${site.base}/auth/sign-in`);
     await page.fill("#signin-email", user.email);
     await page.fill("#signin-password", user.password);
     if (remember) await page.check("#signin-remember");
     await page.locator("form button[type=submit]").first().click();
-    await page.waitForURL(/\/auth\/verify/, { timeout: 30_000 });
+    await page.waitForURL(expect, { timeout: 30_000 });
   }
   const newCustomer = (label) => signUpConfirmed({ api, mail, email: uniqueEmail(label) });
   const sentTo = (email) => sent.filter((m) => m.to.includes(email));
@@ -160,19 +160,26 @@ describe("the customer verification journeys, in a real browser, against the off
       await page.fill("#email-code", codeFromMail(sentTo(user.email)[0]));
       await page.keyboard.press("Enter");
       await page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
-      assert.doesNotMatch(await text(page), /Scan this code/, "the QR code needs the password again first");
-      await page.fill("#sec-password", user.password);
-      await page.getByRole("button", { name: "Confirm password" }).click();
-      await page.locator('[data-testid="setup-authenticator"]').waitFor({ timeout: 30_000 });
-      await page.locator('[data-testid="setup-authenticator"]').click();
+      // PLAT-0022: no second password entry and no extra button: the QR code and the key appear by themselves
       await page.locator('[data-testid="manual-key"]').waitFor({ timeout: 30_000 });
+      assert.equal(await page.locator("#sec-password").count(), 0, "no password field");
+      assert.equal(await page.getByRole("button", { name: "Confirm password" }).count(), 0, "no confirm button");
+      assert.equal(await page.locator('[data-testid="setup-authenticator"]').count(), 0, "no button to reveal the QR code");
+      assert.match(await text(page), /Skip for now/);
       const secret = (await page.locator('[data-testid="manual-key"]').innerText()).trim();
       assert.ok(await page.locator('img[alt="QR code for your authenticator app"]').count());
-      await page.fill("#setup-code", totp(secret));
+      // a reload makes ONE new pending authenticator (the old one is discarded), never a second enrolment
+      await page.reload();
+      await page.locator('[data-testid="manual-key"]').waitFor({ timeout: 30_000 });
+      const secret2 = (await page.locator('[data-testid="manual-key"]').innerText()).trim();
+      assert.notEqual(secret2, secret);
+      const pending = (await db.query("select count(*) from auth.mfa_factors where user_id = $1 and status = 'unverified'", [user.userId])).rows[0].count;
+      assert.equal(Number(pending), 1, "one pending authenticator after a reload");
+      await page.fill("#setup-code", totp(secret2));
       await page.getByRole("button", { name: "Verify", exact: true }).click();
       await page.waitForURL(/\/account$/, { timeout: 30_000 });
       const factor = (await db.query("select authorized_at is not null as authorized from private.customer_factors where user_id = $1", [user.userId])).rows;
-      assert.deepEqual(factor, [{ authorized: true }]);
+      assert.equal(factor.filter((r) => r.authorized).length, 1, "exactly one authorized authenticator (the discarded pending one never became authorized)");
       // a new sign-in: the authenticator is offered, no email goes out, and the code opens the account (next time step: a code is accepted once)
       const before = sent.length;
       const second = await newPage();
@@ -187,7 +194,7 @@ describe("the customer verification journeys, in a real browser, against the off
         assert.match(await text(second.page), /Verify using your authenticator/);
         assert.equal(sent.length, before, "choosing the authenticator sends no email");
         await new Promise((r) => setTimeout(r, 31_000));
-        await second.page.fill("#authenticator-code", totp(secret));
+        await second.page.fill("#authenticator-code", totp(secret2));
         await second.page.keyboard.press("Enter");
         await second.page.waitForURL(/\/account/, { timeout: 30_000 });
         assert.equal(sent.length, before, "still no email");
@@ -225,6 +232,196 @@ describe("the customer verification journeys, in a real browser, against the off
     } finally {
       provider = { status: 200, body: { id: "msg_test_1" } };
       await context.close();
+    }
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // PLAT-0022: sign-up confirmation and onboarding
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  async function browserSignUp(page, email) {
+    await page.goto(`${site.base}/auth/sign-up`);
+    await page.fill("#signup-email", email);
+    await page.fill("#signup-password", PASSWORD);
+    await page.click("form:has(#signup-email) button[type=submit]");
+    await page.waitForURL("**/auth/check-email", { timeout: 30_000 });
+  }
+  const confirmationLink = async (email, after = 0) => {
+    const message = await mail.waitFor(email, { after });
+    assert.ok(message, `no confirmation email for ${email}`);
+    const link = message.links.find((l) => l.includes("token_hash="));
+    assert.ok(link, "no link");
+    return link;
+  };
+
+  it("sign-up: the check-your-email page asks for nothing, shows the masked address and a countdown; the link opened in the SAME browser goes to 'Secure your account'; 'No, I'll do it later' enters the dashboard once, and the next sign-in is the normal one", async () => {
+    const email = uniqueEmail("signupno");
+    const { context, page } = await newPage();
+    try {
+      await browserSignUp(page, email);
+      const body = await text(page);
+      assert.match(body, /Check your email/);
+      assert.match(body, /Open the confirmation link we sent to your email to finish creating your account\./);
+      assert.match(body, /Haven't received your confirmation link\?/);
+      assert.equal(await page.locator('input[type="email"], #resend-email').count(), 0, "no email field");
+      assert.ok(!body.includes(email), "the address is masked");
+      assert.match(await page.locator('[data-testid="signup-address"]').innerText(), /\*\*\*/);
+      assert.equal(await page.locator('[data-testid="resend-link"]').isDisabled(), true);
+      assert.match(await page.locator('[data-testid="resend-countdown"]').innerText(), /You can request another confirmation email in (00|01):\d\d\./);
+      assert.ok(!page.url().includes("@"), "no address in the web address");
+      await page.goto(await confirmationLink(email));
+      await page.waitForURL(/\/auth\/welcome/, { timeout: 30_000 });
+      const welcome = await text(page);
+      assert.match(welcome, /Secure your account/);
+      assert.match(welcome, /Would you like to set up an authenticator app\?/);
+      assert.match(welcome, /Yes, set it up/);
+      await page.locator('[data-testid="onboarding-no"]').click();
+      await page.waitForURL(/\/account/, { timeout: 30_000 });
+      const user = (await db.query("select id from auth.users where email = $1", [email])).rows[0];
+      const row = (await db.query("select method, (expires_at - verified_at) as span from private.customer_sessions where user_id = $1", [user.id])).rows[0];
+      assert.equal(row.method, "signup");
+      assert.equal(row.span.days, 7);
+      // the welcome page is shown once: going back sends the person on
+      await page.goto(`${site.base}/auth/welcome`);
+      assert.doesNotMatch(page.url(), /\/auth\/welcome/);
+      // an ordinary later sign-in (another browser) is the method page
+      const later = await newPage();
+      try {
+        await signIn(later.page, { email, password: PASSWORD });
+        assert.match(await text(later.page), /Choose how you would like to verify your identity\./);
+      } finally {
+        await later.context.close();
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("sign-up, 'Yes, set it up': the QR code appears at once with no email code and no password, the code finishes enrolment and enters the dashboard; the confirmation link in ANOTHER browser needs the normal sign-in", async () => {
+    const email = uniqueEmail("signupyes");
+    const { context, page } = await newPage();
+    try {
+      await browserSignUp(page, email);
+      const link = await confirmationLink(email);
+      // another browser (no signup cookie): the link signs nobody into the customer area; there is no onboarding and no customer session
+      const other = await newPage();
+      try {
+        await other.page.goto(link);
+        await other.page.waitForTimeout(3000);
+        assert.doesNotMatch(other.page.url(), /\/auth\/welcome/);
+        const user = (await db.query("select id from auth.users where email = $1", [email])).rows[0];
+        assert.equal(Number((await db.query("select count(*) from private.customer_sessions where user_id = $1", [user.id])).rows[0].count), 0, "no customer session from another browser");
+      } finally {
+        await other.context.close();
+      }
+      // the link is single use: the browser that signed up can no longer continue the sign-up with it
+      await page.goto(link);
+      await page.waitForTimeout(3000);
+      assert.doesNotMatch(page.url(), /\/auth\/welcome/);
+      assert.equal(sentTo(email).length, 0, "no sign-in email was sent");
+    } finally {
+      await context.close();
+    }
+    // a fresh sign-up for the "yes" path (the first one's link was spent above)
+    const email2 = uniqueEmail("signupyes2");
+    const second = await newPage();
+    try {
+      await browserSignUp(second.page, email2);
+      await second.page.goto(await confirmationLink(email2));
+      await second.page.waitForURL(/\/auth\/welcome/, { timeout: 30_000 });
+      await second.page.locator('[data-testid="onboarding-yes"]').click();
+      await second.page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
+      await second.page.locator('[data-testid="manual-key"]').waitFor({ timeout: 30_000 });
+      assert.equal(await second.page.locator("#sec-password").count(), 0);
+      assert.equal(sentTo(email2).length, 0, "no email code is sent for the signup path");
+      const secret = (await second.page.locator('[data-testid="manual-key"]').innerText()).trim();
+      await second.page.fill("#setup-code", totp(secret));
+      await second.page.getByRole("button", { name: "Verify", exact: true }).click();
+      await second.page.waitForURL(/\/account/, { timeout: 30_000 });
+      const user = (await db.query("select id from auth.users where email = $1", [email2])).rows[0];
+      assert.deepEqual((await db.query("select authorized_at is not null as a from private.customer_factors where user_id = $1", [user.id])).rows, [{ a: true }]);
+      assert.equal((await db.query("select onboarding_done_at is not null as d from private.signup_continuations where user_id = $1", [user.id])).rows[0].d, true);
+    } finally {
+      await second.context.close();
+    }
+  });
+
+  it("the resend button waits out the pause with a live mm:ss countdown, then sends the link again to the original address and starts the pause again", async () => {
+    const email = uniqueEmail("signupresend");
+    const { context, page } = await newPage();
+    try {
+      const started = Date.now() - 1000;
+      await browserSignUp(page, email);
+      await confirmationLink(email, started);
+      await page.locator('[data-testid="resend-link"]').waitFor();
+      assert.equal(await page.locator('[data-testid="resend-link"]').isDisabled(), true);
+      await page.waitForFunction(() => !document.querySelector('[data-testid="resend-link"]').disabled, null, { timeout: 90_000 });
+      assert.equal(await page.locator('[data-testid="resend-countdown"]').count(), 0, "the countdown is gone when the pause is over");
+      const before = Date.now();
+      await page.locator('[data-testid="resend-link"]').click();
+      await page.getByText("we have sent the link again").waitFor({ timeout: 30_000 });
+      assert.ok(await mail.waitFor(email, { after: before }), "a second email arrived at the original address");
+      assert.match(await page.locator('[data-testid="resend-countdown"]').innerText(), /in (00|01):\d\d\./);
+      assert.equal(await page.locator('[data-testid="resend-link"]').isDisabled(), true);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // PLAT-0022: the staff trusted browser, in a real browser
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  it("staff: authenticator once with 'Trust this browser', then a password-only sign-in on that browser opens /admin after a sign-out; a new browser needs the authenticator; 'Forget this device' ends it", async () => {
+    const owner = await signUpConfirmed({ api, mail, email: uniqueEmail("trustowner") });
+    await db.query("insert into private.staff_members (user_id, role_code, display_name, is_active) values ($1,'owner','Owner (test)',true)", [owner.userId]);
+    const enrol = await api.call("/auth/v1/factors", { method: "POST", token: owner.session.access_token, body: { factor_type: "totp", friendly_name: "t", issuer: "M1 test" } });
+    const ch = await api.call(`/auth/v1/factors/${enrol.json.id}/challenge`, { method: "POST", token: owner.session.access_token, body: {} });
+    const done = await api.call(`/auth/v1/factors/${enrol.json.id}/verify`, { method: "POST", token: owner.session.access_token, body: { challenge_id: ch.json.id, code: totp(enrol.json.totp.secret) } });
+    assert.equal(done.status, 200, done.text);
+    await api.call("/auth/v1/logout", { method: "POST", token: done.json.access_token });
+    await new Promise((r) => setTimeout(r, 31_000)); // the next time step: the code is accepted once
+    const secret = enrol.json.totp.secret;
+    const trusted = await newPage();
+    const signOut = async (page) => {
+      await page.getByRole("button", { name: "Sign out" }).first().click();
+      await page.waitForURL(/\/auth\/sign-in/, { timeout: 30_000 });
+    };
+    try {
+      await signIn(trusted.page, { email: owner.email, password: PASSWORD }, { expect: /\/admin\/mfa/ });
+      assert.match(await text(trusted.page), /Trust this browser for 24 hours/);
+      await trusted.page.fill("#m-code", totp(secret));
+      await trusted.page.check("#m-trust");
+      await trusted.page.getByRole("button", { name: "Verify" }).click();
+      await trusted.page.waitForURL(/\/admin$/, { timeout: 30_000 });
+      assert.equal(Number((await db.query("select count(*) from private.staff_trusted_browsers where user_id = $1 and revoked_at is null", [owner.userId])).rows[0].count), 1);
+      assert.equal((await trusted.context.cookies()).filter((c) => c.name === "m1_staff_trust" && c.httpOnly).length, 1, "an HttpOnly trust cookie");
+      const before = (await db.query("select expires_at from private.staff_trusted_browsers where user_id = $1", [owner.userId])).rows[0].expires_at.toISOString();
+      // sign out (all access ends), then sign in with the password only
+      await signOut(trusted.page);
+      await trusted.page.goto(`${site.base}/admin`);
+      await trusted.page.waitForURL(/\/auth\/sign-in/, { timeout: 30_000 });
+      await trusted.page.fill("#signin-email", owner.email);
+      await trusted.page.fill("#signin-password", PASSWORD);
+      await trusted.page.locator("form button[type=submit]").first().click();
+      await trusted.page.waitForURL(/\/admin$/, { timeout: 30_000 });
+      assert.doesNotMatch(trusted.page.url(), /mfa/);
+      await trusted.page.goto(`${site.base}/admin/security`);
+      assert.match(await text(trusted.page), /This browser is trusted until/);
+      assert.equal((await db.query("select expires_at from private.staff_trusted_browsers where user_id = $1", [owner.userId])).rows[0].expires_at.toISOString(), before, "the deadline did not move");
+      // a different browser: the authenticator is required
+      const fresh = await newPage();
+      try {
+        await signIn(fresh.page, { email: owner.email, password: PASSWORD }, { expect: /\/admin\/mfa/ });
+      } finally {
+        await fresh.context.close();
+      }
+      // forget this device: the next password sign-in needs the authenticator again
+      await trusted.page.locator('[data-testid="forget-device"]').click();
+      for (let i = 0; i < 40 && (await trusted.context.cookies()).some((c) => c.name === "m1_staff_trust"); i += 1) await new Promise((r) => setTimeout(r, 250));
+      assert.equal((await trusted.context.cookies()).filter((c) => c.name === "m1_staff_trust").length, 0, "the cookie is gone");
+      await trusted.page.goto(`${site.base}/admin`);
+      await trusted.page.waitForURL(/\/(admin\/mfa|auth\/sign-in)/, { timeout: 30_000 });
+    } finally {
+      await trusted.context.close();
     }
   });
 });

@@ -34,6 +34,10 @@ suite("the second sign-in step in a real browser: desktop, laptop, tablet and ph
     html.authenticator = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify using your authenticator", description: "Open your authenticator app." }, h(sf.CodeForm, { kind: "authenticator" }), h(sf.BackToMethods), h(sf.BackToSignIn))));
     html.choice = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in", description: "Choose how you would like to verify your identity." }, h(sf.ChooseEmailForm, { tone: "red" }, "Verify using an email OTP"), h(sf.ChooseEmailForm, { tone: "glass", setup: true }, "Set up your authenticator app"), h(sf.BackToSignIn))));
     html.choiceEnrolled = doc(renderToStaticMarkup(h(AuthCard, { title: "Verify your sign-in", description: "Choose how you would like to verify your identity." }, h(sf.ChooseEmailForm, { tone: "red" }, "Verify using an email OTP"), h(sf.ChooseAuthenticatorLink), h(sf.BackToSignIn))));
+    const onboarding = await import("../../src/components/account/onboarding-forms.tsx");
+    const signup = await import("../../src/components/account/signup-forms.tsx");
+    html.welcome = doc(renderToStaticMarkup(h(AuthCard, { title: "Secure your account", description: "Add an extra layer of protection and verify future sign-ins using an authenticator app." }, h("p", null, "Would you like to set up an authenticator app?"), h(onboarding.OnboardingChoices))));
+    html.checkEmail = doc(renderToStaticMarkup(h(AuthCard, { title: "Check your email", description: "Open the confirmation link we sent to your email to finish creating your account." }, h("p", null, "Haven't received your confirmation link?"), h(signup.ResendLinkButton, { secondsLeft: 45 }))));
     html.signin = doc(renderToStaticMarkup(h(AuthCard, { title: "Welcome back" }, h(forms.SignInForm, { next: "" }))));
     html.security = doc(renderToStaticMarkup(h(AuthCard, { title: "Security" }, h(sec.ConfirmPasswordForm, { fresh: false }), h(sec.SetupAuthenticator), h(sec.RemoveAuthenticator, { canRemove: true }))));
     browser = await playwright.chromium.launch({ args: ["--no-sandbox"] });
@@ -125,6 +129,36 @@ suite("the second sign-in step in a real browser: desktop, laptop, tablet and ph
         } finally {
           await close();
         }
+      }
+    }
+  });
+
+  it("the onboarding choice and the check-your-email page: two equal full-width buttons (red, glass), and a full-width red resend button that waits with a visible countdown", async () => {
+    for (const viewport of [WIDTHS[0][1], WIDTHS[3][1]]) {
+      const a = await open("welcome", viewport);
+      try {
+        const buttons = await a.page.evaluate(() => [...document.querySelectorAll("button[data-testid^='onboarding-']")].map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height), top: r.top, cls: el.className }; }));
+        assert.equal(buttons.length, 2);
+        assert.match(buttons[0].text, /Yes, set it up/);
+        assert.match(buttons[1].text, /No, I'll do it later/);
+        assert.ok(/btn-red/.test(buttons[0].cls) && /btn-glass/.test(buttons[1].cls));
+        assert.equal(buttons[0].w, buttons[1].w);
+        assert.equal(buttons[0].h, buttons[1].h);
+        assert.ok(buttons[1].top > buttons[0].top);
+      } finally {
+        await a.close();
+      }
+      const c = await open("checkEmail", viewport);
+      try {
+        assert.equal(await c.page.locator('input[type="email"]').count(), 0, "no email field");
+        assert.equal(await c.page.locator('[data-testid="resend-link"]').isDisabled(), true);
+        assert.match(await c.page.locator('[data-testid="resend-countdown"]').innerText(), /You can request another confirmation email in 00:45\./);
+        const box = await c.page.locator('[data-testid="resend-link"]').boundingBox();
+        const card = await c.page.locator("form[data-testid='resend-link-form']").boundingBox();
+        assert.ok(Math.abs(box.width - card.width) < 2, "full width");
+        assert.match(await c.page.locator('[data-testid="resend-link"]').getAttribute("class"), /btn-red/);
+      } finally {
+        await c.close();
       }
     }
   });

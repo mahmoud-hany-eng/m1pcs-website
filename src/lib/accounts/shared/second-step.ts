@@ -8,6 +8,10 @@ export const isSecondStepEnforced = (env: Readonly<Record<string, string | undef
 
 export const SESSION_DEADLINE_COOKIE = "m1_session_until";
 export const PENDING_REMEMBER_COOKIE = "m1_remember_pending";
+/** The browser that is signing up: the address (for "send the link again") and the secret of its continuation. HttpOnly; never in an address. */
+export const SIGNUP_CONTEXT_COOKIE = "m1_signup";
+/** The staff trusted-browser cookie: "<record id>.<secret>". HttpOnly, fixed 24-hour life; only a hash of the secret is stored. */
+export const STAFF_TRUST_COOKIE = "m1_staff_trust";
 /** A password-authenticated session that has not finished the second step keeps its cookies for at most an hour. */
 export const PENDING_COOKIE_SECONDS = 60 * 60;
 export const MAX_COOKIE_SECONDS = 30 * 24 * 60 * 60;

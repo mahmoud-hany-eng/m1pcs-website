@@ -7,6 +7,10 @@ import "server-only";
  * when the auth service accepts the code, and only an `aal2` session is accepted by the staff functions.
  */
 import { requireStaffCandidate } from "./session";
+import { authCall } from "./gateway";
+import { clearTrustCookie, readTrustCookie, trustThisBrowser } from "./trusted-browser";
+import { readVerifiedAuth } from "@/lib/accounts/server/second-step";
+import { revalidatePath } from "next/cache";
 import { isUuid } from "./validation";
 import { safeAdminHref, type StaffFormState } from "./form-state";
 import { safeNextPath } from "@/lib/accounts/shared/redirect";
@@ -54,10 +58,35 @@ export async function verifyTotpAction(_previous: StaffFormState, formData: Form
     if (challenge.error || !challenge.data) return { status: "error", message: WRONG_CODE };
     const verified = await supabase.auth.mfa.verify({ factorId, challengeId: challenge.data.id, code });
     if (verified.error) return { status: "error", message: WRONG_CODE };
+    // "Trust this browser for 24 hours": only now, after the auth service accepted the code. The database re-checks that the verification is this very session's and fresh; the deadline is fixed from now.
+    let trustNote = "";
+    if (formData.get("trust") === "on") {
+      const auth = await readVerifiedAuth(supabase);
+      const until = auth ? await trustThisBrowser(auth) : null;
+      if (!until) trustNote = " This browser could not be trusted this time.";
+    }
     // Back to the admin page the person was heading to (an address inside /admin only, checked here again), otherwise the dashboard.
     const back = safeAdminHref(safeNextPath(formData.get("next"), ""));
-    return { status: "success", message: "Verified. Opening the dashboard…", href: back && back !== "/admin/mfa" ? back : "/admin" };
+    return { status: "success", message: `Verified. Opening the dashboard…${trustNote}`, href: back && back !== "/admin/mfa" ? back : "/admin" };
   } catch {
     return { status: "error", message: UNAVAILABLE };
   }
+}
+
+/** "Forget this device": ends the trust of THIS browser at once (the cookie goes too). Sign-in still works as usual; the authenticator is asked for next time. */
+export async function forgetThisBrowserAction(): Promise<void> {
+  const { supabase, staff, aal, amr } = await signedIn();
+  void supabase;
+  const cookie = await readTrustCookie();
+  if (cookie) await authCall({ userId: staff.userId, sessionId: staff.sessionId, aal, amr }, "forget_browser", [cookie.id]).catch(() => undefined);
+  await clearTrustCookie();
+  revalidatePath("/admin/security");
+}
+
+/** Ends the trust of every browser of this account (for example after a lost device). */
+export async function revokeAllMyTrustedBrowsersAction(): Promise<void> {
+  const { staff, aal, amr } = await signedIn();
+  await authCall({ userId: staff.userId, sessionId: staff.sessionId, aal, amr }, "revoke_my_trusted_browsers", ["revoked"]).catch(() => undefined);
+  await clearTrustCookie();
+  revalidatePath("/admin/security");
 }

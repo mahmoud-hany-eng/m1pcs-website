@@ -935,8 +935,16 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await signUp(signUpPage, email);
       const first = lastMail(email);
       const before = emu.outbox.filter((mail) => mail.to === email && mail.type === "signup").length;
-      await fillAndSubmit(signUpPage, { "#resend-email": email }, "form:has(#resend-email)");
-      await signUpPage.getByText("If that address is waiting for confirmation").waitFor({ timeout: 15_000 });
+      // PLAT-0022: no address is typed. The page shows a countdown right after the sign-up; the test moves the remembered send time back (as a minute passing would), then presses the one button.
+      assert.equal(await signUpPage.locator("#resend-email").count(), 0, "the page has no email field");
+      assert.equal(await signUpPage.locator('[data-testid="resend-link"]').isDisabled(), true, "the button waits for the countdown");
+      const [signupCookie] = (await signUpContext.cookies()).filter((c) => c.name === "m1_signup");
+      const remembered = JSON.parse(Buffer.from(signupCookie.value, "base64url").toString("utf8"));
+      remembered.t -= 120_000;
+      await signUpContext.addCookies([{ ...signupCookie, value: Buffer.from(JSON.stringify(remembered), "utf8").toString("base64url") }]);
+      await signUpPage.reload();
+      await signUpPage.locator('[data-testid="resend-link"]').click();
+      await signUpPage.getByText("we have sent the link again").waitFor({ timeout: 15_000 });
       const after = emu.outbox.filter((mail) => mail.to === email && mail.type === "signup");
       assert.equal(after.length, before + 1, "a second confirmation email was recorded");
       const second = after[after.length - 1];

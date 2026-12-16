@@ -255,3 +255,19 @@ describe("what the Security page says after a change (PLAT-0021)", () => {
     assert.equal(outcome.aftermathMessage("Your authenticator app was removed.", { ...(await run({})), factorRecordRevoked: true }).complete, true);
   });
 });
+
+describe("the sign-up resend pause (PLAT-0022)", () => {
+  it("reads the auth service's own wording, formats mm:ss, and counts from the last send", async () => {
+    const signup = await import("../../src/lib/accounts/shared/signup.ts");
+    assert.equal(signup.parseCooldownSeconds("For security purposes, you can only request this after 45 seconds."), 45);
+    assert.equal(signup.parseCooldownSeconds("for security purposes, you can only request this after 1 second."), 1);
+    for (const other of ["email rate limit exceeded", "Too many requests", "", null, undefined, "after 99999 seconds", "after 0 seconds"]) assert.equal(signup.parseCooldownSeconds(other), null, String(other));
+    assert.equal(signup.formatCountdown(45), "00:45");
+    assert.equal(signup.formatCountdown(125), "02:05");
+    assert.equal(signup.formatCountdown(-3), "00:00");
+    assert.equal(signup.secondsLeft(1_000, 1_000), 60);
+    assert.equal(signup.secondsLeft(1_000, 31_000), 30);
+    assert.equal(signup.secondsLeft(1_000, 61_000), 0);
+    assert.equal(signup.secondsLeft(1_000, 500_000), 0);
+  });
+});

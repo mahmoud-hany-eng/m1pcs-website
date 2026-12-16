@@ -40,8 +40,12 @@ export async function requireSignedIn(nextPath: string): Promise<SignedIn> {
       if (isSecondStepEnforced(process.env)) {
         const status = await getAuthStatus(session.supabase);
         if (!status) return redirect(signInUrl("expired", nextPath));
-        if (!status.password_authenticated) return redirect(signInUrl("password_required", nextPath));
-        if (!status.verified) return redirect("/auth/verify");
+        // A session that is already verified is accepted whatever opened it (a first signup session has no password method in its token, by design: the database made it). Only a session that is
+        // NOT yet verified must have begun with the password.
+        if (!status.verified) {
+          if (!status.password_authenticated) return redirect(signInUrl("password_required", nextPath));
+          return redirect("/auth/verify");
+        }
       }
       return { user: session.user, supabase: session.supabase };
     }

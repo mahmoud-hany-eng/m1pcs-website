@@ -25,9 +25,13 @@ import { requireCustomerContext, requireLinkedCustomer, requireSignedIn } from "
 import { isSecondStepEnforced, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE, CODE_MESSAGES, normalizeCode } from "../shared/second-step";
 import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth, siteOrigin } from "./second-step";
 import { getStaffState } from "@/lib/staff/session";
-import { AuthLimitError, authCall } from "@/lib/staff/gateway";
+import { AuthLimitError, authCall, isGatewayConfigured, signupCall } from "@/lib/staff/gateway";
+import { randomBytes } from "node:crypto";
+import { parseCooldownSeconds, RESEND_COOLDOWN_SECONDS, secondsLeft, type ResendState } from "../shared/signup";
+import { readSignupContext, writeSignupContext } from "./signup-context";
 import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
 import { aftermathMessage, runAftermath, succeedsWithin, type Aftermath } from "../shared/security-outcome";
@@ -79,6 +83,14 @@ export async function signUpAction(_previous: FormState, formData: FormData): Pr
   // official local stack), so this mapping is what keeps the two cases indistinguishable on screen.
   // A sign-up that is signed in at once (no confirmation step) goes through the same router as every other sign-in.
   if (data?.session) redirect(continueUrl());
+  // Remember the sign-up in this browser (HttpOnly cookie): the address for "send the link again", the moment the email went out, and, for a genuinely new account, the secret of the signup
+  // continuation (only its hash reaches the database). An address that already has an account gets the same cookie and the same screen, with no secret.
+  let secret: string | null = null;
+  if (!error && data?.user?.id && (data.user.identities?.length ?? 1) > 0 && isSecondStepEnforced(process.env) && isGatewayConfigured()) {
+    const candidate = randomBytes(32).toString("hex");
+    if (await signupCall(data.user.id, candidate)) secret = candidate;
+  }
+  await writeSignupContext({ email: parsed.value.email, secret, sentAt: Date.now() });
   redirect("/auth/check-email");
 }
 
@@ -130,6 +142,36 @@ export async function resendConfirmationAction(_previous: FormState, formData: F
     if (failure === "rate_limited" || failure === "unavailable") return failureState(failure);
   }
   return { status: "success", message: "If that address is waiting for confirmation, we have sent the link again." };
+}
+
+/**
+ * "Send the link again" on the check-your-email page: the address comes from the cookie of the browser that signed up, never from the form. A pause the auth service asks for comes back as a
+ * countdown; every other answer is the same neutral one, so the page cannot be used to find out whether an address has an account.
+ */
+export async function resendSignupLinkAction(_previous: ResendState, _formData: FormData): Promise<ResendState> {
+  assertEnabled();
+  void _formData;
+  const ctx = await readSignupContext();
+  if (!ctx) return { status: "error", message: "We could not find your sign-up in this browser. Please start again.", restart: true };
+  const wait = secondsLeft(ctx.sentAt);
+  if (wait > 0) return { status: "cooldown", retryAfter: wait };
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return { status: "error", message: authFailureMessage("unavailable") };
+  const redirectTo = await emailLinkTarget();
+  const { error } = await supabase.auth.resend({ type: "signup", email: ctx.email, options: redirectTo ? { emailRedirectTo: redirectTo } : undefined });
+  if (error) {
+    const pause = parseCooldownSeconds(error.message);
+    if (pause !== null) {
+      // The auth service's own pause: remember it so a reload shows the same countdown.
+      await writeSignupContext({ ...ctx, sentAt: Date.now() - (RESEND_COOLDOWN_SECONDS - pause) * 1000 });
+      return { status: "cooldown", retryAfter: pause };
+    }
+    const failure = classifyAuthError(error);
+    if (failure === "rate_limited") return { status: "error", message: authFailureMessage("rate_limited") };
+    if (failure === "unavailable") return { status: "error", message: authFailureMessage("unavailable") };
+  }
+  await writeSignupContext({ ...ctx, sentAt: Date.now() });
+  return { status: "sent", message: "If your address is waiting for confirmation, we have sent the link again.", retryAfter: RESEND_COOLDOWN_SECONDS };
 }
 
 /**
@@ -337,7 +379,12 @@ export async function verifyEmailCodeAction(_previous: FormState, formData: Form
   const status = await getAuthStatus(supabase);
   if (status?.expires_at) await finishSecondStep(supabase, status.expires_at);
   // First-time authenticator journey: the e-mail code proved the address; the setup page asks for the password again before it shows the QR code.
-  if (formData.get("then") === "setup" && !status?.authenticator_enabled) redirect("/auth/verify/setup");
+  if (formData.get("then") === "setup" && !status?.authenticator_enabled) {
+    // The password sign-in plus this e-mail code open a short window (this session only) in which the authenticator can be added without typing the password again.
+    const auth = await readVerifiedAuth(supabase);
+    if (auth) await authCall(auth, "open_first_enrollment").catch(() => undefined);
+    redirect("/auth/verify/setup");
+  }
   redirect("/auth/continue");
 }
 
@@ -445,7 +492,8 @@ export async function confirmPasswordAction(_previous: SecurityState, formData: 
 
 async function freshOrMessage(auth: Awaited<ReturnType<typeof verifiedContext>>["auth"]): Promise<SecurityState | null> {
   try {
-    if (await authCall<boolean>(auth, "reauth_fresh")) return null;
+    // A password confirmed in the last 10 minutes, or the first-enrolment window opened by the sign-in journey (see admin.auth_enroll_allowed): the database decides, and checks again itself.
+    if (await authCall<boolean>(auth, "enroll_allowed")) return null;
   } catch {
     return { status: "error", message: GENERIC };
   }
@@ -509,7 +557,11 @@ export async function confirmAuthenticatorSetupAction(_previous: SecurityState, 
   revalidatePath("/account/security");
   const finished = await securityAftermath(supabase, user.email, "authenticator_enabled", "Your authenticator app is set up.");
   // Set up from the sign-in journey: the customer is already verified, so the router takes them on to the dashboard.
-  if (formData.get("finish") === "account") redirect("/auth/continue");
+  if (formData.get("finish") === "account") {
+    const auth = await readVerifiedAuth(supabase);
+    if (auth) await authCall(auth, "finish_onboarding").catch(() => undefined);
+    redirect("/auth/continue");
+  }
   return finished;
 }
 
@@ -542,4 +594,33 @@ export async function removeAuthenticatorAction(_previous: SecurityState, formDa
   const recordRevoked = await succeedsWithin(() => authCall(auth, "revoke_factor", [factor.id]));
   revalidatePath("/account/security");
   return securityAftermath(supabase, user.email, "authenticator_removed", "Your authenticator app was removed.", recordRevoked);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// First sign-in after a new signup (PLAT-0022): "Secure your account"
+// ---------------------------------------------------------------------------------------------------------------
+
+/** "Yes, set it up": the signup session opens the first-enrolment window (no e-mail code, no password: the confirmation itself was the proof) and the setup page shows the QR code at once. */
+export async function startOnboardingSetupAction(): Promise<void> {
+  assertOn();
+  const { supabase } = await requireSignedIn("/auth/welcome");
+  const auth = await readVerifiedAuth(supabase);
+  if (!auth) redirect("/auth/sign-in?reason=required");
+  try {
+    if (!(await authCall<boolean>(auth, "onboarding_pending"))) redirect("/auth/continue");
+    await authCall(auth, "open_first_enrollment");
+  } catch (error) {
+    if (isRedirectError(error)) throw error;
+    redirect("/auth/continue");
+  }
+  redirect("/auth/verify/setup");
+}
+
+/** "No, I'll do it later": the first authenticated session simply goes on to the dashboard; the authenticator can be added from Account, then Security. */
+export async function skipOnboardingAction(): Promise<void> {
+  assertOn();
+  const { supabase } = await requireSignedIn("/auth/welcome");
+  const auth = await readVerifiedAuth(supabase);
+  if (auth) await authCall(auth, "finish_onboarding").catch(() => undefined);
+  redirect("/auth/continue");
 }

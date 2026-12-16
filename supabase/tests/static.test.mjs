@@ -437,7 +437,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
   it("the second-step actions only run for an active staff member", () => {
     const code = strip(read("src/lib/staff/mfa-actions.ts"));
     const exported = [...code.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    assert.deepEqual(exported.sort(), ["enrolTotpAction", "verifyTotpAction"]);
+    assert.deepEqual(exported.sort(), ["enrolTotpAction", "forgetThisBrowserAction", "revokeAllMyTrustedBrowsersAction", "verifyTotpAction"]);
     assert.match(code, /requireStaffCandidate\(/);
     for (const name of exported) {
       const fn = code.slice(code.indexOf(`export async function ${name}(`));

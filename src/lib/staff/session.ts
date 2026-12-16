@@ -22,6 +22,7 @@ import { staffAdminGate } from "./flag";
 import { AuthFeatureMissingError, authCall, isGatewayConfigured, StaffUnavailableError, type VerifiedAuthSession, type VerifiedStaff } from "./gateway";
 import { staffApi, type StaffApi } from "./api";
 import { logStaffDiagnostic } from "./diagnostics";
+import { bindTrustedBrowser } from "./trusted-browser";
 
 export type StaffState =
   | { state: "disabled" }
@@ -85,17 +86,26 @@ async function authenticatorFresh(identity: Extract<Identity, { ok: true }>): Pr
 export const getStaffState = cache(async (): Promise<StaffState> => {
   const identity = await readIdentity();
   if (!identity.ok) return { state: identity.state };
-  const api = staffApi(identity.staff);
+  let staff = identity.staff;
+  let api = staffApi(staff);
+  const who = { userId: identity.staff.userId, sessionId: identity.staff.sessionId, aal: identity.aal, amr: identity.amr };
   try {
     // First: is this person active staff at all? A customer must get the same "not found" as for any other address,
     // so this is asked before anything about the second factor is said.
     if (!(await api.isStaffMember())) return { state: "not_staff" };
-    if (identity.aal !== "aal2") return { state: "needs_mfa", userId: identity.staff.userId };
-    // PLAT-0021: the authenticator verification of this session may not be older than the limit (24 hours when it is switched on; a token refresh never renews it). Stale: the second-step page again.
-    if (!(await authenticatorFresh(identity))) return { state: "needs_mfa", userId: identity.staff.userId };
+    if (identity.aal !== "aal2") {
+      // PLAT-0022: a password-only session of a TRUSTED browser (see trusted-browser.ts). The database binds it to the trust record and then accepts it as staff; the token stays what the auth
+      // service signed (first level), and the staff functions are called with that real level, never a made-up second one.
+      if (!(await bindTrustedBrowser(who))) return { state: "needs_mfa", userId: identity.staff.userId };
+      staff = { ...identity.staff, aal: "aal1" };
+      api = staffApi(staff);
+    } else if (!(await authenticatorFresh(identity)) && !(await bindTrustedBrowser(who))) {
+      // PLAT-0021: the authenticator verification of this session may not be older than the limit (24 hours when it is switched on; a token refresh never renews it). Stale and not trusted: the second-step page again.
+      return { state: "needs_mfa", userId: identity.staff.userId };
+    }
     const permissions = new Set(await api.permissions());
     if (permissions.size === 0) return { state: "not_staff" };
-    return { state: "ok", staff: identity.staff, permissions, api };
+    return { state: "ok", staff, permissions, api };
   } catch (error) {
     if (error instanceof StaffUnavailableError) return { state: "unavailable" };
     // A permission refusal here means the database did not accept this session as an active, second-factor staff

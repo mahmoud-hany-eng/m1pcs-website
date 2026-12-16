@@ -11,27 +11,27 @@ import { isSecondStepEnforced } from "@/lib/accounts/shared/second-step";
 export const dynamic = "force-dynamic";
 
 /**
- * First-time authenticator setup from the sign-in (PLAT-0021-B). Reached only AFTER the e-mail code was verified: the page needs a fully verified customer session, then the same password
- * confirmation and the same enrolment as the Security page (the database refuses an enrolment from any other session). When it is done the customer goes on to the dashboard.
+ * First-time authenticator setup from the sign-in or the signup (PLAT-0021-B, PLAT-0022). Reached only after the e-mail code (or the signup confirmation) proved the session: the database
+ * then holds a 20-minute window for THIS session (admin.auth_enroll_allowed) and the QR code appears at once, with no second password entry. If the window has run out, the password is asked
+ * for again, exactly as on the Security page.
  */
 export default async function SetupFromSignInPage() {
   if (!customerAccountsGate(process.env).enabled || !isSecondStepEnforced(process.env)) notFound();
   const { supabase } = await requireSignedIn("/auth/verify/setup");
   const status = await getAuthStatus(supabase);
   if (!status?.verified) redirect("/auth/verify");
-  if (status.authenticator_enabled) redirect("/account");
+  if (status.authenticator_enabled) redirect("/auth/continue");
   const auth = await readVerifiedAuth(supabase);
-  let fresh = false;
+  let allowed = false;
   try {
-    fresh = auth ? await authCall<boolean>(auth, "reauth_fresh") : false;
+    allowed = auth ? await authCall<boolean>(auth, "enroll_allowed") : false;
   } catch {
-    fresh = false;
+    allowed = false;
   }
   return (
-    <AuthCard title="Set up your authenticator" description="Your email is verified. Confirm your password, then add the authenticator app to your account.">
-      <ConfirmPasswordForm fresh={fresh} />
-      {fresh ? <SetupAuthenticator finishToAccount /> : null}
-      <Link href="/account" className="inline-flex min-h-[2.75rem] items-center text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="skip-setup">
+    <AuthCard title="Set up your authenticator" description={allowed ? "Scan the QR code with your authenticator app, then enter the six-digit code it shows." : "For your security this step timed out. Confirm your password to continue."}>
+      {allowed ? <SetupAuthenticator finishToAccount autoStart /> : <ConfirmPasswordForm fresh={false} />}
+      <Link href="/auth/continue" className="inline-flex min-h-[2.75rem] items-center text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="skip-setup">
         Skip for now
       </Link>
     </AuthCard>

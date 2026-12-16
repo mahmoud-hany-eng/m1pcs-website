@@ -1085,6 +1085,13 @@ function VerifyCodeForm({ factorId, next }: { factorId: string; next: string }) 
       <Field id="m-code" label="6-digit code" error={errorOf(state, "code")}>
         <Input state={state} id="m-code" name="code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} pattern="[0-9 ]*" />
       </Field>
+      <label htmlFor="m-trust" className="flex min-h-[2.75rem] items-start gap-3 text-sm text-text-secondary">
+        <input id="m-trust" name="trust" type="checkbox" className="mt-0.5 h-5 w-5 accent-[#dc2626]" />
+        <span>
+          Trust this browser for 24 hours
+          <span className="block text-xs text-text-muted">After you sign out, signing in here with your email and password is enough until 24 hours from now. Only on your own device.</span>
+        </span>
+      </label>
       <div>
         <Submit pending={pending} pendingLabel="Checking…">
           Verify

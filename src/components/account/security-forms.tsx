@@ -1,7 +1,7 @@
 "use client";
 
 /** The Security page's forms (PLAT-0021): confirm the password, set up the authenticator app (QR code and manual key), remove it. They hold no secret except the one being shown to the person setting it up. */
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { confirmAuthenticatorSetupAction, confirmPasswordAction, removeAuthenticatorAction, startAuthenticatorSetupAction } from "@/lib/accounts/server/actions";
 import { idleSecurity, type SecurityState } from "@/lib/accounts/shared/security-state";
 import { FieldWrapper } from "@/components/forms/FieldWrapper";
@@ -63,8 +63,16 @@ export function ConfirmPasswordForm({ fresh }: { fresh: boolean }) {
   );
 }
 
-export function SetupAuthenticator({ finishToAccount = false }: { finishToAccount?: boolean }) {
+export function SetupAuthenticator({ finishToAccount = false, autoStart = false }: { finishToAccount?: boolean; autoStart?: boolean }) {
   const [start, startAction, starting] = useActionState(startAuthenticatorSetupAction, idleSecurity);
+  const [, startTransition] = useTransition();
+  // The QR code appears by itself (no extra button). One request per page view: the ref stops a repeated render from creating a second factor; a reload makes a fresh one and the server discards the old.
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!autoStart || requested.current) return;
+    requested.current = true;
+    startTransition(() => startAction(new FormData()));
+  }, [autoStart, startAction]);
   const [confirm, confirmAction, confirming] = useActionState(confirmAuthenticatorSetupAction, idleSecurity);
   if (confirm.status === "success") return <Result state={confirm} />;
   if (start.status === "enroll") {
@@ -93,11 +101,18 @@ export function SetupAuthenticator({ finishToAccount = false }: { finishToAccoun
       </div>
     );
   }
+  if (autoStart && start.status === "idle") {
+    return (
+      <p role="status" className="text-sm text-text-secondary" data-testid="setup-preparing">
+        Preparing your authenticator…
+      </p>
+    );
+  }
   return (
     <form action={startAction} className="flex flex-col gap-3">
       <Result state={start} />
       <button type="submit" disabled={starting} aria-busy={starting} className={`${btn} btn-red self-start`} data-testid="setup-authenticator">
-        {starting ? "Preparing…" : "Set up authenticator app"}
+        {starting ? "Preparing…" : autoStart ? "Try again" : "Set up authenticator app"}
       </button>
     </form>
   );
