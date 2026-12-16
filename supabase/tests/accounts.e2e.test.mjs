@@ -271,7 +271,9 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await signUp(page, carol);
       const existing = await text(page);
       await signUp(page, uniqueEmail("brand.new"));
-      assert.equal(await text(page), existing, "same page");
+      // the page shows the person's own address, masked (PLAT-0022); everything else must be identical
+      const unmask = (t) => t.replace(/Sent to \S+/, "Sent to <masked>");
+      assert.equal(unmask(await text(page)), unmask(existing), "same page");
       assert.equal(emu.outbox.length, before + 1, "no second confirmation is sent for the registered address");
       await context.close();
     });
@@ -284,7 +286,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
         await signUp(page, carol);
         const existing = await text(page);
         await signUp(page, uniqueEmail("brand.new.again"));
-        assert.equal(await text(page), existing, "the service's 'already registered' error is not shown");
+        assert.equal((await text(page)).replace(/Sent to \S+/, "Sent to <masked>"), existing.replace(/Sent to \S+/, "Sent to <masked>"), "the service's 'already registered' error is not shown");
         await context.close();
       } finally {
         emu.auth.control.revealExistingAddress = false;
