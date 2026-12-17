@@ -24,7 +24,14 @@ create table auth.users (
   email_confirmed_at timestamptz,
   raw_app_meta_data jsonb not null default '{}'::jsonb,
   raw_user_meta_data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  last_sign_in_at timestamptz
+);
+
+-- The real auth service keeps one row per sign-in identity of a user (PLAT-0023 counts them; the shim needs the table only).
+create table auth.identities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade
 );
 
 -- Same contract as Supabase: the claims come from the request.jwt.claims setting that PostgREST fills in.

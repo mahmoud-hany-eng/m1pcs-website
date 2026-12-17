@@ -254,7 +254,7 @@ describe("the customer verification journeys, in a real browser, against the off
     return link;
   };
 
-  it("sign-up: the check-your-email page asks for nothing, shows the masked address and a countdown; the link opened in the SAME browser goes to 'Secure your account'; 'No, I'll do it later' enters the dashboard once, and the next sign-in is the normal one", async () => {
+  it("sign-up: the check-your-email page asks for nothing, shows the masked address and a countdown; the link opened in the SAME browser goes straight to the authenticator setup; 'Skip for now' enters the dashboard once, and the next sign-in is the normal one", async () => {
     const email = uniqueEmail("signupno");
     const { context, page } = await newPage();
     try {
@@ -270,12 +270,12 @@ describe("the customer verification journeys, in a real browser, against the off
       assert.match(await page.locator('[data-testid="resend-countdown"]').innerText(), /You can request another confirmation email in (00|01):\d\d\./);
       assert.ok(!page.url().includes("@"), "no address in the web address");
       await page.goto(await confirmationLink(email));
-      await page.waitForURL(/\/auth\/welcome/, { timeout: 30_000 });
-      const welcome = await text(page);
-      assert.match(welcome, /Secure your account/);
-      assert.match(welcome, /Would you like to set up an authenticator app\?/);
-      assert.match(welcome, /Yes, set it up/);
-      await page.locator('[data-testid="onboarding-no"]').click();
+      // PLAT-0023: straight to the authenticator setup, with "Skip for now" (no separate choice page)
+      await page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
+      const setup = await text(page);
+      assert.match(setup, /Set up your authenticator/);
+      assert.match(setup, /Skip for now/);
+      await page.locator('[data-testid="skip-setup"]').click();
       await page.waitForURL(/\/account/, { timeout: 30_000 });
       const user = (await db.query("select id from auth.users where email = $1", [email])).rows[0];
       const row = (await db.query("select method, (expires_at - verified_at) as span from private.customer_sessions where user_id = $1", [user.id])).rows[0];
@@ -328,8 +328,6 @@ describe("the customer verification journeys, in a real browser, against the off
     try {
       await browserSignUp(second.page, email2);
       await second.page.goto(await confirmationLink(email2));
-      await second.page.waitForURL(/\/auth\/welcome/, { timeout: 30_000 });
-      await second.page.locator('[data-testid="onboarding-yes"]').click();
       await second.page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
       await second.page.locator('[data-testid="manual-key"]').waitFor({ timeout: 30_000 });
       assert.equal(await second.page.locator("#sec-password").count(), 0);
@@ -512,7 +510,7 @@ describe("the customer verification journeys, in a real browser, against the off
       assert.ok(result.count <= 3, `no redirect loop (${result.count} navigations)`);
       assert.match(result.url, /\/auth\/sign-in\?reason=confirmed/);
       assert.match(await text(page), /Your email has been confirmed\. Sign in to continue\./);
-      assert.equal((await context.cookies()).filter((c) => /^sb-.*auth-token/.test(c.name)).length, 0, "the link-only session was ended");
+      assert.deepEqual((await context.cookies()).filter((c) => /^sb-.*auth-token(\.\d+)?$/.test(c.name)).map((c) => c.name.replace(/^sb-[^-]+-/, "")), [], "no session cookie (a PKCE code verifier from the form is not a session)");
       // a normal sign-in with the ORIGINAL password, then the existing method page and an email code
       await page.fill("#signin-email", email);
       await page.fill("#signin-password", firstPassword);
@@ -558,7 +556,7 @@ describe("the customer verification journeys, in a real browser, against the off
     }
   });
 
-  it("a confirmation link opened in ANOTHER browser lands on a stable sign-in page (no shortcut), and the same link used again ends on a stable page that says what to do", async () => {
+  it("a confirmation link opened in ANOTHER browser asks for that browser's code (with the ordinary sign-in always offered), gives no session, and the same link used again ends on a stable page that says what to do", async () => {
     const email = uniqueEmail("otherbrowser");
     const started = Date.now() - 1000;
     const first = await newPage();
@@ -574,7 +572,11 @@ describe("the customer verification journeys, in a real browser, against the off
       await other.page.goto(link);
       const result = await settle(other.page, 4000);
       assert.ok(result.stable && result.count <= 3, JSON.stringify(result));
-      assert.match(result.url, /\/auth\/sign-in\?reason=confirmed/);
+      // PLAT-0023: the sign-up was started in a browser that kept a continuation, so the link asks for that browser's code; the way to the ordinary sign-in is always there
+      assert.match(result.url, /\/auth\/approve/);
+      assert.match(await text(other.page), /Your email is confirmed/);
+      await other.page.locator('[data-testid="approve-escape"]').click();
+      await other.page.waitForURL(/\/auth\/sign-in\?reason=confirmed/, { timeout: 30_000 });
       assert.match(await text(other.page), /Your email has been confirmed\. Sign in to continue\./);
       const user = (await db.query("select id from auth.users where email = $1", [email])).rows[0];
       assert.equal(Number((await db.query("select count(*) from private.customer_sessions where user_id = $1", [user.id])).rows[0].count), 0, "no shortcut: no customer session");

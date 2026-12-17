@@ -470,4 +470,4 @@ Backup: `customer_second_step_backup.sql` (backup_v10). Rollback: `customer_seco
 Application settings (none set yet): `CUSTOMER_SECOND_STEP=on` (with the database switch), `RESEND_API_KEY` (a separate restricted sending key; needs approval) and `AUTH_EMAIL_FROM`; optional `AUTH_IP_SALT`.
 Operator SQL (project SQL editor): switch on `update private.auth_settings set value = 'true'::jsonb where key = 'customer.second_step_enforced';` and off with `'false'`; staff authenticator age limit `... where key = 'staff.mfa_max_age_hours'` (24 to limit, 0 to remove).
 Official-stack tests for the real Auth service: `supabase/tests/real/real-stack.second-step.test.mjs` (`npm run real:test`; needs Docker, NOT run where this was prepared).
-
+PLAT-0023: `plat0023_backup.sql` (backup_v13) before `20261221120000_delete_choices_unlinked_accounts_handoff.sql`; `plat0023_rollback.sql` restores the two deletion-plan functions from that snapshot and drops everything the migration added. See `docs/project-memory/architecture/PLAT_0023_DELETION_AND_SIGNUP_HANDOFF.md`.

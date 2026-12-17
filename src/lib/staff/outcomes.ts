@@ -5,7 +5,7 @@
  * sentence against the situation that produces it.
  */
 import { formatQar } from "@/lib/platform/money";
-import { StaffOperationError, StaffOutcomeUnknownError, StaffPermissionError, StaffUnavailableError, UNEXPECTED } from "./gateway";
+import { StaffOperationError, StaffOutcomeUnknownError, StaffPermissionError, StaffUnavailableError, StaffVerifyError, UNEXPECTED, VERIFY_AGAIN_MESSAGE } from "./gateway";
 import type { DuplicateOrderEvidence, StaffFormState } from "./form-state";
 import { ageText } from "./format";
 
@@ -13,10 +13,11 @@ export const DENIED = "You do not have permission to do that.";
 
 /** A failure as form state. Business-rule messages are written for staff; anything else is a fixed sentence. */
 export function failureState(error: unknown): StaffFormState {
+  if (error instanceof StaffVerifyError) return { status: "error", message: VERIFY_AGAIN_MESSAGE, verify: true };
   if (error instanceof StaffPermissionError) return { status: "error", message: DENIED };
   if (error instanceof StaffOperationError) return { status: "error", message: error.message, ...(error.retireKey ? { keyRetired: true } : {}) };
   // The connection failed after COMMIT was sent: the message says the result is unknown. The key is KEPT, so sending the same form again is a repeat.
-  if (error instanceof StaffOutcomeUnknownError) return { status: "error", message: error.message };
+  if (error instanceof StaffOutcomeUnknownError) return { status: "error", message: error.message, unknown: true };
   if (error instanceof StaffUnavailableError) return { status: "error", message: error.message };
   return { status: "error", message: UNEXPECTED };
 }

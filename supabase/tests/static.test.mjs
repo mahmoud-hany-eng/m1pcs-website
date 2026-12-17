@@ -98,6 +98,16 @@ describe("migrations are well formed", () => {
       "20261213120000_fix_merge_reversal.sql: public.customer_accounts",
       // PLAT-0019: once an order holds a number the owner was holding, that number's reservation is consumed
       "20261215120000_flexible_order_numbering.sql: private.order_ref_reservations",
+      // PLAT-0023: deleting ONE unlinked website login removes the sign-in bookkeeping that refers to it without a foreign key (nothing else), then the login itself; owner only, audited
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: auth.users",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.auth_attempts",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.auth_reauth",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.claim_attempts",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.customer_factors",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.customer_sessions",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.login_challenges",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.signup_continuations",
+      "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.totp_challenges",
     ]);
   });
 
@@ -348,7 +358,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       const text = read(p);
       if (!/^\s*["']use client["']/.test(text)) continue;
       seen += 1;
-      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|simplify|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|expense-actions|expenses(?=["'])|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|simplify|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|expense-actions|expenses(?=["'])|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|account-actions(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
       assert.doesNotMatch(text, /from\s+["']pg["']/, p);
     }
     assert.ok(seen >= 8);

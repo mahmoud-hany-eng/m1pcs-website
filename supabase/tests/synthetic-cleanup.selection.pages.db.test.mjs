@@ -339,7 +339,8 @@ suite("the Customers and Orders pages with Select and Delete: drawn only where t
       assert.ok(done.details.some((d) => /2 orders/.test(d)));
       assert.ok(done.details.some((d) => /1 customer profile stays/.test(d)), "the profile that stays is said to stay");
       assert.equal(stillThere(), 0);
-      assert.ok((globalThis.__M1_REVALIDATED__ ?? []).includes("/admin/customers") && globalThis.__M1_REVALIDATED__.includes("/admin/orders"), "every list is refreshed");
+      // PLAT-0023: the deletion no longer revalidates a page. Measured: it made the action response carry the whole re-rendered list and the dialog stayed on "Deleting…". The dialog refreshes the list itself.
+      assert.deepEqual(globalThis.__M1_REVALIDATED__ ?? [], [], "the deletion action revalidates nothing; the dialog refreshes the list");
       const again = await post([...base, ["typed_confirmation", pv.confirm_phrase]]);
       assert.equal(again.status, "error", "repeating a finished deletion finds nothing left");
       assert.match(again.message, /no longer exist/);

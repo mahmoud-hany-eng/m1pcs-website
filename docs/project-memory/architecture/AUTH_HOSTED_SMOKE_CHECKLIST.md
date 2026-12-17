@@ -28,3 +28,11 @@ Stop and roll back (`supabase/release/customer_second_step_rollback.sql`, then s
 16. **Duplicate address.** On Create account enter an address that already has an account (any capitals). [Stays on the form; red message with a "sign in" link; no email; no countdown.]
 17. **Never-confirmed address.** Start a sign-up with a test address, do not confirm, then submit the same address again. [Check your email with a countdown; one link works; the password you typed first is the one that signs in.]
 18. **Older account, link opened elsewhere.** Open a confirmation link in a different browser. [A calm sign-in page: "Your email has been confirmed. Sign in to continue."; no flashing or repeated loading.]
+
+## PLAT-0023 additions
+19. **Delete a test customer with no login.** [The dialog says no website login is linked; the outcome appears within a second or two; closing it shows the list without that customer.]
+20. **Delete a test customer with a login.** [Two labelled choices, neither selected. "Keep the login": the login can still sign in and appears under "Website logins without a customer". "Delete customer and website account": the result says the authentication service confirmed it is gone; the same email can sign up again.]
+21. **Verify before deleting.** In a browser trusted for 24 hours (and with the last authenticator check older than the limit) press delete. [The dialog says "Verify your authenticator before deleting" with "Verify now"; after the code the dialog opens again with a fresh preview and nothing is deleted until you confirm.]
+22. **Sign up on a computer, confirm on a phone.** [The computer shows a six-digit code; the phone says the email is confirmed and asks for that code; the computer moves to the authenticator setup by itself; the phone stays signed out.]
+23. **Never delete a real login while testing.** Use disposable addresses only.
+

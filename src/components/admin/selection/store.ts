@@ -146,3 +146,30 @@ export function useSelection(kind: SelectionKind) {
   const toggle = useCallback((id: string) => selectionStore.toggle(kind, id), [kind]);
   return { ...own, count: own.ids.length, has: (id: string) => own.ids.includes(id), toggle };
 }
+
+/**
+ * "Verify your authenticator before deleting": the person leaves for the staff verification page and comes back. What they were about to delete is remembered in THIS tab (session storage, never an
+ * address and never sent anywhere), for a few minutes, so the dialog can open again with a FRESH impact preview. Nothing is deleted by coming back: the person confirms again.
+ */
+const REOPEN_KEY = "m1.reopen.delete.v1";
+const REOPEN_MAX_AGE_MS = 15 * 60_000;
+export function rememberDeletionRequest(request: DeletionRequest): void {
+  try {
+    window.sessionStorage.setItem(REOPEN_KEY, JSON.stringify({ ...request, at: Date.now() }));
+  } catch {
+    /* storage blocked: the person simply opens the dialog again by hand */
+  }
+}
+export function takeRememberedDeletion(kind: SelectionKind): DeletionRequest | null {
+  try {
+    const raw = window.sessionStorage.getItem(REOPEN_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(REOPEN_KEY);
+    const v = JSON.parse(raw) as Partial<DeletionRequest> & { at?: unknown };
+    const ids = (x: unknown): x is string[] => Array.isArray(x) && x.length <= MAX_SELECTION && x.every((e) => typeof e === "string" && /^[0-9a-f-]{36}$/i.test(e));
+    if (v.kind !== kind || typeof v.at !== "number" || Date.now() - v.at > REOPEN_MAX_AGE_MS || !ids(v.customers) || !ids(v.orders) || typeof v.label !== "string") return null;
+    return { kind, customers: v.customers, orders: v.orders, label: v.label.slice(0, 120) };
+  } catch {
+    return null;
+  }
+}

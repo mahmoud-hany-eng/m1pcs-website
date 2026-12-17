@@ -269,6 +269,9 @@ export function createAuth({ secret, accessTtl = 3600, onUserCreated = () => {},
     }
 
     if (route === "POST /auth/v1/resend") {
+      // Test controls (PLAT-0023): what the auth service might answer when it cannot send
+      if (control.resendFault === "unexpected") return fail(400, "unexpected_failure", "something the site does not know about");
+      if (control.resendFault === "cooldown") return fail(429, "over_email_send_rate_limit", "For security purposes, you can only request this after 37 seconds.");
       const email = String(body?.email ?? "").trim().toLowerCase();
       if (!emailAllowed(email)) return fail(429, "over_email_send_rate_limit", "email rate limit exceeded");
       const user = byEmail.has(email) ? users.get(byEmail.get(email)) : null;

@@ -21,6 +21,10 @@ export type StaffFormState =
       values?: Record<string, string>;
       /** True when the request's idempotency key already belongs to a finished or different request: the form must take a new one. */
       keyRetired?: boolean;
+      /** True when the action needs a fresh authenticator check: the screen offers "Verify now" instead of a permission message. */
+      verify?: boolean;
+      /** True when the connection failed after the change was sent: whether it happened is not known. The screen offers to check, never to repeat. */
+      unknown?: boolean;
       /** Recent orders for the same customer with the same items. A warning only: the person may confirm and create the order anyway. */
       duplicates?: DuplicateOrderEvidence[];
     }

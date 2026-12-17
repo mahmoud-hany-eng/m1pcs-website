@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AuthCard } from "@/components/account/AccountShell";
+import { HandoffWatch } from "@/components/account/handoff-watch";
 import { ResendLinkButton } from "@/components/account/signup-forms";
 import { readSignupContext } from "@/lib/accounts/server/signup-context";
 import { maskEmail } from "@/lib/accounts/shared/second-step";
@@ -34,6 +35,7 @@ export default async function CheckEmailPage() {
           </p>
           <p className="text-center font-display text-base font-semibold text-white">Haven&apos;t received your confirmation link?</p>
           <ResendLinkButton secondsLeft={secondsLeft(ctx.sentAt)} />
+          {ctx.code ? <HandoffWatch code={ctx.code} /> : null}
           <p className="text-center text-xs text-text-muted">It can take a minute to arrive. Look in your spam folder too. The link works once.</p>
         </>
       ) : (

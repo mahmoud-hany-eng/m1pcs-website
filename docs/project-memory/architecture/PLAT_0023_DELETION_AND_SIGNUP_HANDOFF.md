@@ -1,0 +1,28 @@
+# PLAT-0023: deletion feedback, website-login choices, authenticator prompt, signup error paths and the two-device signup
+
+Private DEV build. Nothing here is public. Migration `20261221120000_delete_choices_unlinked_accounts_handoff.sql` (additive; backup `supabase/release/plat0023_backup.sql` = `backup_v13`, rollback `plat0023_rollback.sql`).
+
+## 1. The slow "Deleting…" (measured, not guessed)
+Reproduced on a disposable native Supabase stack with a production build of the previous head. The server action answered in ~140 ms and its whole response was complete after ~215 ms, but because the action called `revalidatePath` for the page that holds the dialog, the response also carried the re-rendered customer list (about 296 KB) and the browser's pending state never settled (still "Deleting…" after more than 60 s) although the records were already deleted. PostgreSQL (and the gateway) were not the bottleneck, which matches the 481 ms maximum in the database statistics.
+Fix: the selection-deletion action no longer revalidates anything (every admin page is rendered per request, nothing is cached), the response is ~1.2 KB, and the outcome is on screen ~200 ms after the click. The dialog refreshes the list itself in the background, and, because the router was seen to drop that refresh now and then, closing the dialog checks the page for rows of the deleted records and loads the page again if any is still drawn.
+If an answer does not arrive (10 s) or the connection fails after the change was sent, the dialog asks `POST /admin/deletion-status` (read only; owner only; same origin; counts only) which of the named records still exist and says what is true: deleted (confirmed against the database), not deleted (offers "Close and start over"), partial (all-or-nothing, so "check the audit log"), or could not be checked. The deletion is NEVER sent a second time by the page.
+
+## 2. Customer record vs website login
+A customer with a linked website login first asks what to do with it. Neither choice is pre-selected.
+* "Delete customer record only. Keep the website login." The login stays registered and can still sign in; only its link is removed.
+* "Delete customer and website account. Remove both so the email can register again once account deletion is confirmed." Only a login used by nothing else is deleted; a staff account, the login in use and a login also linked to a customer that stays are kept, and the preview and the result say so.
+Ownership is decided only by `customer_accounts` links, never by a matching email. The choice is part of the preview fingerprint and is recomputed under the table locks at execution time. Business records and the login are removed in ONE transaction, so there is no half-finished state; afterwards the function reads `auth.users` back inside the same transaction and raises (rolling everything back) if the login is still there. The audit entry `records.delete.account_outcome` records what really happened. The login is removed with the database's own cascade (identities, sessions, factors, tokens), the mechanism the original executor always used; the application holds no Auth service-role credential.
+
+## 3. Website logins no customer uses (`/admin/accounts`, owner only)
+Lists logins with no customer link that are not staff (masked addresses; exact-address search). Preview, explicit acknowledgement, the authenticator, and a recheck under a lock at execution time (still eligible, still unlinked, fingerprint unchanged). Audit `account.unlinked_deleted`.
+
+## 4. Authenticator before deleting
+A trusted-browser session opens the dashboard but a deletion needs a fresh authenticator check (unchanged rule, also for the owner). The dialog shows "Verify your authenticator before deleting" and "Verify now" (the existing `/admin/mfa`). The intended dialog is remembered in the tab (session storage, 15 minutes) and opens again with a fresh preview; nothing is resumed. A missing permission keeps its own message.
+
+## 5. Signup error paths
+"Already registered" is shown only for the auth service's explicit `user_already_exists` or the trusted status "confirmed". An unavailable or inconclusive lookup shows "We could not check this email address just now. Please try again in a moment." Resend failures (unexpected, rate limit, outage) are errors: never "Check your email", never "sent", no invented countdown; the service's own pause is the countdown.
+
+## 6. First-time signup and onboarding
+Same browser: Create account, Check your email, the link, then straight to "Set up your authenticator app" (QR, key, code, Verify, "Skip for now"); refreshing leaves one pending factor; Verify or Skip goes to the profile step with no password and no email code.
+Two devices: the computer shows a six-digit approval code and waits. The phone opens the link (the address is confirmed with a cookie-less client; the phone gets no session) and must type the code. The session is sealed to the computer's public key (X25519 + HKDF + AES-GCM; the private key is only in the computer's HttpOnly cookie) and released once, within 10 minutes, after the right code; five wrong codes end the attempt. The computer asks a private, one-word status route and then finishes sign-in by itself. Anything missing, expired or used falls back to the ordinary sign-in. Recovery links and old accounts never take this road.
+Why a new customer sometimes missed onboarding: the continuation is bound to the browser that signed up, so a link opened in another browser (a mail app's own browser, a phone) was treated as an ordinary confirmation and sent to the sign-in page.

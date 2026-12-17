@@ -192,9 +192,37 @@ export interface CleanupPreview {
   confirm_phrase: string;
   fingerprint: string;
   can_execute: boolean;
+  /** Set by the deletion preview that was asked with a choice about the website login (PLAT-0023). */
+  account_mode?: string;
 }
+/** What the database did to the website login in a deletion with a choice (PLAT-0023): read back from the authentication tables in the same transaction. */
+export interface AccountOutcome {
+  mode: "record_only" | "with_account";
+  accounts_deleted: number;
+  links_removed: number;
+  accounts_kept: number;
+  auth_removal_confirmed: boolean;
+}
+export const ACCOUNT_MODES = ["record_only", "with_account"] as const;
+export type AccountMode = (typeof ACCOUNT_MODES)[number];
+export const isAccountMode = (value: unknown): value is AccountMode => typeof value === "string" && (ACCOUNT_MODES as readonly string[]).includes(value);
+
+/** One true sentence per outcome. "Can register again" is said only when the authentication tables were read back and the login is gone. */
+export function describeAccountOutcome(o: AccountOutcome): string[] {
+  const lines: string[] = [];
+  if (o.mode === "record_only") {
+    lines.push(`The website login was kept: it still exists and can still sign in. ${plural(o.links_removed, "link", "links")} between it and the deleted customer record ${o.links_removed === 1 ? "was" : "were"} removed.`);
+    return lines;
+  }
+  if (o.accounts_deleted > 0 && o.auth_removal_confirmed) lines.push(`${plural(o.accounts_deleted, "website login was", "website logins were")} deleted, and the authentication service was read back to confirm ${o.accounts_deleted === 1 ? "it is" : "they are"} gone. That email address can register again.`);
+  else lines.push("No website login was deleted.");
+  if (o.accounts_kept > 0) lines.push(`${plural(o.accounts_kept, "website login was", "website logins were")} kept because ${o.accounts_kept === 1 ? "it is" : "they are"} protected (a staff account, the account you are signed in with, or linked to another customer record). Only the link to the deleted customer was removed.`);
+  return lines;
+}
+
 export interface CleanupResult {
   ok: true;
+  account_outcome?: AccountOutcome;
   kind: "customer" | "batch" | "selection";
   summary: {
     kind: string;

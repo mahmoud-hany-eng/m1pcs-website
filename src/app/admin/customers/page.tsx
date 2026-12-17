@@ -66,6 +66,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       actions={
         deletable || can("customers.manage") ? (
           <>
+            {can("records.delete") ? <LinkButton href="/admin/accounts">Website logins without a customer</LinkButton> : null}
             {deletable ? <SelectModeButton kind="customers" /> : null}
             {can("customers.manage") ? <LinkButton href="/admin/customers/new" variant="red">New customer</LinkButton> : null}
           </>

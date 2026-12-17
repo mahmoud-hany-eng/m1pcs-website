@@ -737,3 +737,25 @@ export interface OrderCashbackView {
   can_edit: boolean;
   entries: CashbackEntry[];
 }
+
+/** A website login no customer record uses (PLAT-0023). The address is masked: enough to recognise it, not enough to copy it. */
+export interface UnlinkedAccount {
+  user_id: string;
+  email_masked: string | null;
+  created_at: string;
+  last_sign_in_at: string | null;
+  confirmed: boolean;
+}
+export interface UnlinkedPlan {
+  found: boolean;
+  user_id?: string;
+  email_masked?: string | null;
+  created_at?: string;
+  last_sign_in_at?: string | null;
+  confirmed?: boolean;
+  impact?: { sessions: number; identities: number; authenticators: number; customer_sessions: number; sign_in_attempts: number };
+  blockers: string[];
+  confirm_phrase?: string;
+  fingerprint?: string;
+  can_execute: boolean;
+}

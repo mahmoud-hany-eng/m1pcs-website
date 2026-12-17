@@ -154,7 +154,7 @@ describe("the staff trusted browser against the official Supabase stack", { skip
     assert.equal(await gw.gateway.authCall(who(session.access_token), "bind_trusted_browser", [made.browser_id, secret]), true);
     const trustedApi = gw.api.staffApi(staffFrom(session.access_token, "aal1"));
     assert.ok((await trustedApi.permissions()).length > 0);
-    await assert.rejects(trustedApi.setPolicy("orders.deposit", {}, "unconfirmed_default", "test"), (e) => e instanceof gw.gateway.StaffPermissionError && /fresh authenticator check/.test(e.message));
+    await assert.rejects(trustedApi.setPolicy("orders.deposit", {}, "unconfirmed_default", "test"), (e) => e instanceof gw.gateway.StaffVerifyError && /fresh authenticator check/.test(e.message));
     // the strict session is not refused for that reason (the policy value itself is invalid, a different, ordinary refusal)
     await assert.rejects(gw.api.staffApi(staffFrom(s.factor.session.access_token, "aal2")).setPolicy("orders.deposit", {}, "unconfirmed_default", "test"), (e) => !/fresh authenticator check/.test(e.message));
   });

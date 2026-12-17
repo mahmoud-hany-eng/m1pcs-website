@@ -40,6 +40,14 @@ export class StaffPermissionError extends Error {
     this.name = "StaffPermissionError";
   }
 }
+/** The person is staff and holds the permission, but this action needs a fresh authenticator check (private.require_strict_mfa). Distinct from a missing permission: the screen offers "Verify now". */
+export const VERIFY_AGAIN_MESSAGE = "For your security this action needs a fresh authenticator check. Open the staff verification page, enter your code, then try again.";
+export class StaffVerifyError extends StaffPermissionError {
+  constructor() {
+    super(VERIFY_AGAIN_MESSAGE);
+    this.name = "StaffVerifyError";
+  }
+}
 /**
  * A refusal that carries a message written for staff (a business rule, a validation). Safe to show.
  * `retireKey` is true when the request's idempotency key already belongs to a finished or different request, so the form
@@ -213,6 +221,13 @@ const CALLS = {
   // Targeted administrative deletion of customers and orders (records.delete, owner only); independent of the DEV-only cleanup above.
   records_delete_preview: "select admin.records_delete_preview($1::uuid[], $2::uuid[]) as r",
   records_delete: "select admin.records_delete($1::uuid[], $2::uuid[], $3::text, $4::text) as r",
+  // PLAT-0023: the deletion with an explicit choice about the website login, the check of what still exists, and the website logins no customer record uses (owner + the authenticator)
+  records_delete_preview_choice: "select admin.records_delete_preview_choice($1::uuid[], $2::uuid[], $3::text) as r",
+  records_delete_choice: "select admin.records_delete_choice($1::uuid[], $2::uuid[], $3::text, $4::text, $5::text) as r",
+  records_exist: "select admin.records_exist($1::uuid[], $2::uuid[]) as r",
+  list_unlinked_accounts: "select admin.list_unlinked_accounts($1::text, $2::integer) as r",
+  unlinked_account_preview: "select admin.unlinked_account_preview($1::uuid) as r",
+  unlinked_account_delete: "select admin.unlinked_account_delete($1::uuid, $2::text, $3::text) as r",
   // Official references (PLAT-0012): the owner gives an order its existing official number; the proposed numbering is read only.
   assign_order_reference: "select admin.assign_order_reference($1::uuid, $2::text) as r",
   proposed_reference_mapping: "select admin.proposed_reference_mapping() as r",
@@ -268,6 +283,13 @@ const CALLS = {
   auth_open_first_enrollment: "select admin.auth_open_first_enrollment() as r",
   auth_enroll_allowed: "select admin.auth_enroll_allowed() as r",
   auth_create_signup_continuation: "select admin.auth_create_signup_continuation($1::uuid, $2::text) as r",
+  // PLAT-0023: the signup handoff between two browsers (gateway only; the secrets are the proof)
+  auth_set_signup_handoff: "select admin.auth_set_signup_handoff($1::uuid, $2::text, $3::text, $4::text) as r",
+  auth_signup_handoff_key: "select admin.auth_signup_handoff_key($1::uuid) as r",
+  auth_stage_signup_handoff: "select admin.auth_stage_signup_handoff($1::uuid, $2::text, $3::text) as r",
+  auth_approve_signup_handoff: "select admin.auth_approve_signup_handoff($1::text, $2::text) as r",
+  auth_signup_handoff_status: "select admin.auth_signup_handoff_status($1::text) as r",
+  auth_take_signup_handoff: "select admin.auth_take_signup_handoff($1::text) as r",
   auth_start_signup_session: "select admin.auth_start_signup_session($1::text) as r",
   auth_onboarding_pending: "select admin.auth_onboarding_pending() as r",
   auth_finish_onboarding: "select admin.auth_finish_onboarding()::text as r",
@@ -297,7 +319,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_signup_status", "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   // Permanent deletion of synthetic test records (DEV only). Not keyed: a repeat finds nothing left and is refused, never done twice.
-  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "assign_order_reference",
+  "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "records_delete_choice", "unlinked_account_delete", "auth_set_signup_handoff", "auth_stage_signup_handoff", "auth_approve_signup_handoff", "auth_take_signup_handoff", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
   "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "create_simple_order_priced_numbered",
@@ -379,7 +401,7 @@ function mapError(error: unknown, name: StaffCallName, stage: Stage): Error {
     switch (e?.code) {
       case "42501":
         // A trusted browser is staff, but this action wants the authenticator again (see private.require_strict_mfa()).
-        if (/verify your authenticator again/.test(message)) return new StaffPermissionError("For your security this action needs a fresh authenticator check. Open the staff verification page, enter your code, then try again.");
+        if (/verify your authenticator again/.test(message)) return new StaffVerifyError();
         return new StaffPermissionError();
       case "M1K01": // the key was used for a different request
       case "M1K02": // the key was used, and the original can no longer be confirmed (expired, reversed, cancelled)
@@ -562,6 +584,36 @@ export async function signupStatus(email: string, ipHash: string | null): Promis
     if (!broken && e?.code === "54000") return { status: "limited" };
     if (!broken && e?.code === "22023") return { status: "invalid" };
     return { status: "unavailable" };
+  } finally {
+    client?.removeListener("error", absorb);
+    client?.release(broken ? true : undefined);
+  }
+}
+
+export type HandoffCallName = "set_signup_handoff" | "signup_handoff_key" | "stage_signup_handoff" | "approve_signup_handoff" | "signup_handoff_status" | "take_signup_handoff";
+
+/**
+ * The signup handoff calls (PLAT-0023): like signupCall there is no signed-in person (the phone has no session at all, the computer has none yet), so no claims of a person are made up. The database
+ * accepts them only on the server's secret connection, and every one needs a secret (or a hash of one) that only the right browser holds. Returns null when the database refuses or is unavailable.
+ */
+export async function handoffCall<T>(name: HandoffCallName, params: readonly unknown[]): Promise<T | null> {
+  let client: PoolClient | null = null;
+  let broken = false;
+  const absorb = () => {};
+  try {
+    client = await getPool().connect();
+    client.on("error", absorb);
+    await client.query("begin");
+    await client.query("set local statement_timeout = '10s'");
+    await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "authenticated" })]);
+    const statement = CALLS[`auth_${name}` as StaffCallName];
+    const result = await client.query(statement, [...params]);
+    await client.query("commit");
+    return ((result.rows[0] as { r?: unknown } | undefined)?.r ?? null) as T | null;
+  } catch (error) {
+    broken = (error as { severity?: string } | null)?.severity !== "ERROR";
+    if (client && !broken) await client.query("rollback").catch(() => undefined);
+    return null;
   } finally {
     client?.removeListener("error", absorb);
     client?.release(broken ? true : undefined);

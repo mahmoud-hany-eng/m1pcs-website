@@ -12,6 +12,7 @@ import type {
 } from "./historical/types";
 import type { StagePayload, DbRow } from "./historical/payload";
 import type { CleanupPreview, CleanupResult, CleanupStatus } from "./synthetic-cleanup";
+import type { UnlinkedAccount, UnlinkedPlan } from "./types";
 import type { CustomerRefunds, OrderRefunds, RefundDetail, RefundFigures, RefundOverview, RefundPreview, RefundRecoveryResult, RefundResult, RefundsPage, RefundSummary } from "./refund-types";
 
 export interface NewOrderItem {
@@ -138,6 +139,14 @@ export function staffApi(staff: VerifiedStaff) {
     proposedReferenceMapping: () => call<unknown>("proposed_reference_mapping", []),
     // Targeted administrative deletion (records.delete): the same preview and result shapes as the selection above.
     recordsPreview: (customerIds: readonly string[], orderIds: readonly string[]) => call<CleanupPreview>("records_delete_preview", [customerIds, orderIds]),
+    recordsPreviewChoice: (customerIds: readonly string[], orderIds: readonly string[], accountMode: string) => call<CleanupPreview>("records_delete_preview_choice", [customerIds, orderIds, accountMode]),
+    recordsDeleteChoice: (customerIds: readonly string[], orderIds: readonly string[], fingerprint: string, confirmation: string, accountMode: string) =>
+      call<CleanupResult>("records_delete_choice", [customerIds, orderIds, fingerprint, confirmation, accountMode]),
+    recordsExist: (customerIds: readonly string[], orderIds: readonly string[]) =>
+      call<{ customers_asked: number; customers_remaining: number; orders_asked: number; orders_remaining: number }>("records_exist", [customerIds, orderIds]),
+    listUnlinkedAccounts: (search: string | null) => call<{ accounts: UnlinkedAccount[]; search_exact: boolean }>("list_unlinked_accounts", [search, 50]),
+    unlinkedAccountPreview: (userId: string) => call<UnlinkedPlan>("unlinked_account_preview", [userId]),
+    unlinkedAccountDelete: (userId: string, fingerprint: string, confirmation: string) => call<{ ok: boolean; auth_removal_confirmed: boolean }>("unlinked_account_delete", [userId, fingerprint, confirmation]),
     recordsDelete: (customerIds: readonly string[], orderIds: readonly string[], fingerprint: string, confirmation: string) =>
       call<CleanupResult>("records_delete", [customerIds, orderIds, fingerprint, confirmation]),
     // The idempotency key is chosen once per intended action and reused by every retry of it: a repeat returns the same order.

@@ -5,7 +5,8 @@ import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { continueUrl } from "@/lib/accounts/shared/post-auth";
 import { safeNextPath } from "@/lib/accounts/shared/redirect";
 import { createSupabaseServerClient } from "@/lib/accounts/server/client";
-import { continueNewSignup } from "@/lib/accounts/server/signup-continue";
+import { continueNewSignup, openSetupAfterSignup } from "@/lib/accounts/server/signup-continue";
+import { shouldHandOff, stageHandoffFromLink } from "@/lib/accounts/server/signup-handoff";
 import { isSecondStepEnforced } from "@/lib/accounts/shared/second-step";
 
 /**
@@ -58,11 +59,23 @@ export async function GET(request: NextRequest) {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return redirect("/auth/error?reason=unavailable");
 
+  // A confirmation link opened in a browser that did NOT start a signup (a phone, a mail app's own browser): the address is confirmed here, the session is sealed for the browser that signed up, and
+  // this browser is asked for that browser's approval code. It never receives the session. Recovery links never take this road.
+  if (tokenHash && isAllowedType(type) && type !== "recovery" && (await shouldHandOff())) {
+    const staged = await stageHandoffFromLink(tokenHash, type);
+    if (staged === "staged") return redirect("/auth/approve");
+    if (staged === "ended") return redirect("/auth/sign-in?reason=confirmed");
+    return redirect("/auth/error?reason=link");
+  }
+
   if (tokenHash && isAllowedType(type)) {
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
     if (!error && type === "recovery") return redirect("/auth/reset-password");
     // A NEW signup confirmed in the browser that signed up goes on to the onboarding choice; anything else signs in the normal way.
-    if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
+    if (!error && (await continueNewSignup(supabase))) {
+      if (await openSetupAfterSignup(supabase)) return redirect("/auth/verify/setup");
+      return redirect("/auth/welcome");
+    }
     if (!error) {
       if (await endLinkOnlySession(supabase)) return redirect("/auth/sign-in?reason=confirmed");
       return redirect(continueUrl(next));
@@ -71,7 +84,10 @@ export async function GET(request: NextRequest) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     // The default (PKCE) recovery link carries no type; it is recognised by the reset page it asks to land on.
     if (!error && searchParams.get("next") === "/auth/reset-password") return redirect("/auth/reset-password");
-    if (!error && (await continueNewSignup(supabase))) return redirect("/auth/welcome");
+    if (!error && (await continueNewSignup(supabase))) {
+      if (await openSetupAfterSignup(supabase)) return redirect("/auth/verify/setup");
+      return redirect("/auth/welcome");
+    }
     if (!error) {
       if (await endLinkOnlySession(supabase)) return redirect("/auth/sign-in?reason=confirmed");
       return redirect(continueUrl(next));

@@ -12,6 +12,9 @@ export interface SignupContext {
   /** Null when the sign-up could not be continued (an address that already has an account gets the same screen, with no secret). */
   secret: string | null;
   sentAt: number;
+  /** The private half of this browser's handoff key and the six-digit approval code it shows (PLAT-0023). Only in this HttpOnly cookie. */
+  key?: string | null;
+  code?: string | null;
 }
 
 const DAY = 24 * 60 * 60;
@@ -19,7 +22,7 @@ const DAY = 24 * 60 * 60;
 export async function writeSignupContext(ctx: SignupContext): Promise<void> {
   const store = await cookies();
   const secure = isSecureRequest(await headers());
-  store.set(SIGNUP_CONTEXT_COOKIE, Buffer.from(JSON.stringify({ e: ctx.email, s: ctx.secret, t: ctx.sentAt }), "utf8").toString("base64url"), {
+  store.set(SIGNUP_CONTEXT_COOKIE, Buffer.from(JSON.stringify({ e: ctx.email, s: ctx.secret, t: ctx.sentAt, ...(ctx.key && ctx.code ? { k: ctx.key, c: ctx.code } : {}) }), "utf8").toString("base64url"), {
     httpOnly: true,
     secure,
     sameSite: "lax",
@@ -30,12 +33,14 @@ export async function writeSignupContext(ctx: SignupContext): Promise<void> {
 
 export async function readSignupContext(): Promise<SignupContext | null> {
   const raw = (await cookies()).get(SIGNUP_CONTEXT_COOKIE)?.value;
-  if (!raw || raw.length > 1024) return null;
+  if (!raw || raw.length > 1536) return null;
   try {
-    const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { e?: unknown; s?: unknown; t?: unknown };
+    const v = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { e?: unknown; s?: unknown; t?: unknown; k?: unknown; c?: unknown };
     if (typeof v.e !== "string" || !v.e.includes("@") || v.e.length > 254 || typeof v.t !== "number") return null;
     const secret = typeof v.s === "string" && /^[0-9a-f]{64}$/.test(v.s) ? v.s : null;
-    return { email: v.e, secret, sentAt: v.t };
+    const key = typeof v.k === "string" && /^[A-Za-z0-9_-]{43}$/.test(v.k) ? v.k : null;
+    const code = typeof v.c === "string" && /^[0-9]{6}$/.test(v.c) ? v.c : null;
+    return { email: v.e, secret, sentAt: v.t, ...(secret && key && code ? { key, code } : {}) };
   } catch {
     return null;
   }

@@ -17,7 +17,7 @@ import { authFailureMessage, classifyAuthError, type AuthFailure } from "../shar
 import { CLAIM_FAILED_MESSAGE, normalizeClaimCode } from "../shared/claim-code";
 import { customerAccountsGate } from "../shared/flag";
 import { continueUrl } from "../shared/post-auth";
-import { safeNextPath } from "../shared/redirect";
+import { safeNextPath, signInUrl } from "../shared/redirect";
 import { confirmUrl, resolveSiteOrigin } from "../shared/site-url";
 import { parseEmailOnly, parseNewPassword, parseProfile, parseSignIn, parseSignUp, STAFF_PASSWORD_MIN_LENGTH } from "../shared/validation";
 import { createSupabaseServerClient, type AppSupabaseClient } from "./client";
@@ -25,16 +25,22 @@ import { requireCustomerContext, requireLinkedCustomer, requireSignedIn } from "
 import { isSecondStepEnforced, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE, CODE_MESSAGES, normalizeCode } from "../shared/second-step";
 import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth, siteOrigin } from "./second-step";
 import { getStaffState } from "@/lib/staff/session";
-import { AuthLimitError, authCall, isGatewayConfigured, signupCall, signupStatus } from "@/lib/staff/gateway";
-import { randomBytes } from "node:crypto";
+import { AuthLimitError, authCall, handoffCall, isGatewayConfigured, signupCall, signupStatus } from "@/lib/staff/gateway";
+import { randomBytes, randomInt } from "node:crypto";
 import { DUPLICATE_EMAIL_MESSAGE, parseCooldownSeconds, pauseSeconds, RESEND_COOLDOWN_SECONDS, secondsLeft, type ResendState } from "../shared/signup";
-import { readSignupContext, writeSignupContext } from "./signup-context";
+import { clearSignupContext, readSignupContext, writeSignupContext } from "./signup-context";
+import { newHandoffKeys, openSession } from "./handoff-crypto";
+import { readApproveToken } from "./signup-handoff";
+import { continueNewSignup, openSetupAfterSignup } from "./signup-continue";
 import { createServerClient } from "@supabase/ssr";
 import { revalidatePath } from "next/cache";
 import { readSupabasePublicConfig } from "@/lib/platform/env";
 import { securityNoticeEmail, type SecurityNotice } from "./email-templates";
 import { aftermathMessage, runAftermath, succeedsWithin, type Aftermath } from "../shared/security-outcome";
 import { EmailDeliveryError, sendSecurityEmail } from "./mailer";
+
+/** The sign-up could not check, reliably, whether this address already has an account. Never presented as "already registered". */
+const LOOKUP_RETRY_MESSAGE = "We could not check this email address just now. Please try again in a moment.";
 
 function assertEnabled(): void {
   if (!customerAccountsGate(process.env).enabled) notFound();
@@ -89,20 +95,36 @@ export async function signUpAction(_previous: FormState, formData: FormData): Pr
     return failureState(["weak_password", "rate_limited", "signups_closed", "unavailable"].includes(failure) ? failure : "unknown");
   }
   if (alreadyThere) {
-    // Two requests at once, or the check was not available: ask again, and only a confirmed account is a duplicate.
-    const again = isGatewayConfigured() ? await signupStatus(email, null) : ({ status: "confirmed" } as const);
+    // The auth service said so in so many words (user_already_exists): that is reliable. The obfuscated answer (no identities) is not: it fits a confirmed AND an unconfirmed account, so "already
+    // registered" is only shown with the trusted status. A lookup that cannot be answered (the gateway is not configured, is unavailable, or says something else) never becomes "already
+    // registered": the person is asked to try again.
+    if (error?.code === "user_already_exists") return duplicate;
+    const again = isGatewayConfigured() ? await signupStatus(email, null) : ({ status: "unavailable" } as const);
+    if (again.status === "confirmed") return duplicate;
     if (again.status === "unconfirmed") return resendForUnconfirmed(supabase, email, redirectTo);
-    return duplicate;
+    if (again.status === "limited") return failureState("rate_limited");
+    return { status: "error", message: LOOKUP_RETRY_MESSAGE };
   }
   // A sign-up that is signed in at once (no confirmation step) goes through the same router as every other sign-in.
   if (data?.session) redirect(continueUrl());
   // Remember the sign-up in this browser (HttpOnly cookie): the address for "send the link again", the moment the email went out, and the secret of the signup continuation (only its hash reaches the database).
   let secret: string | null = null;
+  let key: string | null = null;
+  let code: string | null = null;
   if (data?.user?.id && isSecondStepEnforced(process.env) && isGatewayConfigured()) {
     const candidate = randomBytes(32).toString("hex");
-    if (await signupCall(data.user.id, candidate)) secret = candidate;
+    if (await signupCall(data.user.id, candidate)) {
+      secret = candidate;
+      // The handoff to another device (PLAT-0023): a key pair (the private half stays in this browser's cookie), and a six-digit code this page shows and the other device must type.
+      const keys = newHandoffKeys();
+      const approval = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      if ((await handoffCall<boolean>("set_signup_handoff", [data.user.id, candidate, keys.publicKey, approval])) === true) {
+        key = keys.privateKey;
+        code = approval;
+      }
+    }
   }
-  await writeSignupContext({ email, secret, sentAt: Date.now() });
+  await writeSignupContext({ email, secret, sentAt: Date.now(), key, code });
   redirect("/auth/check-email");
 }
 
@@ -112,13 +134,19 @@ async function resendForUnconfirmed(supabase: AppSupabaseClient, email: string, 
   const { error } = await supabase.auth.resend({ type: "signup", email, options: redirectTo ? { emailRedirectTo: redirectTo } : undefined });
   let sentAt = Date.now();
   if (error) {
+    // Only what the auth service really said: its own pause becomes the real countdown, a rate limit and an outage are said as such, and ANY other failure is an error. Nothing falls through to
+    // "Check your email" unless an email really went out, and no countdown is ever made up.
     const pause = parseCooldownSeconds(error.message);
     if (pause !== null) sentAt = Date.now() - (RESEND_COOLDOWN_SECONDS - pauseSeconds(pause)) * 1000;
-    else if (classifyAuthError(error) === "rate_limited") return failureState("rate_limited");
-    else if (classifyAuthError(error) === "unavailable") return failureState("unavailable");
+    else {
+      const failure = classifyAuthError(error);
+      logFailure("resend", error);
+      return failureState(failure === "rate_limited" || failure === "unavailable" ? failure : "unknown");
+    }
   }
   // The secret of an earlier sign-up from this same browser stays valid (the continuation is never replaced by a repeated attempt).
-  await writeSignupContext({ email, secret: previous && previous.email === email ? previous.secret : null, sentAt });
+  const same = previous && previous.email === email ? previous : null;
+  await writeSignupContext({ email, secret: same?.secret ?? null, sentAt, key: same?.key ?? null, code: same?.code ?? null });
   redirect("/auth/check-email");
 }
 
@@ -166,8 +194,10 @@ export async function resendConfirmationAction(_previous: FormState, formData: F
     options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
   });
   if (error) {
+    // A failure is never reported as "we have sent the link again".
     const failure = classifyAuthError(error);
-    if (failure === "rate_limited" || failure === "unavailable") return failureState(failure);
+    logFailure("resend-confirmation", error);
+    return failureState(failure === "rate_limited" || failure === "unavailable" ? failure : "unknown");
   }
   return { status: "success", message: "If that address is waiting for confirmation, we have sent the link again." };
 }
@@ -196,8 +226,9 @@ export async function resendSignupLinkAction(_previous: ResendState, _formData: 
       return { status: "cooldown", retryAfter: wait };
     }
     const failure = classifyAuthError(error);
-    if (failure === "rate_limited") return { status: "error", message: authFailureMessage("rate_limited") };
-    if (failure === "unavailable") return { status: "error", message: authFailureMessage("unavailable") };
+    logFailure("resend-link", error);
+    // Whatever else went wrong, no email was sent: never "sent", never a made-up countdown, and the moment of the last real email stays as it was.
+    return { status: "error", message: authFailureMessage(failure === "rate_limited" || failure === "unavailable" ? failure : "unknown") };
   }
   await writeSignupContext({ ...ctx, sentAt: Date.now() });
   return { status: "sent", message: "If your address is waiting for confirmation, we have sent the link again.", retryAfter: RESEND_COOLDOWN_SECONDS };
@@ -653,4 +684,49 @@ export async function skipOnboardingAction(): Promise<void> {
   const auth = await readVerifiedAuth(supabase);
   if (auth) await authCall(auth, "finish_onboarding").catch(() => undefined);
   redirect("/auth/continue");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The two-device signup (PLAT-0023). See signup-handoff.ts for the whole story.
+// ---------------------------------------------------------------------------------------------------------------
+export type ApproveState = { status: "idle" } | { status: "error"; message: string; ended?: boolean } | { status: "approved" };
+
+/** The other device (the phone) types the six-digit code the computer shows. Only the holder of this phone's approval cookie can ask, and five wrong codes end the attempt. */
+export async function approveSignupHandoffAction(_previous: ApproveState, formData: FormData): Promise<ApproveState> {
+  assertEnabled();
+  const token = await readApproveToken();
+  const code = String(formData.get("code") ?? "").replace(/\s+/g, "");
+  if (!token) return { status: "error", message: "This approval is no longer available. Sign in on your computer with your email and password.", ended: true };
+  if (!/^[0-9]{6}$/.test(code)) return { status: "error", message: "Enter the six digits shown on your computer." };
+  const result = await handoffCall<string>("approve_signup_handoff", [token, code]);
+  // The approval cookie is left to expire by itself (10 minutes): clearing it here would re-render the page into "nothing to approve" and replace this very answer. Once approved, the database
+  // refuses any second use of it.
+  if (result === "approved") return { status: "approved" };
+  if (result === "wrong") return { status: "error", message: "That code does not match the one on your computer. Check it and try again." };
+  return {
+    status: "error",
+    ended: true,
+    message: result === "locked" ? "Too many wrong codes, so this approval was ended. Your email is confirmed: sign in on your computer with your email and password." : "This approval has expired. Your email is confirmed: sign in on your computer with your email and password.",
+  };
+}
+
+/** The computer, after the approval: takes the sealed session once, opens it with its own private key, signs in and goes straight to the authenticator setup. Anything else ends at the ordinary sign-in. */
+export async function completeSignupHandoffAction(): Promise<void> {
+  assertEnabled();
+  const ctx = await readSignupContext();
+  if (!ctx?.secret || !ctx.key || !isGatewayConfigured() || !isSecondStepEnforced(process.env)) redirect(signInUrl("confirmed"));
+  const sealed = await handoffCall<string>("take_signup_handoff", [ctx.secret]);
+  const payload = typeof sealed === "string" ? openSession(ctx.key, sealed) : null;
+  const secret = ctx.secret;
+  await clearSignupContext();
+  if (!payload) redirect(signInUrl("confirmed"));
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) redirect(signInUrl("confirmed"));
+  const { error } = await supabase.auth.setSession({ access_token: payload.a, refresh_token: payload.r });
+  if (error || !(await continueNewSignup(supabase, secret))) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    redirect(signInUrl("confirmed"));
+  }
+  if (await openSetupAfterSignup(supabase)) redirect("/auth/verify/setup");
+  redirect("/auth/welcome");
 }

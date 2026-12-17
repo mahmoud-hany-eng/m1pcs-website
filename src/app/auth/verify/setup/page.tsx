@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AuthCard } from "@/components/account/AccountShell";
 import { ConfirmPasswordForm, SetupAuthenticator } from "@/components/account/security-forms";
+import { skipOnboardingAction } from "@/lib/accounts/server/actions";
 import { requireSignedIn } from "@/lib/accounts/server/guard";
 import { getAuthStatus, readVerifiedAuth } from "@/lib/accounts/server/second-step";
 import { authCall } from "@/lib/staff/gateway";
@@ -31,9 +31,12 @@ export default async function SetupFromSignInPage() {
   return (
     <AuthCard title="Set up your authenticator" description={allowed ? "Scan the QR code with your authenticator app, then enter the six-digit code it shows." : "For your security this step timed out. Confirm your password to continue."}>
       {allowed ? <SetupAuthenticator finishToAccount autoStart /> : <ConfirmPasswordForm fresh={false} />}
-      <Link href="/auth/continue" className="inline-flex min-h-[2.75rem] items-center text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="skip-setup">
-        Skip for now
-      </Link>
+      {/* "Skip for now" ends the onboarding choice (so "Secure your account" is not offered again) and goes on to the profile step: no password, no email code. */}
+      <form action={skipOnboardingAction}>
+        <button type="submit" className="inline-flex min-h-[2.75rem] items-center text-sm text-text-secondary underline-offset-2 hover:text-white hover:underline" data-testid="skip-setup">
+          Skip for now
+        </button>
+      </form>
     </AuthCard>
   );
 }

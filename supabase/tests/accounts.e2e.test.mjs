@@ -269,18 +269,16 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await context.close();
     });
 
-    it("signing up again with a registered address stays on the form with the inline message (PLAT-0022-B), sends nothing and starts no countdown", async () => {
+    it("signing up again with a registered address, when the account status cannot be checked reliably (no staff gateway here), never says \"already registered\": a safe retry message, nothing sent, no countdown (PLAT-0023)", async () => {
       const before = emu.outbox.length;
       const context = await newContext();
       const page = await context.newPage();
       await submitSignUp(page, carol);
-      const duplicateMessage = "This email is already registered. Please sign in or use a different email address.";
-      await page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 15_000 });
+      await page.getByText("We could not check this email address just now. Please try again in a moment.").waitFor({ timeout: 15_000 });
       assert.match(page.url(), /\/auth\/sign-up$/);
-      assert.equal((await page.locator('[data-testid="duplicate-email"]').innerText()).replace(/\s+/g, " "), duplicateMessage);
-      assert.equal(await page.locator('[data-testid="duplicate-email"] a').getAttribute("href"), "/auth/sign-in");
-      assert.equal(emu.outbox.length, before, "no confirmation is sent for the registered address");
-      assert.doesNotMatch(await text(page), /request another confirmation email/);
+      assert.equal(await page.locator('[data-testid="duplicate-email"]').count(), 0, "not presented as already registered");
+      assert.equal(emu.outbox.length, before, "nothing is sent");
+      assert.doesNotMatch(await text(page), /already registered|request another confirmation email/);
       await signUp(page, uniqueEmail("brand.new"));
       assert.match(page.url(), /\/auth\/check-email$/, "a new address goes on");
       assert.equal(emu.outbox.length, before + 1);
@@ -937,6 +935,38 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await page.waitForURL("**/account**", { timeout: 20_000 });
       assert.notDeepEqual(await sessionCookies(context), [], "signed in after confirming");
       await Promise.all([signUpContext.close(), context.close()]);
+    });
+
+    it("\"Send the link again\": an unexpected failure is an error (never \"sent\", never a made-up countdown); the auth service's own pause is a real countdown (PLAT-0023)", async () => {
+      const email = uniqueEmail("fault");
+      const context = await newContext();
+      const page = await context.newPage();
+      try {
+        await signUp(page, email);
+        const before = emu.outbox.filter((mail) => mail.to === email && mail.type === "signup").length;
+        const [cookie] = (await context.cookies()).filter((c) => c.name === "m1_signup");
+        const remembered = JSON.parse(Buffer.from(cookie.value, "base64url").toString("utf8"));
+        remembered.t -= 120_000;
+        const aged = Buffer.from(JSON.stringify(remembered), "utf8").toString("base64url");
+        await context.addCookies([{ ...cookie, value: aged }]);
+        await page.reload();
+        emu.auth.control.resendFault = "unexpected";
+        await page.locator('[data-testid="resend-link"]').click();
+        await page.getByText("Something went wrong. Please try again.").waitFor({ timeout: 15_000 });
+        assert.doesNotMatch(await text(page), /we have sent the link again/);
+        assert.equal(await page.locator('[data-testid="resend-countdown"]').count(), 0, "no countdown was invented");
+        assert.equal(emu.outbox.filter((mail) => mail.to === email && mail.type === "signup").length, before, "nothing was sent");
+        const [after] = (await context.cookies()).filter((c) => c.name === "m1_signup");
+        assert.equal(JSON.parse(Buffer.from(after.value, "base64url").toString("utf8")).t, remembered.t, "the moment of the last real email is unchanged");
+        emu.auth.control.resendFault = "cooldown";
+        await page.locator('[data-testid="resend-link"]').click();
+        await page.locator('[data-testid="resend-countdown"]').waitFor({ timeout: 15_000 });
+        const shown = await page.locator('[data-testid="resend-countdown"]').innerText();
+        assert.match(shown, /00:(3[0-7])/, `the service's own pause of 37 seconds, as it said it (${shown})`);
+      } finally {
+        emu.auth.control.resendFault = undefined;
+        await context.close();
+      }
     });
 
     it("\"Send the link again\" sends a second confirmation email whose link (from the repository's template) works on another device", async () => {

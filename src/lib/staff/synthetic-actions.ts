@@ -19,7 +19,7 @@ import { revalidatePath } from "next/cache";
 import { requireStaff, type StaffContext } from "./session";
 import { echoValues, type StaffFormState } from "./form-state";
 import { DENIED, failureState } from "./outcomes";
-import { GATE_MESSAGE, RECORDS_DELETE_PERMISSION, SYNTHETIC_CLEANUP_PERMISSION, describeResult, readDeletionForm, readSelectionDeletionForm, syntheticCleanupGate, type CleanupPreview } from "./synthetic-cleanup";
+import { GATE_MESSAGE, RECORDS_DELETE_PERMISSION, SYNTHETIC_CLEANUP_PERMISSION, describeAccountOutcome, describeResult, isAccountMode, readDeletionForm, readSelectionDeletionForm, syntheticCleanupGate, type CleanupPreview } from "./synthetic-cleanup";
 import { cleanSelection, MAX_SELECTION, RESOLVE_PAGE_SIZE } from "./selection";
 import { parseCustomersListQuery } from "./customers-list";
 import { ORDER_STATUS_OPTIONS, parseOrdersListQuery } from "./orders-list";
@@ -73,13 +73,14 @@ export async function deleteImportBatchAction(_previous: StaffFormState, formDat
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // The Customers and Orders pages: select, preview, delete
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-export type SelectionPreviewState = { ok: true; preview: CleanupPreview } | { ok: false; message: string };
+/** `verify` is true when the only thing missing is a fresh authenticator check (not a permission): the screen then offers "Verify now". */
+export type SelectionPreviewState = { ok: true; preview: CleanupPreview } | { ok: false; message: string; verify?: boolean };
 export type ResolveMatchingState = { ok: true; ids: string[]; total: number } | { ok: false; message: string };
 
 const BAD_SELECTION = `The selection was empty or too large. At most ${MAX_SELECTION} customers and ${MAX_SELECTION} orders can be deleted at once.`;
 
 /** The same four checks as `run()`, for the two read-only actions that answer with data instead of a form state. */
-async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: StaffContext) => Promise<T>): Promise<T | { ok: false; message: string }> {
+async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: StaffContext) => Promise<T>): Promise<T | { ok: false; message: string; verify?: boolean }> {
   const ctx = await requireStaff(nextPath);
   if (!ctx.can(RECORDS_DELETE_PERMISSION)) {
     const gate = syntheticCleanupGate(process.env);
@@ -90,16 +91,18 @@ async function guarded<T extends { ok: boolean }>(nextPath: string, work: (ctx: 
     return await work(ctx);
   } catch (error) {
     const failed = failureState(error);
-    return { ok: false, message: failed.status === "error" && failed.message ? failed.message : "Something went wrong. Nothing was changed." };
+    return { ok: false, message: failed.status === "error" && failed.message ? failed.message : "Something went wrong. Nothing was changed.", ...(failed.status === "error" && failed.verify ? { verify: true } : {}) };
   }
 }
 
 /** What deleting these customers and orders would do, exactly. Read only: nothing is changed by asking. */
-export async function previewSelectionAction(customerIds: unknown, orderIds: unknown): Promise<SelectionPreviewState> {
+export async function previewSelectionAction(customerIds: unknown, orderIds: unknown, accountMode?: unknown): Promise<SelectionPreviewState> {
   return guarded("/admin/customers", async ({ api, can }) => {
     const ids = cleanSelection(customerIds, orderIds);
     if (!ids) return { ok: false as const, message: BAD_SELECTION };
-    return { ok: true as const, preview: can(RECORDS_DELETE_PERMISSION) ? await api.recordsPreview(ids.customers, ids.orders) : await api.syntheticSelectionPreview(ids.customers, ids.orders) };
+    if (!can(RECORDS_DELETE_PERMISSION)) return { ok: true as const, preview: await api.syntheticSelectionPreview(ids.customers, ids.orders) };
+    // With a choice about the website login (PLAT-0023) the database recomputes the whole plan for that choice; without one it is the plan as before.
+    return { ok: true as const, preview: isAccountMode(accountMode) ? await api.recordsPreviewChoice(ids.customers, ids.orders, accountMode) : await api.recordsPreview(ids.customers, ids.orders) };
   });
 }
 
@@ -140,15 +143,27 @@ export async function resolveMatchingAction(kind: unknown, filters: unknown): Pr
   });
 }
 
-/** Permanently deletes the selection the person previewed and confirmed. All of it or none of it. */
+/**
+ * Permanently deletes the selection the person previewed and confirmed. All of it or none of it.
+ * This action deliberately does NOT revalidate any page. Measured on the disposable stack (PLAT-0023): the delete itself answers in about 150 ms, but revalidating the page that holds the dialog made the
+ * response carry the whole re-rendered list (about 296 KB), and the browser's pending state never settled, so the dialog stayed on "Deleting…" although the records were already gone. Every admin page is
+ * rendered per request (nothing is cached), so the dialog refreshes the list itself, in the background, after it has shown the outcome.
+ */
 export async function deleteSelectionAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const form = readSelectionDeletionForm(formData);
+  const mode = formData.get("account_mode");
   return run("/admin/customers", formData, async ({ api, can }) => {
     if (!form) return BAD_FORM;
-    const result = can(RECORDS_DELETE_PERMISSION)
-      ? await api.recordsDelete(form.customers, form.orders, form.fingerprint, form.typed)
-      : await api.syntheticSelectionDelete(form.customers, form.orders, form.fingerprint, form.typed, form.acknowledge);
-    refreshEverything();
-    return { status: "success", ...describeResult(result) };
+    if (!can(RECORDS_DELETE_PERMISSION)) {
+      const result = await api.syntheticSelectionDelete(form.customers, form.orders, form.fingerprint, form.typed, form.acknowledge);
+      return { status: "success", ...describeResult(result) };
+    }
+    // A choice that is not one of the two is refused before any database call; no choice at all is the plan as before (a linked website login blocks it).
+    if (mode !== null && mode !== "" && !isAccountMode(mode)) return BAD_FORM;
+    const result = isAccountMode(mode)
+      ? await api.recordsDeleteChoice(form.customers, form.orders, form.fingerprint, form.typed, mode)
+      : await api.recordsDelete(form.customers, form.orders, form.fingerprint, form.typed);
+    const described = describeResult(result);
+    return { status: "success", message: described.message, details: [...described.details, ...(result.account_outcome ? describeAccountOutcome(result.account_outcome) : [])] };
   }, true);
 }

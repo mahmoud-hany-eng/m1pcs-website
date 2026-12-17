@@ -254,13 +254,14 @@ describe("there is no passwordless sign-in: one email-and-password form, and not
 
   it("the account server actions are exactly the known set: a new one (for instance an e-mail-link action) must be added to this list on purpose", () => {
     const names = [...actions.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1]).sort();
-    assert.deepEqual(names, ["cancelSecondStepAction", "claimAction", "confirmAuthenticatorSetupAction", "confirmPasswordAction", "createProfileAction", "removeAuthenticatorAction", "requestPasswordResetAction", "resendConfirmationAction", "resendSignupLinkAction", "sendEmailCodeAction", "signInAction", "signOutAction", "signUpAction", "skipOnboardingAction", "startAuthenticatorSetupAction", "startOnboardingSetupAction", "updatePasswordAction", "updateProfileAction", "verifyAuthenticatorAction", "verifyEmailCodeAction"]);
+    assert.deepEqual(names, ["approveSignupHandoffAction", "cancelSecondStepAction", "claimAction", "completeSignupHandoffAction", "confirmAuthenticatorSetupAction", "confirmPasswordAction", "createProfileAction", "removeAuthenticatorAction", "requestPasswordResetAction", "resendConfirmationAction", "resendSignupLinkAction", "sendEmailCodeAction", "signInAction", "signOutAction", "signUpAction", "skipOnboardingAction", "startAuthenticatorSetupAction", "startOnboardingSetupAction", "updatePasswordAction", "updateProfileAction", "verifyAuthenticatorAction", "verifyEmailCodeAction"]);
     assert.doesNotMatch(actions, /emailLinkAction/);
   });
 
   it("the token-checking calls are only in the confirmation route, which is the one place a link from an email is completed", () => {
     const calls = authCalls().filter((c) => /:(verifyOtp|exchangeCodeForSession)$/.test(c));
-    assert.deepEqual(calls, ["src/app/auth/confirm/route.ts:exchangeCodeForSession", "src/app/auth/confirm/route.ts:verifyOtp"]);
+    // PLAT-0023: the two-device signup verifies the link in signup-handoff.ts, and ONLY when the confirmation route hands it over (a cookie-less client, nothing stored in the browser)
+    assert.deepEqual(calls, ["src/app/auth/confirm/route.ts:exchangeCodeForSession", "src/app/auth/confirm/route.ts:verifyOtp", "src/lib/accounts/server/signup-handoff.ts:verifyOtp"]);
   });
 
   it("the confirmation route accepts exactly the three kinds of email the site still sends (confirmation as email or signup, and recovery); a magic-link token is refused", () => {

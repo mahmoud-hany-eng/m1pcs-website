@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { resolveMatchingAction } from "@/lib/staff/synthetic-actions";
 import { counterText, MAX_SELECTION, type SelectionKind } from "@/lib/staff/selection";
 import { DeleteDialog } from "./delete-dialog";
-import { selectionStore, useSelection, useSelectionState } from "./store";
+import { selectionStore, takeRememberedDeletion, useSelection, useSelectionState } from "./store";
 
 const NOUN: Record<SelectionKind, { one: string; many: string }> = {
   customers: { one: "customer", many: "customers" },
@@ -224,6 +224,11 @@ export function SelectionBar({ kind, pageIds, total, filters }: { kind: Selectio
 /** Renders the confirmation dialog while one is open for this list. One per page. */
 export function DeletionHost({ kind }: { kind: SelectionKind }) {
   const { dialog } = useSelectionState();
+  // Back from the authenticator check: open the dialog the person was in, with a fresh preview (opening it deletes nothing).
+  useEffect(() => {
+    const back = takeRememberedDeletion(kind);
+    if (back) selectionStore.open(back);
+  }, [kind]);
   if (!dialog || dialog.kind !== kind) return null;
   return <DeleteDialog request={dialog} />;
 }
