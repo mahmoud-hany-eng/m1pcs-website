@@ -38,7 +38,7 @@ async function loadComponent() {
   // the component and the files it imports (the nested package timelines, the tabs, the shared parts and the carrier link): each is compiled, and its relative / "@/" imports point at the compiled copies
   const dir = join(tmpdir(), `m1-workflow-ui-${process.pid}`);
   mkdirSync(dir, { recursive: true });
-  const parts = ["WorkflowTimeline", "timeline-parts", "PackageTabs", "PackageTimelines"];
+  const parts = ["WorkflowTimeline", "timeline-parts", "PackageTabs", "package-selection", "PackageTimelines"];
   const reactUrl = JSON.stringify(pathToFileURL(require.resolve("react")).href);
   const compile = (source) => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
   const fix = (code) => code.replace(/from "\.\/([A-Za-z-]+)"/g, 'from "./$1.mjs"').replace(/from "@\/lib\/workflow\/carrier"/g, 'from "./carrier.mjs"').replace(/from "react"/g, `from ${reactUrl}`);

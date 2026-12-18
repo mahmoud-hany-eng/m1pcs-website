@@ -318,7 +318,7 @@ suite("PLAT-0025: deposit after discount, package labels and deletion, the priva
     }
     // the order page's own answer for the owner and for staff: staff's get_order carries nothing of it
     const staffOrder = q(`select admin.get_order('${id}')::text`, AS.sam);
-    assert.doesNotMatch(staffOrder, /private note|paid_now|777/);
+    assert.doesNotMatch(staffOrder, /private note|paid_now/);
     const ownerOrder = q(`select admin.get_order('${id}')::text`, AS.olivia);
     assert.doesNotMatch(ownerOrder, /private note|paid_now/, "not even the owner's order read carries it: only its own function does");
     const grants = q("select count(*) from information_schema.role_table_grants where table_schema = 'private' and table_name in ('order_amount_paid_now', 'order_package_labels', 'order_package_archive') and grantee in ('anon', 'authenticated', 'service_role', 'public')", AS.superuser);

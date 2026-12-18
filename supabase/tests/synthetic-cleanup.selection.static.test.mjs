@@ -51,15 +51,18 @@ describe("the new database functions are DEV-only like the rest", () => {
   it("the registry is the original 36 tables plus the seven REFUND tables (PLAT-0011, with the recoverable product cost) and nothing else; the import tables learned only a partial removal (by orders and by customers)", () => {
     const registry = /create or replace function private\.synthetic_registry\(\)[\s\S]*?\n\$\$;/.exec(install)[0];
     const tables = [...registry.matchAll(/\(\d+, '((?:public|private)\.[a-z_]+)'/g)].map((m) => m[1]);
-    assert.equal(tables.length, 48);
-    assert.equal(new Set(tables).size, 48);
+    assert.equal(tables.length, 51);
+    assert.equal(new Set(tables).size, 51);
     // the seven additions are exactly the refund tables; every other table is one of the original 36
     const REFUND_TABLES = ["public.order_refund_items", "private.refund_loyalty", "private.order_refund_events", "private.order_refund_details", "private.refund_import_provenance", "private.refund_cost_recoveries", "public.order_refunds"];
     for (const t of REFUND_TABLES) assert.ok(tables.includes(t), t);
     // PLAT-0013 added three more (packages, package updates, their authors, PayLater approvals); they are registered so a deletion counts and removes them
     const SIMPLIFY_TABLES = ["public.order_packages", "public.order_package_events", "private.order_package_event_authors", "private.order_paylater", "private.order_cashback"];
     for (const t of SIMPLIFY_TABLES) assert.ok(tables.includes(t), t);
-    assert.equal(tables.filter((t) => !REFUND_TABLES.includes(t) && !SIMPLIFY_TABLES.includes(t)).length, 36);
+    // PLAT-0025 registered three more private tables (Amount paid now, package labels, archived packages)
+    const PLAT25_TABLES = ["private.order_amount_paid_now", "private.order_package_labels", "private.order_package_archive"];
+    for (const t of PLAT25_TABLES) assert.ok(tables.includes(t), t);
+    assert.equal(tables.filter((t) => !REFUND_TABLES.includes(t) && !SIMPLIFY_TABLES.includes(t) && !PLAT25_TABLES.includes(t)).length, 36);
     for (const name of ["historical_orders", "historical_import_attachments", "historical_import_rows", "historical_import_groups", "historical_customers"]) {
       const row = new RegExp(`'private\\.${name}'[^\\n]*(?:\\n[^\\n]*)?`).exec(registry)[0];
       assert.match(row, /batch_id = \$4 or /, `${name}: the whole-import rule is unchanged and still first`);
