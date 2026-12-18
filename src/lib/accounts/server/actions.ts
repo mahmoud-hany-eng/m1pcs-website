@@ -71,7 +71,7 @@ export async function signUpAction(_previous: FormState, formData: FormData): Pr
   if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return failureState("unavailable");
-  const { email, password } = parsed.value;
+  const { email, password, full_name, phone } = parsed.value;
   const redirectTo = await emailLinkTarget();
   const duplicate: FormState = { status: "error", fieldErrors: { email: DUPLICATE_EMAIL_MESSAGE } };
 
@@ -87,7 +87,7 @@ export async function signUpAction(_previous: FormState, formData: FormData): Pr
   // 2. An address that started registration but never confirmed: the link is sent again. The password typed now is NOT used (a repeated sign-up must not replace the credentials of an account).
   if (known === "unconfirmed") return resendForUnconfirmed(supabase, email, redirectTo);
 
-  const { data, error } = await supabase.auth.signUp({ email, password, options: redirectTo ? { emailRedirectTo: redirectTo } : undefined });
+  const { data, error } = await supabase.auth.signUp({ email, password, options: { ...(redirectTo ? { emailRedirectTo: redirectTo } : {}), data: { full_name, phone } } });
   const alreadyThere = error?.code === "user_already_exists" || (!error && !data?.session && (data?.user?.identities?.length ?? 1) === 0);
   if (error && !alreadyThere) {
     const failure = classifyAuthError(error);
@@ -307,31 +307,6 @@ export async function signOutAction(): Promise<void> {
 // ---------------------------------------------------------------------------------------------------------------
 // Profile and claiming
 // ---------------------------------------------------------------------------------------------------------------
-
-/** Creates a NEW customer profile for this account. It never attaches the account to an existing customer. */
-export async function createProfileAction(_previous: FormState, formData: FormData): Promise<FormState> {
-  const { user, supabase, customer } = await requireCustomerContext("/account");
-  if (customer) return { status: "success", message: "Your profile is already set up. Taking you to your account…", then: "account" };
-  const parsed = parseProfile(formData);
-  if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
-
-  const { error } = await supabase.rpc("create_my_customer_profile", {
-    p_full_name: parsed.value.full_name,
-    p_phone: parsed.value.phone,
-    // The contact email is the one the auth service verified, never a value typed into the form.
-    p_email: user.email,
-    p_preferred_language: parsed.value.preferred_language,
-  });
-  if (error) {
-    if (error.code === "23505") return { status: "success", message: "Your profile is already set up. Taking you to your account…", then: "account" };
-    logFailure("create profile", error);
-    return failureState("unknown");
-  }
-  // Returned, not redirect()ed: the form follows it with one ordinary navigation. A server-action redirect between
-  // two pages of the same layout sometimes failed to move the browser in Next 15.5 (see the architecture notes), which
-  // left the old form on screen although the profile had been created.
-  return { status: "success", message: "Your profile is ready. Taking you to your account…", then: "welcome" };
-}
 
 export async function updateProfileAction(_previous: FormState, formData: FormData): Promise<FormState> {
   const { supabase, customer } = await requireLinkedCustomer("/account/profile");

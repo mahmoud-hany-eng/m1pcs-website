@@ -241,6 +241,8 @@ describe("the customer verification journeys, in a real browser, against the off
   async function browserSignUp(page, email) {
     await db.query("delete from private.signup_attempts"); // every browser of this suite shares one network address; the limit itself is tested in the database suite
     await page.goto(`${site.base}/auth/sign-up`);
+    await page.fill("#signup-name", "Test Person");
+    await page.fill("#signup-phone", "55550123");
     await page.fill("#signup-email", email);
     await page.fill("#signup-password", PASSWORD);
     await page.click("form:has(#signup-email) button[type=submit]");
@@ -450,6 +452,8 @@ describe("the customer verification journeys, in a real browser, against the off
     try {
       await db.query("delete from private.signup_attempts");
       await page.goto(`${site.base}/auth/sign-up`);
+      await page.fill("#signup-name", "Test Person");
+      await page.fill("#signup-phone", "55550123");
       await page.fill("#signup-email", existing.email.toUpperCase());
       await page.fill("#signup-password", "Another-long-passphrase-9");
       await page.click("form:has(#signup-email) button[type=submit]");
@@ -472,6 +476,8 @@ describe("the customer verification journeys, in a real browser, against the off
       assert.equal(after[0].encrypted_password, before.encrypted_password, "the credentials are untouched");
       assert.equal(new Date(after[0].updated_at).getTime(), new Date(before.updated_at).getTime(), "the account is untouched");
       assert.equal(Number((await db.query("select count(*) from private.signup_continuations where user_id = $1", [before.id])).rows[0].count), 0);
+      await page.fill("#signup-name", "Test Person");
+      await page.fill("#signup-phone", "55550123");
       await page.fill("#signup-email", `x${existing.email}`);
       assert.equal(await page.locator('[data-testid="duplicate-email"]').count(), 0, "changing the address clears the warning");
       assert.equal(await page.locator("#signup-email").getAttribute("aria-invalid"), "false");
@@ -492,6 +498,8 @@ describe("the customer verification journeys, in a real browser, against the off
     try {
       await db.query("delete from private.signup_attempts");
       await page.goto(`${site.base}/auth/sign-up`);
+      await page.fill("#signup-name", "Test Person");
+      await page.fill("#signup-phone", "55550123");
       await page.fill("#signup-email", email.toUpperCase());
       await page.fill("#signup-password", "A-different-long-passphrase-7");
       await page.click("form:has(#signup-email) button[type=submit]");

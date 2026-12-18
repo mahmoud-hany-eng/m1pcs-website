@@ -65,9 +65,9 @@ export interface SignedInCustomer extends SignedIn {
   customers: CustomerRow[];
 }
 
-export async function requireCustomerContext(nextPath: string): Promise<SignedInCustomer> {
+export async function requireCustomerContext(nextPath: string, options: { fresh?: boolean } = {}): Promise<SignedInCustomer> {
   const base = await requireSignedIn(nextPath);
-  const customers = await loadCustomers(base.supabase, base.user.id);
+  const customers = await loadCustomers(base.supabase, base.user.id, options);
   return { ...base, customer: customers[0] ?? null, customers };
 }
 

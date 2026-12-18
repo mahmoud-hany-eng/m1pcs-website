@@ -46,8 +46,33 @@ export function parseEmail(raw: string): string | null {
   return email;
 }
 
-export function parseSignUp(formData: FormData): Parsed<{ email: string; password: string }> {
+/**
+ * A Qatar mobile number typed after the fixed +974 prefix, or pasted with it ("+974 5555 0177", "00974 55550177", "974-5555-0177"). Returns the normalized "+974" and eight digits, or null.
+ * Qatar numbers have eight digits and a mobile starts with 3, 5, 6 or 7.
+ */
+export function normalizeQatarPhone(raw: string): string | null {
+  let digits = raw.replace(/[\s().-]/g, "");
+  if (/[^0-9+]/.test(digits) || digits.indexOf("+") > 0 || (digits.match(/\+/g)?.length ?? 0) > 1) return null;
+  digits = digits.replace(/^\+/, "");
+  if (digits.startsWith("00974")) digits = digits.slice(5);
+  else if (digits.startsWith("974") && digits.length === 11) digits = digits.slice(3);
+  return /^[3567][0-9]{7}$/.test(digits) ? `+974${digits}` : null;
+}
+export const PHONE_ERROR = "Enter your Qatar mobile number: 8 digits, starting with 3, 5, 6 or 7.";
+
+export interface SignUpInput {
+  full_name: string;
+  phone: string;
+  email: string;
+  password: string;
+}
+
+export function parseSignUp(formData: FormData): Parsed<SignUpInput> {
   const errors: FieldErrors = {};
+  const fullName = text(formData, "full_name").trim().replace(/\s+/g, " ");
+  if (fullName.length < 1 || fullName.length > 120) errors.full_name = "Enter your full name (up to 120 characters).";
+  const phone = normalizeQatarPhone(text(formData, "phone"));
+  if (!phone) errors.phone = PHONE_ERROR;
   const email = parseEmail(text(formData, "email"));
   if (!email) errors.email = "Enter a valid email address.";
   const password = text(formData, "password");
@@ -55,8 +80,8 @@ export function parseSignUp(formData: FormData): Parsed<{ email: string; passwor
   else if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) errors.password = "That password is too long.";
   else if (email && password.toLowerCase() === email) errors.password = "Choose a password that is not your email address.";
   else if (isWeakPassword(password)) errors.password = "That password is too easy to guess. Choose a longer, less common one.";
-  if (Object.keys(errors).length > 0 || !email) return { ok: false, errors };
-  return { ok: true, value: { email, password } };
+  if (Object.keys(errors).length > 0 || !email || !phone) return { ok: false, errors };
+  return { ok: true, value: { full_name: fullName, phone, email, password } };
 }
 
 export function parseSignIn(formData: FormData): Parsed<{ email: string; password: string }> {

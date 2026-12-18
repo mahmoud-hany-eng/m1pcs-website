@@ -9,7 +9,6 @@ import { useActionState, useEffect, useState, type ReactNode } from "react";
 import { AFTER_SUCCESS_PATH, idleState, type FormState } from "@/lib/accounts/shared/form-state";
 import {
   claimAction,
-  createProfileAction,
   requestPasswordResetAction,
   resendConfirmationAction,
   signInAction,
@@ -144,6 +143,15 @@ export function SignUpForm() {
   const [state, action, pending] = useActionState(signUpAction, idleState);
   // Controlled, so the address survives an error: React clears an uncontrolled form after every submit.
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
+  // The fixed +974 is drawn beside the box; the customer types (or pastes) only the local number. A pasted "+974 5555 0177" or "00974…" loses its prefix here, and the server normalizes again.
+  const [phone, setPhone] = useState("");
+  const onPhone = (raw: string) => {
+    let digits = raw.replace(/[^0-9+]/g, "").replace(/^\+/, "");
+    if (digits.startsWith("00974")) digits = digits.slice(5);
+    else if (digits.startsWith("974") && digits.length > 8) digits = digits.slice(3);
+    setPhone(digits.replace(/\D/g, "").slice(0, 8));
+  };
   // The "already registered" warning belongs to the address it was shown for: changing the address clears it (checked on submit only, never while typing).
   const [duplicateFor, setDuplicateFor] = useState<string | null>(null);
   const [seen, setSeen] = useState<FormState>(idleState);
@@ -160,6 +168,19 @@ export function SignUpForm() {
   return (
     <form action={action} className="flex flex-col gap-4" noValidate>
       <Feedback state={state} />
+      <FieldWrapper label="Full name" htmlFor="signup-name" required>
+        <TextInput id="signup-name" name="full_name" value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" maxLength={120} required aria-invalid={Boolean(errorOf(state, "full_name"))} aria-describedby="signup-name-error" />
+        <FieldError id="signup-name-error" message={errorOf(state, "full_name")} />
+      </FieldWrapper>
+      <FieldWrapper label="Mobile / WhatsApp" htmlFor="signup-phone" required>
+        <div className="flex items-stretch gap-2">
+          <span className="inline-flex items-center rounded-glass-sm border border-border bg-white/[0.04] px-3 text-sm font-semibold text-white" data-testid="phone-prefix" aria-label="Qatar country code">
+            +974
+          </span>
+          <TextInput id="signup-phone" name="phone" value={phone} onChange={(e) => onPhone(e.target.value)} onPaste={(e) => { e.preventDefault(); onPhone(e.clipboardData.getData("text")); }} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} required aria-invalid={Boolean(errorOf(state, "phone"))} aria-describedby="signup-phone-error" />
+        </div>
+        <FieldError id="signup-phone-error" message={errorOf(state, "phone")} />
+      </FieldWrapper>
       <FieldWrapper label="Email" htmlFor="signup-email" required>
         <TextInput id="signup-email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} type="email" autoComplete="email" inputMode="email" required aria-invalid={Boolean(otherEmailError) || duplicate} aria-describedby="signup-email-error" />
         {duplicate ? (
@@ -212,7 +233,7 @@ export interface ProfileDefaults {
 }
 
 export function ProfileForm({ mode, defaults }: { mode: "create" | "update"; defaults?: ProfileDefaults }) {
-  const [state, action, pending] = useActionState(mode === "create" ? createProfileAction : updateProfileAction, idleState);
+  const [state, action, pending] = useActionState(updateProfileAction, idleState);
   useFollowRedirect(state);
   return (
     <form action={action} className="flex flex-col gap-4" noValidate>

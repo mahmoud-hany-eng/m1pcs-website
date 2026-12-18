@@ -56,8 +56,12 @@ export async function loadCustomerDisplayName(supabase: AppSupabaseClient, userI
  * when staff issued claim codes for older WhatsApp-managed records (the database allows up to five). Nothing here picks
  * a record from the browser: the links are read with the verified session and row level security.
  */
-export async function loadCustomers(supabase: AppSupabaseClient, userId: string): Promise<CustomerRow[]> {
-  const links = await supabase.from("customer_accounts").select("customer_id, linked_at").eq("user_id", userId).order("linked_at", { ascending: true });
+export async function loadCustomers(supabase: AppSupabaseClient, userId: string, options: { fresh?: boolean } = {}): Promise<CustomerRow[]> {
+  // `fresh`: read again within the same page render, after something was written. Next.js answers an identical GET request of one render from memory, so the second read carries a harmless extra
+  // condition (every link is newer than 1970) and is therefore a different request.
+  let query = supabase.from("customer_accounts").select("customer_id, linked_at").eq("user_id", userId);
+  if (options.fresh) query = query.gte("linked_at", "1970-01-01T00:00:00Z");
+  const links = await query.order("linked_at", { ascending: true });
   if (links.error) fail("customer links", links.error);
   if (!links.data || links.data.length === 0) return [];
   const customers = await supabase.from("customers").select("*").in("id", links.data.map((l) => l.customer_id));

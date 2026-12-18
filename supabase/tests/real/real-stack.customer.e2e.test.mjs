@@ -52,6 +52,8 @@ describe("customers, in a real browser, against the official Supabase local stac
 
   async function browserSignUp(page, email, password = PASSWORD) {
     await page.goto(`${site.base}/auth/sign-up`);
+    await page.fill("#signup-name", "Test Person");
+    await page.fill("#signup-phone", "55550123");
     await page.fill("#signup-email", email);
     await page.fill("#signup-password", password);
     await page.click("form:has(#signup-email) button[type=submit]");
@@ -72,11 +74,12 @@ describe("customers, in a real browser, against the official Supabase local stac
     await page.click("form:has(#signin-email) button[type=submit]");
   }
   async function createProfile(page, name) {
-    await page.waitForURL("**/account", { timeout: 30_000 });
-    await page.fill("#profile-name", name);
-    await page.fill("#profile-phone", "+97455550177");
-    await page.click("form:has(#profile-name) button[type=submit]");
-    await page.waitForURL((url) => url.pathname === "/account" && url.searchParams.get("welcome") === "1", { timeout: 30_000 });
+    // PLAT-0024: there is no set-up screen: the profile typed into Create account is made when the customer first opens the dashboard
+    await page.waitForURL((url) => url.pathname === "/account", { timeout: 30_000 });
+    await page.getByText(/Welcome back,/).first().waitFor({ timeout: 30_000 }).catch(async (e) => {
+      throw new Error(`${e.message.split("\n")[0]} | ${page.url()} | ${(await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 500)} | ${site.log().split("\n").filter((l) => /accounts/.test(l)).slice(-4).join(" ; ").slice(0, 400)}`);
+    });
+    void name;
   }
 
   before(async () => {
@@ -105,7 +108,7 @@ describe("customers, in a real browser, against the official Supabase local stac
 
     await openEmailLink(page, email, { subject: "Confirm your M1" });
     await createProfile(page, "Journey Customer");
-    assert.match(await body(page), /Your profile is ready/);
+    assert.match(await body(page), /Welcome back,/, "the profile typed into Create account is already there");
     await shot(page, "customer-1-dashboard-new-profile");
 
     // The session lives in HttpOnly, SameSite=Lax cookies and cannot be read by script on the page.
@@ -128,18 +131,19 @@ describe("customers, in a real browser, against the official Supabase local stac
     await context.close();
   });
 
-  it("signing up again with a registered address shows exactly what a new sign-up shows", async () => {
+  it("signing up again with a registered address stays on the form with the inline warning (PLAT-0022-B) and gives no session", async () => {
     const { context, page } = await newPage();
     const email = uniqueEmail("dupe");
     await signUpConfirmed({ api, mail, email });
-    await browserSignUp(page, email, "Another-long-passphrase-2");
-    const dupText = await body(page);
-    const other = await newPage();
-    await browserSignUp(other.page, uniqueEmail("fresh"));
-    assert.equal(dupText, await body(other.page), "the two screens must be identical");
+    await page.goto(`${site.base}/auth/sign-up`);
+    await page.fill("#signup-name", "Test Person");
+    await page.fill("#signup-phone", "55550123");
+    await page.fill("#signup-email", email);
+    await page.fill("#signup-password", "Another-long-passphrase-2");
+    await page.click("form:has(#signup-email) button[type=submit]");
+    await page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 20_000 });
     assert.equal((await cookies(context)).length, 0, "no session for a duplicate sign-up");
     await context.close();
-    await other.context.close();
   });
 
   it("sign-in: a wrong password and an unknown address show the same sentence; the right one signs in and returns to the page asked for", async () => {
@@ -231,7 +235,7 @@ describe("customers, in a real browser, against the official Supabase local stac
     await openEmailLink(page, email);
     await createProfile(page, "Claim Customer"); // a profile first: this used to block claiming for ever
 
-    const customerId = (await staffSql("select admin.create_customer('Earlier WhatsApp Record', '+97455550166', null, 'whatsapp', 'en', null) as id")).rows[0].id;
+    const customerId = (await staffSql("select admin.create_customer('Earlier WhatsApp Record', '+97455550123', null, 'whatsapp', 'en', null) as id")).rows[0].id;
     const items = JSON.stringify([{ kind: "component", description: "Example GPU", quantity: 1, unit_price_minor: 400000 }]);
     const orderId = (await staffSql("select admin.create_order($1, $2::jsonb) as id", [customerId, items])).rows[0].id;
     await staffSql("select admin.transition_order($1, 'awaiting_deposit', null)", [orderId]);
@@ -240,7 +244,13 @@ describe("customers, in a real browser, against the official Supabase local stac
     const orderRef = (await db.query("select order_ref from public.orders where id = $1", [orderId])).rows[0].order_ref;
     const code = (await staffSql("select admin.issue_claim_code($1, 24) as code", [customerId])).rows[0].code;
 
-    await page.goto(`${site.base}/account/claim`);
+    // the WhatsApp record has the SAME number the customer typed into Create account: that alone links nothing
+    await page.goto(`${site.base}/account/orders`);
+    assert.doesNotMatch(await body(page), new RegExp(orderRef), "a matching phone number never links order history");
+    // the claim code is one click away on the dashboard
+    await page.goto(`${site.base}/account`);
+    await page.locator('[data-testid="claim-code-link"]').click();
+    await page.waitForURL((u) => u.pathname === "/account/claim", { timeout: 30_000 });
     const claimPage = await body(page);
     assert.match(claimPage, /Link another earlier record/);
     assert.doesNotMatch(claimPage, /already has a customer profile, so a claim code cannot/);
@@ -254,6 +264,12 @@ describe("customers, in a real browser, against the official Supabase local stac
     await page.waitForURL((u) => u.pathname === "/account" && u.searchParams.get("linked") === "1", { timeout: 30_000 });
     const overview = await body(page);
     assert.match(overview, /linked customer records|earlier orders are now linked/i);
+    // no duplicate records and nothing lost: one profile for the account, the claimed record merged into it, its order, payment and tracking now under it
+    const mine = (await db.query("select customer_id from public.customer_accounts where user_id = (select id from auth.users where email = $1)", [email])).rows;
+    assert.equal(mine.length, 1, "one profile for the account");
+    assert.equal((await db.query("select merged_into is not null as m from public.customers where id = $1", [customerId])).rows[0].m, true);
+    assert.equal((await db.query("select customer_id from public.orders where id = $1", [orderId])).rows[0].customer_id, mine[0].customer_id, "the earlier order now belongs to the account's profile");
+    assert.equal(Number((await db.query("select count(*) from public.payments where order_id = $1", [orderId])).rows[0].count), 1, "the payment is still there, once");
     await shot(page, "customer-3-after-claim");
 
     await page.goto(`${site.base}/account/orders`);
@@ -336,7 +352,7 @@ describe("customers, in a real browser, against the official Supabase local stac
 
     const { context, page } = await newPage();
     await page.goto(`${site.base}/auth/sign-in`);
-    await page.click("text=Forgot your password?");
+    await page.click("text=Forgot password?");
     await page.waitForURL("**/auth/forgot-password");
     const started = Date.now() - 1000;
     await page.fill("#forgot-email", user.email);

@@ -359,16 +359,18 @@ describe("the account overview: a staff member with no customer profile is not a
     assert.doesNotMatch(page, /Welcome to M1|claim code|Start a new profile|New to M1/i, "no set-up screen, no profile form, no claim-code offer");
   });
 
-  it("someone who is not staff (or where there is no staff area) keeps the usual set-up and claim-code screen", async () => {
+  it("someone who is not staff (or where there is no staff area) gets their profile made from the sign-up details on the first visit: there is no set-up screen (PLAT-0024)", async () => {
     for (const state of ["not_staff", "disabled"]) {
+      globalThis.__M1_PROFILE_MADE__ = false;
+      globalThis.__M1_PROFILE_CALLS__ = 0;
       const result = await open({ state }).run();
       assert.equal(result.to, null, state);
+      assert.equal(globalThis.__M1_PROFILE_CALLS__, 1, `${state}: the profile is attempted once`);
       const page = text(result.html);
-      assert.match(page, /Welcome to M1/, state);
-      assert.match(page, /I have a claim code/, state);
-      assert.match(result.html, /href="\/account\/claim"/, state);
-      assert.match(page, /New to M1\?/, state);
+      assert.match(page, /We could not finish setting up your account/, state);
+      assert.doesNotMatch(page, /Welcome to M1|Create my profile|Start a new profile|New to M1/i, "no set-up screen, no profile form");
     }
+    delete globalThis.__M1_PROFILE_MADE__;
   });
 
   it("an account that already has a customer profile never asks the staff check at all (it costs nothing and cannot misroute)", async () => {

@@ -1081,11 +1081,13 @@ describe("the public header's account control, in a real browser", { skip, timeo
       await ctx.close();
     });
 
-    it("a new customer account (no linked profile yet) is named with the neutral label, not an invented name, and still goes to their own dashboard", async () => {
+    it("a new customer account is named with the name typed into Create account (its profile is made on the first visit), never with the e-mail address, and goes to their own dashboard (PLAT-0024)", async () => {
       const email = `newcomer.${Date.now().toString(36)}@example.test`;
       const ctx = await context();
       const page = await ctx.newPage();
       await page.goto(`${sites.builtCustomer.base}/auth/sign-up`);
+      await page.fill("#signup-name", "Nora Newcomer");
+      await page.fill("#signup-phone", "55550123");
       await page.fill("#signup-email", email);
       await page.fill("#signup-password", PASSWORD);
       await page.click("form:has(#signup-email) button[type=submit]");
@@ -1100,7 +1102,7 @@ describe("the public header's account control, in a real browser", { skip, timeo
       await confirmed.waitForURL("**/account**", { timeout: 20_000 });
       await confirmed.goto(`${sites.builtCustomer.base}/account`, { waitUntil: "networkidle" });
       await settled(confirmed, "signed_in");
-      assert.equal((await confirmed.locator(IDENTITY_NAME).innerText()).trim(), "My account");
+      assert.equal((await confirmed.locator(IDENTITY_NAME).innerText()).trim(), "Nora Newcomer");
       assert.equal(await confirmed.locator(IDENTITY).getAttribute("href"), "/account");
       assert.doesNotMatch(await confirmed.locator("header").innerText(), new RegExp(email.split("@")[0], "i"), "the e-mail address is never used as a name");
       await ctx.close();

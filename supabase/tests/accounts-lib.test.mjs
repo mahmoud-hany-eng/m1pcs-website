@@ -163,22 +163,32 @@ describe("claim codes", { skip }, () => {
 
 describe("form validation", { skip }, () => {
   test("sign-up needs a valid email and a long enough password", () => {
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "correct horse battery" })).ok, true);
-    const bad = validation.parseSignUp(form({ email: "not-an-email", password: "short" }));
+    assert.equal(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "correct horse battery" })).ok, true);
+    const bad = validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "not-an-email", password: "short" }));
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.email && bad.errors.password);
   });
 
+  test("the Qatar mobile number: typed local digits or any pasted form give the same +974 number; anything else is refused; name and phone are required (PLAT-0024)", () => {
+    for (const typed of ["5555 0123", "55550123", "+974 5555 0123", "+97455550123", "00974 5555-0123", "974 5555 0123", "(5555) 0123"]) assert.equal(validation.normalizeQatarPhone(typed), "+97455550123", typed);
+    for (const bad of ["", "5555012", "555501234", "+974 +974 5555 0123", "+9745555012", "+966 5555 0123", "1555 0123", "4555 0123", "abc", "5555 01 2x", "+97455550123 ext 5"]) assert.equal(validation.normalizeQatarPhone(bad), null, bad);
+    const parsed = validation.parseSignUp(form({ full_name: "  Test   Person ", phone: "+974 5555 0124", email: "a@example.test", password: "correct horse battery" }));
+    assert.deepEqual([parsed.value.full_name, parsed.value.phone], ["Test Person", "+97455550124"]);
+    const missing = validation.parseSignUp(form({ email: "a@example.test", password: "correct horse battery" }));
+    assert.ok(missing.errors.full_name && missing.errors.phone);
+    assert.equal(validation.parseSignUp(form({ full_name: "x".repeat(121), phone: "5555 0123", email: "a@example.test", password: "correct horse battery" })).ok, false);
+  });
+
   test("the email is trimmed and lower-cased", () => {
-    const parsed = validation.parseSignUp(form({ email: "  Alice@Example.TEST ", password: "correct horse battery" }));
+    const parsed = validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "  Alice@Example.TEST ", password: "correct horse battery" }));
     assert.equal(parsed.value.email, "alice@example.test");
   });
 
   test("a password may not be the email address or longer than the service can hash", () => {
-    assert.ok(validation.parseSignUp(form({ email: "someone@example.test", password: "someone@example.test" })).errors.password);
-    assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "x".repeat(73) })).errors.password);
-    assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "é".repeat(37) })).errors.password, "72 bytes, not 72 characters");
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefgh".repeat(9) })).ok, true);
+    assert.ok(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "someone@example.test", password: "someone@example.test" })).errors.password);
+    assert.ok(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "x".repeat(73) })).errors.password);
+    assert.ok(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "é".repeat(37) })).errors.password, "72 bytes, not 72 characters");
+    assert.equal(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "abcdefgh".repeat(9) })).ok, true);
   });
 
   test("the customer password minimum is exactly eight characters (the commonest passwords are still refused): seven is refused, eight is accepted; staff keep twelve", () => {
@@ -189,14 +199,14 @@ describe("form validation", { skip }, () => {
     assert.equal(validation.isWeakPassword("12345678"), true);
     assert.equal(validation.isWeakPassword("aaaaaaaaaaaa"), true);
     assert.equal(validation.isWeakPassword("A-long-synthetic-passphrase-1"), false);
-    assert.ok(validation.parseSignUp(form({ email: "a@example.test", password: "abcdefg" })).errors.password, "seven characters");
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "abcd-efg" })).ok, true, "eight characters");
-    assert.equal(validation.parseSignUp(form({ email: "a@example.test", password: "Tr0ub4dr" })).ok, true, "an eight-character mixed password");
+    assert.ok(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "abcdefg" })).errors.password, "seven characters");
+    assert.equal(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "abcd-efg" })).ok, true, "eight characters");
+    assert.equal(validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "Tr0ub4dr" })).ok, true, "an eight-character mixed password");
     assert.ok(validation.parseNewPassword(form({ password: "abcd-efg", confirm: "abcd-efg" }), validation.STAFF_PASSWORD_MIN_LENGTH).errors.password, "staff: eight is refused");
     assert.equal(validation.parseNewPassword(form({ password: "abcd-efg", confirm: "abcd-efg" })).ok, true, "customers: eight is accepted");
     assert.equal(validation.parseNewPassword(form({ password: "abcdefghijkm-1", confirm: "abcdefghijkm-1" }), validation.STAFF_PASSWORD_MIN_LENGTH).ok, true);
     assert.ok(validation.parseNewPassword(form({ password: "abcdefg", confirm: "abcdefg" })).errors.password, "seven is refused on the reset page too");
-    const long = validation.parseSignUp(form({ email: "a@example.test", password: "é".repeat(37) }));
+    const long = validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "é".repeat(37) }));
     assert.ok(long.errors.password, "the 72-byte maximum is kept");
   });
 
@@ -207,9 +217,9 @@ describe("form validation", { skip }, () => {
   });
 
   test("sign-in does not enforce a password policy, only that one was entered", () => {
-    assert.equal(validation.parseSignIn(form({ email: "a@example.test", password: "x" })).ok, true);
-    assert.ok(validation.parseSignIn(form({ email: "a@example.test", password: "" })).errors.password);
-    assert.ok(validation.parseSignIn(form({ email: "a@example.test", password: "x".repeat(2000) })).errors.password);
+    assert.equal(validation.parseSignIn(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "x" })).ok, true);
+    assert.ok(validation.parseSignIn(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "" })).errors.password);
+    assert.ok(validation.parseSignIn(form({ full_name: "Test Person", phone: "5555 0123", email: "a@example.test", password: "x".repeat(2000) })).errors.password);
   });
 
   test("a profile accepts a database-compatible phone and refuses the rest", () => {
@@ -238,8 +248,8 @@ describe("form validation", { skip }, () => {
   test("an error message never repeats what was typed", () => {
     const secret = "Hunter2-sentinel-value";
     const results = [
-      validation.parseSignUp(form({ email: secret, password: secret })),
-      validation.parseSignIn(form({ email: secret, password: "" })),
+      validation.parseSignUp(form({ full_name: "Test Person", phone: "5555 0123", email: secret, password: secret })),
+      validation.parseSignIn(form({ full_name: "Test Person", phone: "5555 0123", email: secret, password: "" })),
       validation.parseProfile(form({ full_name: "", phone: secret, preferred_language: secret })),
     ];
     for (const result of results) assert.ok(!JSON.stringify(result).includes(secret));

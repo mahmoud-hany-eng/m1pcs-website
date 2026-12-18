@@ -89,7 +89,7 @@ async function run(action, data) {
 async function redirectsSent(headers = {}) {
   const calls = [];
   install({ supabase: fakeSupabase(calls), headers });
-  await run(actions.signUpAction, form({ email: "new.customer@example.test", password: GOOD_PASSWORD }));
+  await run(actions.signUpAction, form({ full_name: "Test Person", phone: "5555 0123", email: "new.customer@example.test", password: GOOD_PASSWORD }));
   await run(actions.resendConfirmationAction, form({ email: "new.customer@example.test" }));
   await run(actions.requestPasswordResetAction, form({ email: "new.customer@example.test" }));
   const of = (name) => calls.find((c) => c.call === name);

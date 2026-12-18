@@ -34,6 +34,7 @@ const FILE_STUBS = new Map([
   ["@/lib/accounts/server/session", join(HERE, "accounts-session-stub.mjs")],
   ["@/lib/accounts/server/data", join(HERE, "accounts-data-stub.mjs")],
   ["@/lib/accounts/server/guard", join(HERE, "accounts-guard-stub.mjs")],
+  ["@/lib/accounts/server/signup-profile", join(HERE, "signup-profile-stub.mjs")],
 ]);
 // Server-action modules: replaced by stubs with the same export names (a form only passes them to React while a page renders).
 const ACTION_MODULES = new Map([

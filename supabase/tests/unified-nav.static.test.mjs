@@ -254,7 +254,7 @@ describe("there is no passwordless sign-in: one email-and-password form, and not
 
   it("the account server actions are exactly the known set: a new one (for instance an e-mail-link action) must be added to this list on purpose", () => {
     const names = [...actions.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1]).sort();
-    assert.deepEqual(names, ["approveSignupHandoffAction", "cancelSecondStepAction", "claimAction", "completeSignupHandoffAction", "confirmAuthenticatorSetupAction", "confirmPasswordAction", "createProfileAction", "removeAuthenticatorAction", "requestPasswordResetAction", "resendConfirmationAction", "resendSignupLinkAction", "sendEmailCodeAction", "signInAction", "signOutAction", "signUpAction", "skipOnboardingAction", "startAuthenticatorSetupAction", "startOnboardingSetupAction", "updatePasswordAction", "updateProfileAction", "verifyAuthenticatorAction", "verifyEmailCodeAction"]);
+    assert.deepEqual(names, ["approveSignupHandoffAction", "cancelSecondStepAction", "claimAction", "completeSignupHandoffAction", "confirmAuthenticatorSetupAction", "confirmPasswordAction", "removeAuthenticatorAction", "requestPasswordResetAction", "resendConfirmationAction", "resendSignupLinkAction", "sendEmailCodeAction", "signInAction", "signOutAction", "signUpAction", "skipOnboardingAction", "startAuthenticatorSetupAction", "startOnboardingSetupAction", "updatePasswordAction", "updateProfileAction", "verifyAuthenticatorAction", "verifyEmailCodeAction"]);
     assert.doesNotMatch(actions, /emailLinkAction/);
   });
 

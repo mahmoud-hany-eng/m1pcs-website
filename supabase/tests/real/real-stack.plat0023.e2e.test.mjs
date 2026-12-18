@@ -395,6 +395,8 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
   async function browserSignUp(page, email) {
     await db.query("delete from private.signup_attempts"); // every browser of this suite shares one network address; the limit itself is tested in the database suite
     await page.goto(`${site.base}/auth/sign-up`);
+    await page.fill("#signup-name", "Test Person");
+    await page.fill("#signup-phone", "55550123");
     await page.fill("#signup-email", email);
     await page.fill("#signup-password", PASSWORD);
     await page.click("form:has(#signup-email) button[type=submit]");
@@ -437,7 +439,7 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
       await page.fill("#setup-code", await freshCode(secret));
       await page.getByRole("button", { name: "Verify", exact: true }).click();
       await page.waitForURL(/\/account/, { timeout: 30_000 });
-      assert.match(await text(page), /Welcome to M1|One quick step to set up your account/);
+      assert.match(await text(page), /Welcome back, Test/);
       assert.equal((await db.query("select onboarding_done_at is not null as d from private.signup_continuations where user_id = $1", [user.id])).rows[0].d, true);
     } finally {
       await context.close();
@@ -453,7 +455,9 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
       await page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
       await page.locator('[data-testid="skip-setup"]').click();
       await page.waitForURL(/\/account/, { timeout: 30_000 });
-      assert.match(await text(page), /Welcome to M1|One quick step to set up your account/);
+      await page.getByText(/Welcome back, Test/).first().waitFor({ timeout: 30_000 }).catch(async (e) => {
+        throw new Error(`${e.message.split("\n")[0]} | url ${page.url()} | ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 900)} | log ${site.log().split("\n").slice(-6).join(" ; ").slice(0, 900)}`);
+      });
       assert.equal(sent.filter((m) => m.to.includes(email)).length, 0);
       const user = await userOf(email);
       assert.equal((await db.query("select onboarding_done_at is not null as d from private.signup_continuations where user_id = $1", [user.id])).rows[0].d, true);
@@ -511,7 +515,7 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
       await computer.page.fill("#setup-code", await freshCode(secret));
       await computer.page.getByRole("button", { name: "Verify", exact: true }).click();
       await computer.page.waitForURL(/\/account/, { timeout: 30_000 });
-      assert.match(await text(computer.page), /Welcome to M1|One quick step to set up your account/);
+      assert.match(await text(computer.page), /Welcome back, Test/);
       // no token or address in the website's own log
       const log = site.log();
       assert.ok(!/eyJ[A-Za-z0-9_-]{20,}/.test(log), "no token in the server log");
@@ -598,6 +602,8 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
       await browserSignUp(owner.page, c);
       await db.query("delete from private.signup_attempts");
       await typist.page.goto(`${site.base}/auth/sign-up`);
+      await typist.page.fill("#signup-name", "Test Person");
+      await typist.page.fill("#signup-phone", "55550123");
       await typist.page.fill("#signup-email", c);
       await typist.page.fill("#signup-password", "Another-long-passphrase-9");
       await typist.page.click("form:has(#signup-email) button[type=submit]");
@@ -633,5 +639,51 @@ describe("PLAT-0023 in a real browser, against the official Supabase local stack
     } finally {
       await context.close();
     }
+  });
+
+  it("a repeated sign-up with a registered address (other name, other number) changes nothing about the existing customer, and two simultaneous profile creations make exactly one profile (PLAT-0024)", async () => {
+    const email = uniqueEmail("keepdetails");
+    const { context, page } = await newPage();
+    try {
+      await browserSignUp(page, email);
+      await page.goto(await linkFor(email));
+      await page.waitForURL(/\/auth\/verify\/setup/, { timeout: 30_000 });
+      await page.locator('[data-testid="skip-setup"]').click();
+      await page.waitForURL(/\/account/, { timeout: 30_000 });
+      await page.getByText(/Welcome back, Test/).first().waitFor({ timeout: 30_000 });
+      const user = await userOf(email);
+      const before = (await db.query("select c.full_name, c.phone, c.email from public.customers c join public.customer_accounts a on a.customer_id = c.id where a.user_id = $1", [user.id])).rows;
+      assert.deepEqual(before.map((r) => [r.full_name, r.phone]), [["Test Person", "+97455550123"]]);
+      // somebody submits the same address again with other details
+      const other = await newPage();
+      try {
+        await db.query("delete from private.signup_attempts");
+        await other.page.goto(`${site.base}/auth/sign-up`);
+        await other.page.fill("#signup-name", "Somebody Else");
+        await other.page.fill("#signup-phone", "66660000");
+        await other.page.fill("#signup-email", email);
+        await other.page.fill("#signup-password", "Another-long-passphrase-9");
+        await other.page.click("form:has(#signup-email) button[type=submit]");
+        await other.page.locator('[data-testid="duplicate-email"]').waitFor({ timeout: 20_000 });
+        assert.equal(await other.page.inputValue("#signup-name"), "Somebody Else", "the typed details stay in the form");
+      } finally {
+        await other.context.close();
+      }
+      const after = (await db.query("select c.full_name, c.phone from public.customers c join public.customer_accounts a on a.customer_id = c.id where a.user_id = $1", [user.id])).rows;
+      assert.deepEqual(after, [{ full_name: "Test Person", phone: "+97455550123" }], "the existing customer's details are untouched");
+      assert.equal((await db.query("select raw_user_meta_data ->> 'full_name' as n from auth.users where id = $1", [user.id])).rows[0].n, "Test Person");
+    } finally {
+      await context.close();
+    }
+    // two simultaneous calls for one account make one profile
+    // (the direct call is made with a plain password session, which the second step refuses while it is enforced, so it is switched off for this part and back on afterwards)
+    await db.query("update private.auth_settings set value = 'false'::jsonb where key = 'customer.second_step_enforced'");
+    const racer = await signUpConfirmed({ api, mail, email: uniqueEmail("racer") });
+    const call = () => api.call("/rest/v1/rpc/create_my_customer_profile", { method: "POST", token: racer.session.access_token, body: { p_full_name: "Racer", p_phone: "+97455550124", p_email: racer.email, p_preferred_language: "en" } });
+    const answers = await Promise.all([call(), call(), call(), call()]);
+    assert.equal(answers.filter((a) => a.status === 200).length, 1, JSON.stringify(answers.map((a) => a.status)));
+    assert.equal(Number((await db.query("select count(*) from public.customer_accounts where user_id = $1", [racer.userId])).rows[0].count), 1);
+    assert.equal(Number((await db.query("select count(*) from public.customers c join public.customer_accounts a on a.customer_id = c.id where a.user_id = $1", [racer.userId])).rows[0].count), 1);
+    await db.query("update private.auth_settings set value = 'true'::jsonb where key = 'customer.second_step_enforced'");
   });
 });

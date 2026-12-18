@@ -61,13 +61,13 @@ describe("customer accounts: browser journeys against the local emulator", { ski
   }
   async function signUp(page, email, password = PASSWORD) {
     await page.goto(`${on.base}/auth/sign-up`);
-    await fillAndSubmit(page, { "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
+    await fillAndSubmit(page, { "#signup-name": "Test Person", "#signup-phone": "5555 0123", "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
     await page.waitForURL("**/auth/check-email", { timeout: 20_000 });
   }
   /** Submits the Create account form and does not wait for the next page (a registered address stays on the form). */
   async function submitSignUp(page, email, password = PASSWORD) {
     await page.goto(`${on.base}/auth/sign-up`);
-    await fillAndSubmit(page, { "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
+    await fillAndSubmit(page, { "#signup-name": "Test Person", "#signup-phone": "5555 0123", "#signup-email": email, "#signup-password": password }, "form:has(#signup-email)");
   }
   const lastMail = (email, type = "signup") => [...emu.outbox].reverse().find((mail) => mail.to === email && mail.type === type);
   /** Registers and confirms a new account, in a context of its own (a different "device" from the sign-up). */
@@ -81,6 +81,8 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     const page = await context.newPage();
     await page.goto(mail.tokenHashLink);
     await page.waitForURL("**/account**", { timeout: 20_000 });
+    // the profile is made from the sign-up details on this first visit (a redirect to /account?ready=1): wait until the dashboard is drawn
+    await page.getByText(/Welcome back,/).first().waitFor({ timeout: 20_000 });
     await signUpContext.close();
     return { context, page, email };
   }
@@ -244,7 +246,8 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       const page = await context.newPage();
       await page.goto(lastMail(carol).tokenHashLink);
       await page.waitForURL("**/account", { timeout: 20_000 });
-      assert.match(await text(page), /Welcome to M1/);
+      assert.match(await text(page), /Welcome back, Test/, "the profile typed into Create account is already there: no set-up screen");
+      assert.doesNotMatch(await text(page), /Welcome to M1|Create my profile/);
       const cookies = await sessionCookies(context);
       assert.ok(cookies.length >= 1, "a session cookie was set");
       for (const cookie of cookies) {
@@ -267,6 +270,65 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       assert.match(await text(page), /That link did not work/);
       assert.deepEqual(await sessionCookies(context), []);
       await context.close();
+    });
+
+    it("Create account asks for Full name, Mobile / WhatsApp (fixed +974), Email and Password, in that order; a pasted +974 number is not doubled; a refused form keeps name, number and email; the number is stored normalized (PLAT-0024)", async () => {
+      const context = await newContext({ viewport: { width: 390, height: 844 } });
+      const page = await context.newPage();
+      try {
+        await page.goto(`${on.base}/auth/sign-up`);
+        const order = await page.locator("form:has(#signup-email) input").evaluateAll((els) => els.map((e) => e.name).filter((n) => !n.startsWith("$")));
+        assert.deepEqual(order, ["full_name", "phone", "email", "password"]);
+        assert.equal((await page.locator('[data-testid="phone-prefix"]').innerText()).trim(), "+974");
+        assert.equal(await page.locator("#signup-phone").getAttribute("inputmode"), "tel");
+        assert.equal(await page.locator("#signup-phone").getAttribute("type"), "tel");
+        assert.equal(await page.locator("#language, [name=preferred_language]").count(), 0, "no language picker on sign-up");
+        // a pasted number with the prefix, spaces and the 00 form never doubles +974
+        for (const pasted of ["+974 5555 0123", "00974 5555 0123", "974-5555-0123"]) {
+          await page.locator("#signup-phone").focus();
+          await page.evaluate((value) => {
+            const input = document.querySelector("#signup-phone");
+            const data = new DataTransfer();
+            data.setData("text", value);
+            input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+          }, pasted);
+          assert.equal(await page.inputValue("#signup-phone"), "55550123", pasted);
+        }
+        // a bad number, a weak password: the form says so and keeps what was typed
+        await page.fill("#signup-name", "Layla Test");
+        await page.fill("#signup-phone", "1234");
+        await page.fill("#signup-email", "layla.keep@example.test");
+        await page.fill("#signup-password", "short");
+        await page.click("form:has(#signup-email) button[type=submit]");
+        await page.locator("#signup-phone-error").waitFor({ timeout: 15_000 });
+        assert.match(await page.locator("#signup-phone-error").innerText(), /Qatar mobile number: 8 digits/);
+        assert.deepEqual(
+          [await page.inputValue("#signup-name"), await page.inputValue("#signup-phone"), await page.inputValue("#signup-email")],
+          ["Layla Test", "1234", "layla.keep@example.test"],
+        );
+        // missing name
+        await page.fill("#signup-name", "");
+        await page.click("form:has(#signup-email) button[type=submit]");
+        await page.locator("#signup-name-error").waitFor({ timeout: 15_000 });
+        // valid: the number is stored normalized with the signup attempt, and the profile is made once the customer confirms
+        await page.fill("#signup-name", "Layla Test");
+        await page.fill("#signup-phone", "+974 5555 0124");
+        await page.fill("#signup-password", PASSWORD);
+        await page.click("form:has(#signup-email) button[type=submit]");
+        await page.waitForURL("**/auth/check-email", { timeout: 20_000 });
+        assert.equal(emu.query(`select count(*) from public.customers where email = 'layla.keep@example.test';`), "0", "no customer record before the email is confirmed");
+        const device = await newContext();
+        const confirm = await device.newPage();
+        await confirm.goto(lastMail("layla.keep@example.test").tokenHashLink);
+        await confirm.waitForURL("**/account**", { timeout: 20_000 });
+        assert.match(await text(confirm), /Welcome back, Layla/);
+        assert.equal(emu.query(`select c.phone || '|' || c.full_name || '|' || c.preferred_language from public.customers c where c.email = 'layla.keep@example.test';`), "+97455550124|Layla Test|en");
+        await confirm.reload();
+        assert.equal(emu.query(`select count(*) from public.customers where email = 'layla.keep@example.test';`), "1", "reloading never makes a second profile");
+        await device.close();
+      } finally {
+        await context.close();
+      }
     });
 
     it("signing up again with a registered address, when the account status cannot be checked reliably (no staff gateway here), never says \"already registered\": a safe retry message, nothing sent, no countdown (PLAT-0023)", async () => {
@@ -428,36 +490,21 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await context.close();
     });
 
-    it("a new account has no profile, and must choose between claiming earlier orders and starting new", async () => {
+    it("a new account's profile is made from the Create account details (no set-up screen): the contact email is the verified one, the number is the normalized +974 number, the claim code stays one click away, and the empty states show", async () => {
       const { page } = session;
-      assert.match(await text(page), /Already ordered through WhatsApp\?/);
-      // Choosing "new profile" no longer closes the door: earlier records can still be linked later with a code.
-      assert.match(await text(page), /still link those orders afterwards with a claim code/);
-      assert.doesNotMatch(await text(page), /cannot be linked to an older one later/);
-      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${carol}');`), "0");
-    });
-
-    it("creating a profile takes the contact email from the verified account, not from the form, and shows the empty states", async () => {
-      const { page } = session;
-      await page.fill("#profile-name", "Carol Demo");
-      await page.fill("#profile-phone", "+974 5555 0042");
-      // Forged fields: the server must read the email from the verified account and never from the form.
-      await page.evaluate(() => {
-        const form = document.querySelector("form:has(#profile-name)");
-        for (const [name, value] of [["email", "forged.address@example.test"], ["p_email", "forged.address@example.test"], ["customer_id", "00000000-0000-4000-8000-0000000000c1"]]) {
-          const input = document.createElement("input");
-          input.type = "hidden"; input.name = name; input.value = value;
-          form.appendChild(input);
-        }
-      });
-      await page.click("form:has(#profile-name) button[type=submit]");
-      await waitForQuery(page, "/account", "welcome");
+      assert.doesNotMatch(await text(page), /Welcome to M1|Create my profile|Start a new profile|New to M1/);
+      assert.equal(await page.locator('[data-testid="claim-code-link"]').getAttribute("href"), "/account/claim", "the claim code is offered in the dashboard");
+      assert.equal(await page.getByRole("link", { name: "Link my orders" }).count() > 0, true);
       const overview = await text(page);
-      assert.match(overview, /Welcome back, Carol/);
+      assert.match(overview, /Welcome back, Test/);
       assert.match(overview, /No orders yet/);
       assert.match(overview, /Nothing due/);
-      const row = emu.query(`select c.source || '|' || c.email || '|' || a.linked_via from public.customers c join public.customer_accounts a on a.customer_id = c.id where a.user_id = (select id from auth.users where email = '${carol}');`);
-      assert.equal(row, `website|${carol}|self_signup`);
+      const row = emu.query(`select c.source || '|' || c.email || '|' || c.phone || '|' || c.full_name || '|' || a.linked_via from public.customers c join public.customer_accounts a on a.customer_id = c.id where a.user_id = (select id from auth.users where email = '${carol}');`);
+      assert.equal(row, `website|${carol}|+97455550123|Test Person|self_signup`);
+      // a refresh or a repeated visit never makes a second profile
+      await page.reload();
+      await page.goto(`${on.base}/account`);
+      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${carol}');`), "1");
       for (const [path, expected] of [["/account/orders", /No orders yet/], ["/account/payments", /No payments recorded yet/], ["/account/loyalty", /No points yet/]]) {
         await page.goto(`${on.base}${path}`);
         assert.match(await text(page), expected, path);
@@ -744,7 +791,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       }
       assert.equal(new Set(answers).size, 1, `one message for every failure: ${JSON.stringify(answers)}`);
       assert.doesNotMatch(answers[0], /expired|used|exist|wrong|invalid|attempt|limit|customer/i, "the message names nothing");
-      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "0");
+      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "1", "only the account's own profile: nothing was linked by the wrong codes");
       await context.close();
     });
 
@@ -769,8 +816,11 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await claimAs(page, code.toLowerCase());
       await waitForQuery(page, "/account", "linked");
       assert.match(await text(page), /Your earlier orders are now linked/);
-      assert.match(await text(page), /Welcome back, Wendy/);
-      assert.equal(emu.query(`select linked_via from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "claim_code");
+      // PLAT-0024: the customer already has the profile made at sign-up; the claimed WhatsApp record is merged INTO it (orders, payments, points move over; nothing is duplicated or lost)
+      assert.match(await text(page), /Welcome back, Test/);
+      assert.equal(emu.query(`select string_agg(linked_via, ',') from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "self_signup");
+      assert.equal(emu.query(`select (merged_into is not null)::text from public.customers where id = '${wendy}';`), "true", "the claimed record is merged, not duplicated");
+      assert.equal(emu.query(`select count(*) from public.orders o join public.customer_accounts a on a.customer_id = o.customer_id where a.user_id = (select id from auth.users where email = '${email}');`) !== "0", true, "the earlier orders belong to the customer's profile now");
       assert.equal(emu.query(`select (used_at is not null)::text from private.customer_claim_codes where used_by = (select id from auth.users where email = '${email}');`), "true");
       await page.goto(`${on.base}/account/orders/${refs["Wendy Demo:sourcing"]}`);
       const detail = await text(page);
@@ -787,9 +837,10 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     });
 
     it("a used code, an expired code and a code for a customer who is already linked all fail the same way", async () => {
-      // The previous test linked this customer; a profile already linked to an account can no longer be claimed (PLAT-0017), so start unlinked.
-      emu.exec(`delete from public.customer_accounts where customer_id = '${wendy}';`);
-      const usedCode = emu.issueClaimCode(wendy);
+      // The earlier tests merged Wendy's record into a customer's own profile (a merged record is never claimed again), so this test uses a WhatsApp record of its own.
+      const walkIn = "00000000-0000-4000-8000-0000000000d9";
+      emu.exec(`insert into public.customers (id, full_name, phone, source) values ('${walkIn}', 'Walk In Demo', '+97455550099', 'whatsapp');`);
+      const usedCode = emu.issueClaimCode(walkIn);
       const first = await registerAndConfirm(uniqueEmail("frank"));
       await claimAs(first.page, usedCode);
       await waitForQuery(first.page, "/account", "linked");
@@ -800,22 +851,18 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await second.page.getByText(CLAIM_FAILED).waitFor({ timeout: 15_000 });
       const reuse = (await second.page.locator("[role=alert]").first().innerText()).trim();
 
-      const expired = emu.issueClaimCode(wendy);
+      const expired = emu.issueClaimCode(walkIn);
       emu.exec(`update private.customer_claim_codes set expires_at = now() - interval '1 minute' where used_at is null;`);
       await claimAs(second.page, expired);
       await second.page.getByText(CLAIM_FAILED).waitFor({ timeout: 15_000 });
       assert.equal((await second.page.locator("[role=alert]").first().innerText()).trim(), reuse, "expired looks the same as used");
-      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${second.email}');`), "0");
+      assert.equal(emu.query(`select count(*) from public.customer_accounts where user_id = (select id from auth.users where email = '${second.email}');`), "1", "only the account's own profile");
       await second.context.close();
     });
 
     it("matching a customer's email address or phone number never links an account: only a code does", async () => {
       const { context, page, email } = await registerAndConfirm("wendy@example.test");
-      assert.match(await text(page), /Already ordered through WhatsApp\?/, "no profile, no linking, despite the same email");
-      await page.fill("#profile-name", "Wendy Demo");
-      await page.fill("#profile-phone", "+97455550003");
-      await page.click("form:has(#profile-name) button[type=submit]");
-      await waitForQuery(page, "/account", "welcome");
+      assert.match(await text(page), /Welcome back, Test/, "an account with the same email gets its own new profile");
       assert.match(await text(page), /No orders yet/, "Wendy's orders did not follow the matching email and phone");
       const mine = emu.query(`select customer_id from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`);
       assert.notEqual(mine, wendy, "a new customer was created instead");
@@ -1088,9 +1135,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
         await eve.context.close();
 
         const fresh = await registerAndConfirm(uniqueEmail(`empty-${size}`));
-        await fresh.page.fill("#profile-name", "Sam Newcustomer");
-        await fresh.page.click("form:has(#profile-name) button[type=submit]");
-        await waitForQuery(fresh.page, "/account", "welcome");
+        await fresh.page.getByText(/No orders yet/).first().waitFor({ timeout: 15_000 });
         await shot(fresh.page, "30-overview-empty", size);
         for (const [name, path] of [["31-orders-empty", "/account/orders"], ["32-payments-empty", "/account/payments"], ["33-loyalty-empty", "/account/loyalty"]]) {
           await fresh.page.goto(`${on.base}${path}`);

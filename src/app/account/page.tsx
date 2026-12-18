@@ -2,19 +2,26 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AccountShell } from "@/components/account/AccountShell";
 import { OrderCard } from "@/components/account/dashboard";
-import { ProfileForm } from "@/components/account/forms";
 import { EmptyState, Notice, Panel, StatCard } from "@/components/account/ui";
 import { loadLoyalty, loadOrders, loadStatuses, loadWorkflowStages } from "@/lib/accounts/server/data";
 import { requireCustomerContext } from "@/lib/accounts/server/guard";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
+import { ensureProfileFromSignup } from "@/lib/accounts/server/signup-profile";
 import { buildOverview } from "@/lib/accounts/shared/view-models";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 
 export default async function AccountOverviewPage({ searchParams }: { searchParams: SearchParams }) {
-  const { user, supabase, customer, customers } = await requireCustomerContext("/account");
   const params = await searchParams;
+  let context = await requireCustomerContext("/account");
+  // PLAT-0024: there is no separate set-up screen. A new customer's profile, typed into Create account, is made on this first visit (once: the database refuses a second one) and the dashboard is drawn with it.
+  // Not a redirect: this page streams, and a redirect from inside a streamed page is only a timed refresh.
+  if (!context.customer && (await ensureProfileFromSignup(context.supabase))) {
+    context = await requireCustomerContext("/account", { fresh: true });
+    if (!context.customer) console.error("[accounts] profile made but not readable yet");
+  }
+  const { user, supabase, customer, customers } = context;
 
   // A new account has no customer profile yet. It must choose: link an earlier (WhatsApp) customer record with a code,
   // or start a new profile. Either way, earlier records can still be linked later with a claim code.
@@ -32,29 +39,8 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
       );
     }
     return (
-      <AccountShell active="overview" email={user.email} title="Welcome to M1" description="One quick step to set up your account." minimal>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <Panel title="Already ordered through WhatsApp?">
-            <div className="flex flex-col gap-4 text-sm text-text-secondary">
-              <p>
-                If M1 has handled your orders by WhatsApp, link them to this account with the one-time code we send you. Your earlier orders, payments and
-                loyalty points then appear here.
-              </p>
-              <p className="text-text-muted">We never link by email address or phone number alone, so a code is always needed.</p>
-              <Link href="/account/claim" className="btn-sheen btn-red inline-flex items-center justify-center self-start rounded-full px-6 py-3 text-sm font-semibold">
-                I have a claim code
-              </Link>
-            </div>
-          </Panel>
-          <Panel title="New to M1?">
-            <div className="flex flex-col gap-4">
-              <p className="text-sm text-text-secondary">
-                Start a new profile if you have not ordered with M1 before. If you have ordered through WhatsApp, you can still link those orders afterwards with a claim code.
-              </p>
-              <ProfileForm mode="create" />
-            </div>
-          </Panel>
-        </div>
+      <AccountShell active="overview" email={user.email} title="We could not finish setting up your account" description="Nothing was lost." minimal>
+        <Notice tone="error">We could not create your profile just now. Reload this page in a moment.</Notice>
       </AccountShell>
     );
   }
@@ -71,6 +57,15 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
         </Notice>
       ) : null}
       {first(params.welcome) === "1" ? <Notice tone="success">Your profile is ready. Your orders will appear here as soon as M1 creates one for you.</Notice> : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-glass-sm border border-border px-4 py-3" data-testid="claim-callout">
+        <p className="text-sm text-text-secondary">
+          Ordered through WhatsApp before? Link those orders, payments and rewards with the one-time code M1 gives you. A phone number or email alone never links anything.
+        </p>
+        <Link href="/account/claim" className="btn-sheen btn-glass inline-flex items-center justify-center rounded-full px-5 py-2 text-sm font-semibold" data-testid="claim-code-link">
+          I have a claim code
+        </Link>
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard label="Open orders" value={String(overview.openOrderCount)} hint={`${overview.orderCount} order${overview.orderCount === 1 ? "" : "s"} in total`} />
