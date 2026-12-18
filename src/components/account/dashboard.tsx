@@ -52,7 +52,7 @@ export function OrderCard({ order }: { order: OrderSummaryView }) {
 
 export function MoneySummary({ order }: { order: OrderSummaryView }) {
   // An order with a discount or redeemed points is shown as a STATEMENT: the order value, what was taken off and why it is not a payment,
-  // what is payable, what has been received and what is left. The deposit is a rule about the order value before the discount.
+  // what is payable, what has been received and what is left. The deposit is calculated on the total after the discount.
   if (order.adjusted) {
     return (
       <div className="flex flex-col gap-4" data-testid="order-statement">
@@ -70,7 +70,7 @@ export function MoneySummary({ order }: { order: OrderSummaryView }) {
           ))}
         </dl>
         <p className="text-sm text-text-secondary" data-testid="statement-deposit">
-          Recommended deposit: <span className="font-semibold text-white">{order.depositRequired}</span>. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it. It is a guide: M1 confirms your deposit by hand, and the remaining balance always follows what you have actually paid.
+          Recommended deposit: <span className="font-semibold text-white">{order.depositRequired}</span>. The original order total sets the rate, and the deposit is calculated on the total after the discount. Loyalty credit does not lower it. It is a guide: M1 confirms your deposit by hand, and the remaining balance always follows what you have actually paid.
         </p>
       </div>
     );

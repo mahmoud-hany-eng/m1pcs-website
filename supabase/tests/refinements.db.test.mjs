@@ -1,7 +1,7 @@
 // PLAT-0014: the owner's four refinements, on a real PostgreSQL with the real migrations and synthetic fixtures (nothing hosted):
 //   A  cashback received: a separate positive credit that nets into the direct cost, the profit, the reports; never a payment, never revenue, never a balance
 //   B  packages: each has its own route data (status, events, location); customers read only their own order's packages
-//   C  the simplified order with the existing pricing: discount (owner only, reason), loyalty points, deposit on the GROSS price, atomic and idempotent
+//   C  the simplified order with the existing pricing: discount (owner only, reason), loyalty points, deposit on the total after discount (rate from the original gross), atomic and idempotent
 //   D  numbering: checked inside transactions that are ROLLED BACK, so no counter moves and no order is created
 // The pricing rules themselves are proved by pricing.db.test.mjs; here the SAME approved scenarios run through the simplified order's own function.
 import assert from "node:assert/strict";
@@ -351,24 +351,24 @@ suite("owner refinements (PLAT-0014): cashback, per-package tracking, discounts 
 
   // =================================================================================================================
   describe("C. the simplified order with the existing pricing (the approved scenarios, through the new statement)", () => {
-    it("the brief's example: gross 4,350.55, discount 100.00, 435 points -> net 4,207.05, deposit 1,087.64 on the GROSS, 3,119.41 of cash after it; points deducted with the order", () => {
+    it("the brief's example: gross 4,350.55, discount 100.00, 435 points -> net 4,207.05, deposit 1,062.64 (25% of the 4,250.55 left after the discount), 3,144.41 of cash after it; points deducted with the order", () => {
       const c = newCustomer(500);
       const q = quote(c, 435055, fixed(10000), 435);
       const id = placeOk(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, packages: 3 });
       const o = orderRow(id);
-      assert.deepEqual([o.total_minor, o.discount_minor, o.loyalty_points_redeemed, o.loyalty_credit_minor, o.net_payable_minor, o.deposit_required_minor, o.amount_paid_minor, o.balance_due_minor], [435055, 10000, 435, 4350, 420705, 108764, 0, 420705]);
-      assert.equal(q.cash_balance_after_deposit_minor, 311941);
+      assert.deepEqual([o.total_minor, o.discount_minor, o.loyalty_points_redeemed, o.loyalty_credit_minor, o.net_payable_minor, o.deposit_required_minor, o.amount_paid_minor, o.balance_due_minor], [435055, 10000, 435, 4350, 420705, 106264, 0, 420705]);
+      assert.equal(q.cash_balance_after_deposit_minor, 314441);
       assert.equal(o.order_type, "whole_pc");
       assert.equal(count(`select count(*) from public.order_packages where order_id = '${id}'`), 3);
       assert.equal(balanceOf(c), 65, "435 points were spent, once, with the order");
       assert.equal(count(`select count(*) from public.payments where order_id = '${id}'`), 0, "points and discount are an order credit, not a payment");
     });
 
-    it("the deposit is on the GROSS price at every tier, whatever the discount or the points (the five-tier schedule is untouched)", () => {
+    it("the original gross picks the rate at every tier and the deposit is calculated on the total after the discount, whatever the points (the five-tier schedule is untouched)", () => {
       for (const gross of [250000, 300000, 300001, 450000, 500001, 900000, 1200000, 1800000]) {
         const c = newCustomer(1000);
         const id = placeOk(OLIVIA, c, gross, { discount: fixed(20000), points: 100 });
-        assert.equal(BigInt(orderRow(id).deposit_required_minor), depositFor(BigInt(gross)), `gross ${gross}`);
+        assert.equal(BigInt(orderRow(id).deposit_required_minor), (BigInt(gross - 20000) * bpsFor(BigInt(gross)) + 5000n) / 10000n, `gross ${gross}`);
         assert.equal(orderRow(id).net_payable_minor, gross - 20000 - 1000);
       }
     });
@@ -412,13 +412,13 @@ suite("owner refinements (PLAT-0014): cashback, per-package tracking, discounts 
     it("a stale figure on the screen is refused before anything is written, and the same form can then be corrected and sent again", () => {
       const c = newCustomer(500);
       const key = newKey("stale");
-      const bad = place(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, key, net: 420000, deposit: 108764 });
+      const bad = place(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, key, net: 420000, deposit: 106264 });
       assert.equal(bad.ok, false);
       assert.equal(count(`select count(*) from public.orders where customer_id = '${c}'`), 0);
       assert.equal(balanceOf(c), 500, "no point was spent");
       const wrongDeposit = place(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, key, net: 420705, deposit: 100000 });
       assert.equal(wrongDeposit.ok, false);
-      const good = place(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, key, net: 420705, deposit: 108764 });
+      const good = place(OLIVIA, c, 435055, { discount: fixed(10000), points: 435, key, net: 420705, deposit: 106264 });
       assert.ok(good.ok, good.err);
       assert.equal(balanceOf(c), 65);
     });
@@ -438,7 +438,7 @@ suite("owner refinements (PLAT-0014): cashback, per-package tracking, discounts 
       assert.equal(count(`select count(*) from public.order_packages where order_id = '${first.id}'`), 2);
       assert.equal(count(`select count(*) from private.order_discounts where order_id = '${first.id}'`), 1);
       // the same key with different points is a different request: refused
-      assert.equal(place(OLIVIA, c, 435055, { discount: fixed(10000), points: 100, key, net: 424705, deposit: 108764 }).ok, false);
+      assert.equal(place(OLIVIA, c, 435055, { discount: fixed(10000), points: 100, key, net: 424705, deposit: 106264 }).ok, false);
       assert.equal(balanceOf(c), 65);
     });
 

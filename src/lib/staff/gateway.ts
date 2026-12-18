@@ -97,6 +97,7 @@ const CALLS = {
   my_permissions: "select coalesce(jsonb_agg(p), '[]'::jsonb) as r from admin.my_permissions() p",
   dashboard_summary: "select admin.dashboard_summary() as r",
   preview_deposit: "select admin.preview_deposit($1::bigint) as r",
+  preview_deposit_after_discount: "select admin.preview_deposit_after_discount($1::bigint, $2::bigint) as r",
   search_customers: "select coalesce(jsonb_agg(row_to_json(t)::jsonb), '[]'::jsonb) as r from admin.search_customers($1::text, $2::integer) t",
   // The Customers page: search, sort (historical first by default), count and page, all in the database (admin.list_customers_page). Total spent only for a person who may read orders.
   list_customers_page: "select admin.list_customers_page($1::text, $2::text, $3::integer, $4::integer) as r",
@@ -261,6 +262,13 @@ const CALLS = {
   order_cashback: "select admin.order_cashback($1::uuid) as r",
   add_order_cashback: "with c as materialized (select admin.add_order_cashback($1::uuid, $2::uuid, $3::text, $4::text, $5::bigint) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
   void_order_cashback: "select admin.void_order_cashback($1::uuid, $2::integer, $3::text) as r",
+  // PLAT-0025: a package's contents label (admin only), deleting a package, and the owner's private "Amount paid now" tracker.
+  order_package_labels: "select admin.order_package_labels($1::uuid) as r",
+  set_package_contents: "select admin.set_package_contents($1::uuid, $2::text) as r",
+  delete_order_package: "select admin.delete_order_package($1::uuid) as r",
+  order_paid_now: "select admin.order_paid_now($1::uuid) as r",
+  add_order_paid_now: "select admin.add_order_paid_now($1::uuid, $2::uuid, $3::text, $4::bigint) as r",
+  void_order_paid_now: "select admin.void_order_paid_now($1::uuid, $2::integer, $3::text) as r",
   // PLAT-0019: the next free official order number (read only, consumes nothing), a check of a number the staff member typed, and the priced simple order with a CHOSEN number.
   // The chosen number travels in a transaction setting that the order insert reads (private.issue_order_ref); `from s` makes sure the setting is made before the order is created.
   next_order_ref_preview: "select admin.next_order_ref_preview() as r",
@@ -322,6 +330,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "synthetic_customer_delete", "synthetic_batch_delete", "synthetic_selection_delete", "records_delete", "records_delete_choice", "unlinked_account_delete", "auth_set_signup_handoff", "auth_stage_signup_handoff", "auth_approve_signup_handoff", "auth_take_signup_handoff", "assign_order_reference",
   "create_simple_order", "add_order_package", "update_order_package", "add_order_cost_simple", "record_paylater",
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
+  "set_package_contents", "delete_order_package", "add_order_paid_now", "void_order_paid_now",
   "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "create_simple_order_priced_numbered",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */

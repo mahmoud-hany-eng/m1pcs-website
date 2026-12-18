@@ -9,7 +9,7 @@
  * side by side over a grid of orders and requires them to agree to the minor unit.
  *
  * The rules (all in integer QAR minor units, 1 QAR = 100):
- *   deposit            taken from the ORIGINAL GROSS total, whatever the discount or the redemption (policy `orders.deposit`)
+ *   deposit            the ORIGINAL GROSS total picks the rate (policy `orders.deposit`); the rate is applied to the total after the discount, whatever the redemption
  *   discount           a fixed amount, or a percentage of the gross rounded to the nearest 0.01 (a half rounds up); never more than the gross
  *   loyalty credit     points x the point value; never more than the balance, never more than what is left after the discount
  *   net payable        gross - discount - credit
@@ -48,9 +48,15 @@ function percentOf(totalMinor: number, bps: number): number {
   return Number((BigInt(totalMinor) * BigInt(bps) + BigInt(5000)) / BigInt(10000));
 }
 
-/** The deposit for an order's GROSS total under the policy, or null when the policy is missing or not configured. Mirrors private.deposit_quote. */
-export function depositQuote(grossMinor: number, policy: DepositPolicy | null | undefined): DepositQuote | null {
+/**
+ * The deposit under the policy. The ORIGINAL gross total picks the tier (and so the percentage); the percentage is applied to the subtotal AFTER the order discount
+ * (`discountMinor`, 0 for none). Mirrors private.deposit_quote(total, discount). A fixed amount is unchanged except that it can never exceed that subtotal.
+ * Null when the policy is missing or not configured.
+ */
+export function depositQuote(grossMinor: number, policy: DepositPolicy | null | undefined, discountMinor = 0): DepositQuote | null {
   if (!policy || !Number.isSafeInteger(grossMinor) || grossMinor < 0) return null;
+  if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > grossMinor) return null;
+  const baseMinor = grossMinor - discountMinor;
   const mode = policy.mode ?? "percent";
   if (mode === "unconfigured") return null;
   const floorMinor = policy.minimum_minor ?? 0;
@@ -60,7 +66,7 @@ export function depositQuote(grossMinor: number, policy: DepositPolicy | null | 
   let tierCount: number | null = null;
   if (mode === "percent") {
     rateBps = policy.percent_bps ?? 0;
-    wanted = percentOf(grossMinor, rateBps);
+    wanted = percentOf(baseMinor, rateBps);
   } else if (mode === "fixed") {
     wanted = policy.fixed_minor ?? 0;
   } else {
@@ -74,10 +80,10 @@ export function depositQuote(grossMinor: number, policy: DepositPolicy | null | 
       wanted = chosen.fixed_minor;
     } else {
       rateBps = chosen.percent_bps ?? 0;
-      wanted = percentOf(grossMinor, rateBps);
+      wanted = percentOf(baseMinor, rateBps);
     }
   }
-  return { amountMinor: Math.min(grossMinor, Math.max(floorMinor, wanted)), rateBps, tier, tierCount };
+  return { amountMinor: Math.min(baseMinor, Math.max(floorMinor, wanted)), rateBps, tier, tierCount };
 }
 
 export type DiscountRequest = { mode: "fixed"; amountMinor: number } | { mode: "percent"; percentBps: number };
@@ -149,11 +155,12 @@ const qar = (minor: number): string => `QAR ${(minor / 100).toLocaleString("en-U
  */
 export function computePricing(input: PricingInput): PricingResult {
   const { grossMinor, discount, pointsToRedeem, pointsBalance, pointValueMinor, depositPolicy } = input;
-  const dq = depositQuote(grossMinor, depositPolicy);
+  const discountMinor = discountAmount(grossMinor, discount);
+  // The deposit is worked out on the subtotal after the discount (the original total still picks the rate). A discount larger than the total is refused below, so it is priced without it here.
+  const dq = depositQuote(grossMinor, depositPolicy, Number.isSafeInteger(discountMinor) && discountMinor >= 0 && discountMinor <= grossMinor ? discountMinor : 0);
   if (!dq) {
     return { ok: false, code: "no_deposit_policy", problem: "The deposit schedule has not been configured by the owner, so this order cannot be priced yet.", figures: null };
   }
-  const discountMinor = discountAmount(grossMinor, discount);
   const afterDiscountMinor = grossMinor - discountMinor;
   const maxPoints = maxRedeemablePoints(Math.max(afterDiscountMinor, 0), pointsBalance, pointValueMinor);
   // Points that keep at least the deposit payable in cash: net = after - points*value >= deposit
@@ -195,7 +202,7 @@ export function computePricing(input: PricingInput): PricingResult {
       ok: false,
       code: "net_below_deposit",
       problem:
-        `The discount and loyalty credit leave ${qar(netPayableMinor)} to pay, which is less than the ${qar(dq.amountMinor)} cash deposit worked out from the original order total (${qar(grossMinor)}). ` +
+        `The discount and loyalty credit leave ${qar(netPayableMinor)} to pay, which is less than the ${qar(dq.amountMinor)} cash deposit worked out from the order total after the discount (${qar(afterDiscountMinor)}). ` +
         "The deposit is not lowered automatically and no payment can be invented, so this order cannot be created like this. The owner has to decide how such an order is treated.",
       figures,
     };
@@ -236,7 +243,7 @@ export interface StatementLine {
  *   Total payable                         what the customer pays in cash or Fawran
  *   Paid so far                           cash or Fawran actually received
  *   Balance due                           still to pay
- * The deposit is a rule about the order value before discount; it is shown separately by the caller (it is not a line of the sum).
+ * The deposit is worked out on the total after the discount (the original total picks the rate); it is shown separately by the caller (it is not a line of the sum).
  */
 export function orderStatement(order: OrderMoney): StatementLine[] {
   const discount = order.discount_minor ?? 0;

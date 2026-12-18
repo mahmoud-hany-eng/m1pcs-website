@@ -39,6 +39,8 @@ export type StaffFormState =
       details?: string[];
       /** The authenticator-app enrolment: a QR image and the factor it belongs to (shown only to the person enrolling). */
       enrol?: { factorId: string; qr: string; setupKey: string };
+      /** The package the page should open after a package was added or deleted. */
+      packageId?: string;
     };
 
 const NEVER_ECHOED = new Set(["code", "typed_confirmation", "password", "confirm"]);

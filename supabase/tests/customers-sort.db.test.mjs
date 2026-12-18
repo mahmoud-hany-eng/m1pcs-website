@@ -166,7 +166,7 @@ suite("the Customers page: sorted, searched and paged by the database", () => {
   };
   // A discounted order with redeemed points through the website's own priced statement (as the owner), then confirmed and given a deposit.
   const pricedOrder = (customer) => {
-    const r = h.viaGateway(h.OLIVIA, "create_order_priced", [customer, JSON.stringify(ONE(200_000)), null, null, newKey("sort-priced"), JSON.stringify({ mode: "fixed", amount_minor: 10_000, reason: "owner discount for the sorting test" }), 100, 189_000, 30_000]);
+    const r = h.viaGateway(h.OLIVIA, "create_order_priced", [customer, JSON.stringify(ONE(200_000)), null, null, newKey("sort-priced"), JSON.stringify({ mode: "fixed", amount_minor: 10_000, reason: "owner discount for the sorting test" }), 100, 189_000, 28_500]);
     assert.equal(r.ok, true, r.err);
     return r.id.trim();
   };

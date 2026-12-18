@@ -478,7 +478,7 @@ suite("the website's own gateway code, over a real connection: accurate messages
       db.commit(`${AS.olivia}select admin.adjust_loyalty('${CUST_C}', 500, 'test points for the action body');`);
       const balance = () => h.count(`select coalesce(sum(points), 0) from public.loyalty_ledger where customer_id = '${CUST_C}'`);
       const start = balance();
-      const priced = (key, { net = "420705", deposit = "108764", discount = true } = {}) => {
+      const priced = (key, { net = "420705", deposit = "106264", discount = true } = {}) => {
         const f = orderForm(key, "Priced action item", { price: "4350.55" });
         f.set("expected_net_minor", net);
         f.set("expected_deposit_minor", deposit);
@@ -501,7 +501,7 @@ suite("the website's own gateway code, over a real connection: accurate messages
       assert.equal(first.status, "success", JSON.stringify(first));
       assert.equal(balance(), start - 435);
       const id = /\/admin\/orders\/([0-9a-f-]{36})/.exec(first.href)[1];
-      assert.equal(h.scalar(`select discount_minor || '|' || loyalty_credit_minor || '|' || net_payable_minor || '|' || deposit_required_minor || '|' || total_minor from public.orders where id = '${id}'`), "10000|4350|420705|108764|435055");
+      assert.equal(h.scalar(`select discount_minor || '|' || loyalty_credit_minor || '|' || net_payable_minor || '|' || deposit_required_minor || '|' || total_minor from public.orders where id = '${id}'`), "10000|4350|420705|106264|435055");
       // the same form again (a double click or a retry): the SAME order, and the points are spent once
       const again = await orderActions.createOrderWork(ownerApi(), priced(key), revalidate);
       assert.equal(again.status, "success");

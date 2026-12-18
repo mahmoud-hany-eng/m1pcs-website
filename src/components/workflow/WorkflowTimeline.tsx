@@ -13,7 +13,7 @@
 import type { ReactNode } from "react";
 import type { StageNode, TrackingNode, WorkflowTimeline as TimelineModel } from "@/lib/workflow/timeline";
 import { Chevron, StageDot, UpdateNode } from "./timeline-parts";
-import { PackageTimelines } from "./PackageTimelines";
+import { PackageTimelines, type PackageStaffExtras } from "./PackageTimelines";
 
 // kept for the pages that imported them from here
 export { Check, Chevron, Pin, StageDot, UpdateNode } from "./timeline-parts";
@@ -29,9 +29,11 @@ export interface WorkflowTimelineProps {
   trackingFooter?: ReactNode;
   /** Staff only: drawn after the last common stage when the order's type has not been chosen yet. */
   branchNote?: ReactNode;
+  /** Staff only: the "+" button after the package tabs and the Delete package action under the selected package. */
+  packageExtras?: PackageStaffExtras;
 }
 
-function TrackingSection({ stage, timeline, formatTime, audience, updateExtras, trackingFooter }: { stage: StageNode; timeline: TimelineModel } & Omit<WorkflowTimelineProps, "timeline" | "branchNote">) {
+function TrackingSection({ stage, timeline, formatTime, audience, updateExtras, trackingFooter, packageExtras }: { stage: StageNode; timeline: TimelineModel } & Omit<WorkflowTimelineProps, "timeline" | "branchNote">) {
   const updates = stage.updates;
   const packages = stage.packages;
   const latest = timeline.latest;
@@ -58,7 +60,7 @@ function TrackingSection({ stage, timeline, formatTime, audience, updateExtras, 
       <div className="border-t border-border p-3.5">
         {packages.length > 0 ? (
           <div className="flex flex-col gap-4">
-            <PackageTimelines packages={packages} formatTime={formatTime} audience={audience} />
+            <PackageTimelines packages={packages} formatTime={formatTime} audience={audience} extras={packageExtras} />
             {own.length > 0 ? (
               <div data-testid="order-level-updates">
                 <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">Earlier updates of the order</p>
@@ -130,7 +132,7 @@ export function WorkflowTimeline(props: WorkflowTimelineProps) {
                   ) : null}
                 </div>
                 {stage.state === "current" && stage.description ? <p className="mt-0.5 text-sm text-text-secondary">{stage.description}</p> : null}
-                {stage.isTrackingStage ? <TrackingSection stage={stage} timeline={timeline} formatTime={formatTime} audience={audience} updateExtras={props.updateExtras} trackingFooter={props.trackingFooter} /> : null}
+                {stage.isTrackingStage ? <TrackingSection stage={stage} timeline={timeline} formatTime={formatTime} audience={audience} updateExtras={props.updateExtras} trackingFooter={props.trackingFooter} packageExtras={props.packageExtras} /> : null}
               </div>
             </li>
           );

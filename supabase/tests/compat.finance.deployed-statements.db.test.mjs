@@ -65,6 +65,8 @@ const NEW_STATEMENTS = [
   "add_order_cashback", "create_simple_order_priced", "order_cashback", "update_order_package_located", "void_order_cashback",
   // the order status wording and the nested live tracking (migration 20261210120000): the audited correction of a shipment update, and the owner's override of the in-transit guard; additive; earlier websites never call them
   "correct_package_update", "transition_order_override", "order_test_mark", "set_test_order", "list_customer_accounts", "unlink_customer_account", "update_order_package_shared", "customer_merge_overview", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "next_order_ref_preview", "check_order_ref", "create_simple_order_priced_numbered", "hist_payments", "record_historical_payments", "list_expenses", "add_expense", "update_expense", "delete_expense", "expense_total", "auth_issue_login_code", "auth_cancel_login_code", "auth_check_totp_allowed", "auth_record_totp_failure", "auth_mark_reauth", "auth_reauth_fresh", "auth_staff_mfa_fresh", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_signup_status", "records_delete_preview_choice", "records_delete_choice", "records_exist", "list_unlinked_accounts", "unlinked_account_preview", "unlinked_account_delete", "auth_set_signup_handoff", "auth_signup_handoff_key", "auth_stage_signup_handoff", "auth_approve_signup_handoff", "auth_signup_handoff_status", "auth_take_signup_handoff", "auth_open_first_enrollment", "auth_enroll_allowed", "auth_create_signup_continuation", "auth_start_signup_session", "auth_onboarding_pending", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_staff_trusted", "auth_forget_browser", "auth_revoke_my_trusted_browsers", "auth_my_trusted_browsers",
+  // PLAT-0025 (migration 20261223120000): package labels and deletion, the private Amount paid now tracker, the deposit preview with a discount; additive; earlier websites never call them
+  "add_order_paid_now", "delete_order_package", "order_package_labels", "order_paid_now", "preview_deposit_after_discount", "set_package_contents", "void_order_paid_now",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);
@@ -102,10 +104,11 @@ function drive(db) {
   call("the pricing context for a customer (owner)", OLIVIA, "order_pricing_context", [ID.custA], { read: "context" });
   call("preview the deposit for QAR 2,000.00", SAM, "preview_deposit", [200000], { read: "preview2000" });
 
-  // 2,000.00 gross, 100.00 off, 100 points (QAR 10.00): net 1,900.00; the deposit is 15% of the ORIGINAL 2,000.00 = 300.00
-  const a = idOf(call("A create priced (discount and points)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", discount, 100, 189000, 30000]));
-  call("A create priced again, same key (a repeat)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", discount, 100, 189000, 30000]);
-  call("A create priced, same key, other points (a conflict)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", discount, 50, 189500, 30000]);
+  // 2,000.00 gross, 100 points (QAR 10.00): net 1,990.00; the deposit is 15% of 2,000.00 = 300.00. (PLAT-0025 works the deposit of a DISCOUNTED order out on the total after the discount, which the
+  // website deployed today does not know, so a discounted order is deliberately not part of this cross-release comparison; the discount rules have their own tests.)
+  const a = idOf(call("A create priced (points)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", null, 100, 199000, 30000]));
+  call("A create priced again, same key (a repeat)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", null, 100, 199000, 30000]);
+  call("A create priced, same key, other points (a conflict)", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0001", null, 50, 199500, 30000]);
   call("A create priced as staff with a discount (owner only)", SAM, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0002", discount, 0, 190000, 30000]);
   call("A create priced with a stale net amount", OLIVIA, "create_order_priced", [ID.custA, items(200000), null, null, "fin-order-A-0003", null, 0, 123, 30000]);
   call("similar orders", SAM, "similar_orders", [ID.custA, items(200000), "fin-similar-0001"]);
@@ -116,7 +119,7 @@ function drive(db) {
   pay("A pay as staff (no payments.record)", SAM, a, 5000, "fin-pay-A-0003");
   for (const to of ["deposit_received", "sourcing", "building", "quality_check", "ready_for_delivery"]) move(`A ${to}`, SAM, a, to);
   move("A delivered with a balance still due", SAM, a, "delivered");
-  pay("A pay the balance 1,590.00 (keyed)", OLIVIA, a, 159000, "fin-pay-A-0004", "balance");
+  pay("A pay the balance 1,690.00 (keyed)", OLIVIA, a, 169000, "fin-pay-A-0004", "balance");
   pay("A pay once it is settled", OLIVIA, a, 100, "fin-pay-A-0005", "balance");
   move("A delivered", SAM, a, "delivered");
   move("A cancelled after delivery (not possible)", OLIVIA, a, "cancelled");
@@ -185,8 +188,8 @@ suite("the website deployed today (Pricing & Rewards), run statement by statemen
     for (const must of ["A create priced as staff with a discount", "A create priced with a stale net amount", "A pay beyond the amount payable", "A create priced, same key, other points", "A cancelled after delivery", "B pay on a cancelled order"]) {
       assert.match(T.find((l) => l.startsWith(must)), /=> ERR/, must);
     }
-    for (const must of ["A create priced (discount and points)", "A delivered", "A pay the balance 1,590.00 (keyed)", "A reverse the balance payment"]) assert.match(T.find((l) => l.startsWith(must)), /=> OK/, must);
-    assert.match(T.find((l) => l.startsWith("STATE orders")), /:10000:1000:30000:/, "the discount and the loyalty credit were recorded, and the deposit comes from the gross");
+    for (const must of ["A create priced (points)", "A delivered", "A pay the balance 1,690.00 (keyed)", "A reverse the balance payment"]) assert.match(T.find((l) => l.startsWith(must)), /=> OK/, must);
+    assert.match(T.find((l) => l.startsWith("STATE orders")), /:0:1000:30000:/, "the loyalty credit was recorded, and the deposit comes from the gross");
   });
 
   it("every step of the live session ends the same way in EVERY state: the same successes, the same refusals, the same words, the same rows", () => {

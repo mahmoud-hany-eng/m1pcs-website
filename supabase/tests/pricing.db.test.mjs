@@ -5,7 +5,7 @@
 // and not the real second factor.
 //
 // What it proves, in the order of the owner's brief:
-//   A  the five deposit tiers, every boundary, the rounding, and that a discount or redeemed points never lower the deposit;
+//   A  the five deposit tiers, every boundary, the rounding, and that the original total picks the rate while the deposit is calculated on the total after discount (redeemed points never change it);
 //   B  discounts: fixed and percentage, owner only, who authorized them and why, nothing silently changes the gross value;
 //   C  loyalty redemption: points are an ORDER CREDIT (not a payment), partial and full, never more than the balance or the price,
 //      atomic with the order, idempotent, safe against two orders spending the same points;
@@ -155,18 +155,67 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       }
     });
 
-    it("the deposit of a new order is worked out from the ORIGINAL GROSS total: a discount never lowers it (4,000 with 500 off -> 1,000; 12,000 with 1,000 off -> 6,000)", () => {
+    it("the original total picks the rate; the deposit of a new order is calculated on the total after discount (4,000 with 500 off -> 25% of 3,500 = 875; 12,000 with 1,000 off -> 50% of 11,000 = 5,500)", () => {
       const c = newCustomer();
       const a = placeOk(OLIVIA, c, ONE(400000), { discount: fixed(50000) });
-      assert.equal(orderRow(a).deposit_required_minor, 100000, "25% of the gross 4,000.00, not of the 3,500.00 left");
+      assert.equal(orderRow(a).deposit_required_minor, 87500, "25% (the rate of the original 4,000.00) of the 3,500.00 left");
       assert.equal(orderRow(a).total_minor, 400000, "the gross value is not reduced");
       assert.equal(orderRow(a).net_payable_minor, 350000);
       const b = placeOk(OLIVIA, c, ONE(1200000), { discount: fixed(100000) });
-      assert.equal(orderRow(b).deposit_required_minor, 600000, "50% of the gross 12,000.00");
+      assert.equal(orderRow(b).deposit_required_minor, 550000, "50% of the 11,000.00 left");
       assert.equal(orderRow(b).net_payable_minor, 1100000);
-      // a discount that would drop the order into a LOWER tier still leaves the tier of the gross: 3,100 gross, 200 off -> 2,900 net, tier 2 (25%)
+      // a discount that drops the subtotal into a LOWER tier still uses the rate of the gross: 3,100 gross, 200 off -> 2,900 left, rate 25% -> 725
       const t = placeOk(OLIVIA, c, ONE(310000), { discount: fixed(20000) });
-      assert.equal(orderRow(t).deposit_required_minor, 77500, "25% of 3,100.00, although the net payable is under 3,000.00");
+      assert.equal(orderRow(t).deposit_required_minor, 72500, "25% of 2,900.00, although the subtotal is under the 3,000.00 threshold");
+    });
+
+    it("the exact example: gross 16,073.00, discount 1,093.00 -> subtotal 14,980.00, 60% picked from 16,073.00, deposit 8,988.00, balance 5,992.00; saved, quoted and confirmed at the same amount", () => {
+      const c = newCustomer();
+      const q = quote(c, 1607300, fixed(109300));
+      assert.deepEqual([q.gross_minor, q.discount_minor, q.net_payable_minor, q.deposit_minor, q.cash_balance_after_deposit_minor], [1607300, 109300, 1498000, 898800, 599200]);
+      const dq = JSON.parse(scalar("select to_jsonb(private.deposit_quote(1607300, 109300))::text"));
+      assert.deepEqual([Number(dq.amount_minor), Number(dq.rate_bps)], [898800, 6000]);
+      const id = placeOk(OLIVIA, c, ONE(1607300), { discount: fixed(109300) });
+      const o = orderRow(id);
+      assert.deepEqual([o.total_minor, o.net_payable_minor, o.deposit_required_minor, o.amount_paid_minor, o.balance_due_minor], [1607300, 1498000, 898800, 0, 1498000]);
+      confirm(id);
+      const done = orderRow(id);
+      assert.equal(done.deposit_required_minor, 898800, "the deposit recorded at confirmation equals the quote");
+      assert.equal(done.amount_paid_minor, 0, "no payment is invented");
+      assert.match(done.deposit_rule, /60\.00% of the order total after the discount/);
+    });
+
+    it("a no-discount order is exactly as before: 16,073.00 -> 60% = 9,643.80, balance 6,429.20", () => {
+      const c = newCustomer();
+      const q = quote(c, 1607300);
+      assert.deepEqual([q.deposit_minor, q.cash_balance_after_deposit_minor], [964380, 642920]);
+      const id = placeOk(OLIVIA, c, ONE(1607300));
+      assert.equal(orderRow(id).deposit_required_minor, 964380);
+      confirm(id);
+      assert.equal(orderRow(id).deposit_required_minor, 964380);
+      assert.match(orderRow(id).deposit_rule, /of the whole order total/, "the rule text of an undiscounted order is unchanged");
+    });
+
+    it("a discount that takes the subtotal below its original tier threshold keeps the original rate: 16,000.00 less 2,000.00 (subtotal 14,000.00, in the 50% band) -> 60% = 8,400.00", () => {
+      const c = newCustomer();
+      const q = quote(c, 1600000, fixed(200000));
+      assert.deepEqual([q.deposit_minor, q.cash_balance_after_deposit_minor], [840000, 560000]);
+      const id = placeOk(OLIVIA, c, ONE(1600000), { discount: fixed(200000) });
+      assert.equal(orderRow(id).deposit_required_minor, 840000);
+      confirm(id);
+      assert.equal(orderRow(id).deposit_required_minor, 840000);
+    });
+
+    it("loyalty is unchanged: credit cannot leave less to pay than the deposit (5,992.00 of credit at most on the screenshot order), and points are earned on the net payable only", () => {
+      const c = newCustomer(100000);
+      const maxOk = placeOk(OLIVIA, c, ONE(1607300), { discount: fixed(109300), points: 59920 });
+      const o = orderRow(maxOk);
+      assert.deepEqual([o.net_payable_minor, o.deposit_required_minor], [898800, 898800]);
+      const c2 = newCustomer(100000);
+      const over = place(OLIVIA, c2, ONE(1607300), { discount: fixed(109300), points: 59921, net: 898799, deposit: 898800 });
+      assert.equal(over.ok, false);
+      assert.match(over.err, /leave QAR .* to pay, which is less than the QAR 8,988\.00 cash deposit (that is )?worked out from the order total after the discount/);
+      assert.equal(balanceOf(c), 100000 - 59920);
     });
 
     it("redeemed loyalty points never lower the tier or the deposit either", () => {
@@ -176,19 +225,19 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       assert.equal(orderRow(o).net_payable_minor, 1160000);
     });
 
-    it("an order is confirmed at the deposit worked out from its gross total, and that is the deposit that gates it", () => {
+    it("an order is confirmed at the deposit worked out from its total after discount, and that is the deposit that gates it", () => {
       const c = newCustomer();
       const o = placeOk(OLIVIA, c, ONE(1200000), { discount: fixed(100000) });
       confirm(o);
       const row = orderRow(o);
-      assert.equal(row.deposit_required_minor, 600000);
+      assert.equal(row.deposit_required_minor, 550000);
       assert.ok(row.deposit_fixed_at);
       assert.equal(row.status, "awaiting_deposit");
-      assert.match(row.deposit_rule, /tier 4 of 5: 50\.00% of the whole order total/);
-      // PLAT-0018: the recommendation is 600,000; 599,999 recorded is kept exactly as received and staff may confirm it
-      pay(o, 599999);
+      assert.match(row.deposit_rule, /tier 4 of 5: 50\.00% of the order total after the discount/);
+      // PLAT-0018: the recommendation is 550,000; 549,999 recorded is kept exactly as received and staff may confirm it
+      pay(o, 549999);
       db.commit(`${AS.sam}select admin.transition_order('${o}', 'deposit_received');`);
-      assert.equal(orderRow(o).amount_paid_minor, 599999, "the payment is not rounded up to the recommendation");
+      assert.equal(orderRow(o).amount_paid_minor, 549999, "the payment is not rounded up to the recommendation");
       assert.equal(orderRow(o).status, "deposit_received");
     });
   });
@@ -201,10 +250,10 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const o = orderRow(id);
       assert.deepEqual(
         [o.total_minor, o.discount_minor, o.loyalty_credit_minor, o.net_payable_minor, o.deposit_required_minor, o.amount_paid_minor, o.balance_due_minor],
-        [435055, 10000, 0, 425055, 108764, 0, 425055],
+        [435055, 10000, 0, 425055, 106264, 0, 425055],
       );
       const q = quote(c, 435055, fixed(10000));
-      assert.equal(q.cash_balance_after_deposit_minor, 425055 - 108764);
+      assert.equal(q.cash_balance_after_deposit_minor, 425055 - 106264);
     });
 
     it("a percentage discount is rounded to the nearest QAR 0.01 (a half rounds up) and the amount is stored explicitly", () => {
@@ -245,7 +294,7 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const orders = count("select count(*) from public.orders");
       const discounts = count("select count(*) from private.order_discounts");
       const keys = count("select count(*) from private.idempotency_keys");
-      const r = place(SAM, c, ONE(100000), { discount: fixed(1000), net: 99000, deposit: 15000 });
+      const r = place(SAM, c, ONE(100000), { discount: fixed(1000), net: 99000, deposit: 14850 });
       assert.equal(r.ok, false);
       assert.equal(r.code, "42501");
       assert.equal(count("select count(*) from public.orders"), orders);
@@ -262,7 +311,7 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
 
     it("a discount needs the second factor like everything else: an owner session without it is refused", () => {
       const c = newCustomer();
-      const out = h.attempt(AS.oliviaAal1, `select admin.create_order('${c}', '[{"kind":"component","description":"x","quantity":1,"unit_price_minor":100000}]'::jsonb, null, 'admin', null, null, 'aal1-key-0001', '{"mode":"fixed","amount_minor":1000,"reason":"owner discount"}'::jsonb, 0, 99000, 15000)`);
+      const out = h.attempt(AS.oliviaAal1, `select admin.create_order('${c}', '[{"kind":"component","description":"x","quantity":1,"unit_price_minor":100000}]'::jsonb, null, 'admin', null, null, 'aal1-key-0001', '{"mode":"fixed","amount_minor":1000,"reason":"owner discount"}'::jsonb, 0, 99000, 14850)`);
       assert.match(out, /^REFUSED: /);
       assert.match(out, /permission/i);
     });
@@ -327,7 +376,7 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const c = newCustomer();
       db.commit(`${AS.olivia}select admin.set_policy('loyalty.earning_base', '{"base": "order_total", "rounding": "floor"}'::jsonb, 'unconfirmed_default', 'test: earning on the gross total');`);
       try {
-        const r = place(OLIVIA, c, ONE(100000), { discount: fixed(1000), net: 99000, deposit: 15000 });
+        const r = place(OLIVIA, c, ONE(100000), { discount: fixed(1000), net: 99000, deposit: 14850 });
         assert.equal(r.ok, false);
         assert.match(r.err, /switched off until the loyalty rule/);
         // an order without a discount is unaffected
@@ -341,16 +390,16 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
 
   // =================================================================================================================
   describe("C. loyalty redemption: an order credit, not a payment", () => {
-    it("the brief's example: gross 4,350.55, discount 100.00, 435 points (QAR 43.50) -> net 4,207.05, deposit 1,087.64 (25% of the ORIGINAL 4,350.55), cash left after the deposit 3,119.41", () => {
+    it("the brief's example: gross 4,350.55, discount 100.00, 435 points (QAR 43.50) -> net 4,207.05, deposit 1,062.64 (25% of the 4,250.55 left after the discount), cash left after the deposit 3,144.41", () => {
       const c = newCustomer(500);
       const q = quote(c, 435055, fixed(10000), 435); // what the screen shows, before anything is saved
       const id = placeOk(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435 });
       const o = orderRow(id);
       assert.deepEqual(
         [o.total_minor, o.discount_minor, o.loyalty_points_redeemed, o.loyalty_credit_minor, o.net_payable_minor, o.deposit_required_minor, o.amount_paid_minor, o.balance_due_minor],
-        [435055, 10000, 435, 4350, 420705, 108764, 0, 420705],
+        [435055, 10000, 435, 4350, 420705, 106264, 0, 420705],
       );
-      assert.equal(q.cash_balance_after_deposit_minor, 311941, "QAR 3,119.41 of cash is still to pay after the deposit");
+      assert.equal(q.cash_balance_after_deposit_minor, 314441, "QAR 3,144.41 of cash is still to pay after the deposit");
       assert.equal(q.points_balance_before, 500);
       assert.equal(q.points_balance_after, 65);
     });
@@ -475,21 +524,21 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const c = newCustomer(500);
       const key = newKey("stale");
       const keys = count("select count(*) from private.idempotency_keys");
-      const r = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 999999, deposit: 108764 });
+      const r = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 999999, deposit: 106264 });
       assert.equal(r.ok, false);
       assert.equal(r.code, "M1K03");
       assert.match(r.err, /the amount payable is now QAR 4,207\.05 but the screen showed QAR 9,999\.99; nothing was created/);
       assert.equal(balanceOf(c), 500);
       assert.equal(count(`select count(*) from public.orders where customer_id = '${c}'`), 0);
       assert.equal(count("select count(*) from private.idempotency_keys"), keys, "the key was not consumed either");
-      const r2 = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 999999 - 999999 + 420705, deposit: 108764 });
+      const r2 = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 999999 - 999999 + 420705, deposit: 106264 });
       assert.equal(r2.ok, true, "the same key can be used once the figures are right");
     });
 
     it("a refused attempt leaves no trace, so the same form (same key) can be corrected and sent again with a DIFFERENT discount and different points", () => {
       const c = newCustomer(500);
       const key = newKey("corrected");
-      const first = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 111111, deposit: 108764 });
+      const first = place(OLIVIA, c, ONE(435055), { discount: fixed(10000), points: 435, key, net: 111111, deposit: 106264 });
       assert.equal(first.ok, false);
       assert.equal(first.code, "M1K03");
       assert.equal(count(`select count(*) from private.idempotency_keys where idempotency_key = '${key}'`), 0, "the refusal left no key behind");
@@ -790,37 +839,44 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
   });
 
   // =================================================================================================================
-  describe("F. the policy decision: a net payable below the cash deposit is BLOCKED, never silently resolved", () => {
+  describe("F. the policy decision: a net payable below the cash deposit (only possible through loyalty credit) is BLOCKED, never silently resolved", () => {
     const BLOCK = /leave QAR .* to pay, which is less than the QAR .* cash deposit/;
 
-    it("a discount that leaves less than the gross-based deposit is refused with an explanation; nothing is created, the deposit is not lowered, no payment is invented", () => {
+    it("a discount alone never leaves less than the deposit, because the deposit follows the discounted subtotal: 1,000.00 less 910.00 -> deposit 15% of 90.00 = 13.50", () => {
       const c = newCustomer();
-      // gross 1,000.00 -> deposit 150.00 (15%); a 910.00 discount leaves 90.00 to pay
-      const r = place(OLIVIA, c, ONE(100000), { discount: fixed(91000), net: 9000, deposit: 15000 });
+      const id = placeOk(OLIVIA, c, ONE(100000), { discount: fixed(91000) });
+      const o = orderRow(id);
+      assert.deepEqual([o.net_payable_minor, o.deposit_required_minor], [9000, 1350]);
+    });
+
+    it("a discount plus loyalty credit that leaves less than the deposit is refused with an explanation; nothing is created, the deposit is not lowered, no payment is invented", () => {
+      const c = newCustomer(10000);
+      // gross 1,000.00, discount 200.00 -> 800.00, deposit 15% = 120.00; 6,801 points = 680.10 credit leave 119.90
+      const r = place(OLIVIA, c, ONE(100000), { discount: fixed(20000), points: 6801, net: 11990, deposit: 12000 });
       assert.equal(r.ok, false);
       assert.match(r.err, BLOCK);
       assert.match(r.err, /The deposit is not lowered automatically and no payment can be invented/);
       assert.equal(count(`select count(*) from public.orders where customer_id = '${c}'`), 0);
-      assert.equal(count(`select count(*) from private.order_discounts where base_minor = 100000 and amount_minor = 91000`), 0);
+      assert.equal(balanceOf(c), 10000);
     });
 
     it("exactly at the line it is allowed: a net payable equal to the deposit leaves nothing to pay after the deposit, and the deposit is unchanged", () => {
-      const c = newCustomer();
-      const id = placeOk(OLIVIA, c, ONE(100000), { discount: fixed(85000) });
+      const c = newCustomer(10000);
+      assert.equal(quote(c, 100000, fixed(20000), 6800).cash_balance_after_deposit_minor, 0);
+      const id = placeOk(OLIVIA, c, ONE(100000), { discount: fixed(20000), points: 6800 });
       const o = orderRow(id);
-      assert.deepEqual([o.net_payable_minor, o.deposit_required_minor], [15000, 15000]);
-      assert.equal(quote(c, 100000, fixed(85000)).cash_balance_after_deposit_minor, 0);
-      // one minor unit further is blocked
-      const over = place(OLIVIA, c, ONE(100000), { discount: fixed(85001), net: 14999, deposit: 15000 });
+      assert.deepEqual([o.net_payable_minor, o.deposit_required_minor], [12000, 12000]);
+      // one point further is blocked
+      const c2 = newCustomer(10000);
+      const over = place(OLIVIA, c2, ONE(100000), { discount: fixed(20000), points: 6801, net: 11990, deposit: 12000 });
       assert.equal(over.ok, false);
       assert.match(over.err, BLOCK);
     });
 
-    it("a 100% discount is blocked the same way", () => {
+    it("a 100% discount leaves a zero deposit on a zero subtotal, so nothing is below the deposit", () => {
       const c = newCustomer();
-      const r = place(OLIVIA, c, ONE(100000), { discount: percent(10000), net: 0, deposit: 15000 });
-      assert.equal(r.ok, false);
-      assert.match(r.err, BLOCK);
+      const q = quote(c, 100000, percent(10000));
+      assert.deepEqual([q.net_payable_minor, q.deposit_minor], [0, 0]);
     });
 
     it("redeemed points that leave less than the deposit are blocked as well, and the points stay with the customer", () => {
@@ -835,21 +891,21 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
     });
 
     it("if the owner changes the deposit schedule after the order was created, confirming an order whose net payable is now below its deposit is refused (and the status list says why)", () => {
-      const c = newCustomer();
-      const id = placeOk(OLIVIA, c, ONE(100000), { discount: fixed(10000) }); // net 900.00, deposit 150.00 under the five tiers
+      const c = newCustomer(1000);
+      const id = placeOk(OLIVIA, c, ONE(100000), { discount: fixed(10000), points: 1000 }); // net 800.00, deposit 135.00 (15% of 900.00) under the five tiers
       db.commit(`${AS.olivia}select admin.set_policy('orders.deposit', '{"mode": "percent", "percent_bps": 10000, "minimum_minor": 0, "required_before_status": "deposit_received"}'::jsonb, 'unconfirmed_default', 'test: a 100 percent schedule');`);
       try {
         const out = h.attempt(AS.sam, `select admin.transition_order('${id}', 'awaiting_deposit')`);
-        assert.match(out, /^REFUSED: the discount and loyalty credit leave QAR 900\.00 to pay, which is less than the QAR 1,000\.00 cash deposit worked out from the original order total/);
+        assert.match(out, /^REFUSED: the discount and loyalty credit leave QAR 800\.00 to pay, which is less than the QAR 900\.00 cash deposit worked out from the order total after the discount/);
         assert.equal(orderRow(id).status, "pending_confirmation");
         const view = JSON.parse(scalar(`select admin.get_order('${id}')::text`, AS.sam));
         const move = view.next_statuses.find((m) => m.code === "awaiting_deposit");
-        assert.match(move.blocked_reason, /cash deposit worked out from the original order total/);
+        assert.match(move.blocked_reason, /cash deposit worked out from the order total after the discount/);
       } finally {
         db.commit(`${AS.olivia}select admin.set_policy('orders.deposit', '{"mode": "tiered", "minimum_minor": 0, "required_before_status": "deposit_received", "tiers": [{"up_to_minor": 300000, "percent_bps": 1500}, {"up_to_minor": 500000, "percent_bps": 2500}, {"up_to_minor": 1000000, "percent_bps": 3500}, {"up_to_minor": 1500000, "percent_bps": 5000}, {"percent_bps": 6000}]}'::jsonb, 'confirmed_by_owner', 'test: restore the five tiers');`);
       }
       confirm(id);
-      assert.equal(orderRow(id).deposit_required_minor, 15000);
+      assert.equal(orderRow(id).deposit_required_minor, 13500);
     });
 
     it("the database itself refuses a confirmed order whose deposit exceeds its net payable amount, whatever function tries to produce it", () => {
@@ -956,24 +1012,24 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       assert.equal(orderRow(id).discount_minor, 0, "a line is not an ordinary discount: it is part of the gross value");
     });
 
-    it("both workflows: an order on the current workflow (version 2) with a discount is gated by the deposit worked out from its GROSS total", () => {
+    it("both workflows: an order on the current workflow (version 2) with a discount is gated by the deposit worked out from its total after discount", () => {
       const c = newCustomer();
       db.commit(`${AS.olivia}select admin.set_policy('orders.workflow', '{"default_version": 2}'::jsonb, 'unconfirmed_default', 'test: new orders follow workflow 2');`);
       let id;
       try {
         id = placeOk(OLIVIA, c, ONE(400000), { discount: fixed(50000) });
         assert.equal(orderRow(id).workflow_version, 2);
-        assert.equal(orderRow(id).deposit_required_minor, 100000);
+        assert.equal(orderRow(id).deposit_required_minor, 87500);
       } finally {
         db.commit(`${AS.olivia}select admin.set_policy('orders.workflow', '{"default_version": 1}'::jsonb, 'unconfirmed_default', 'test: back to workflow 1');`);
       }
       confirm(id);
-      pay(id, 99999);
+      pay(id, 87499);
       db.commit(`${AS.sam}select admin.transition_order('${id}', 'deposit_received');`); // PLAT-0018: one short, confirmed by staff
       pay(id, 1);
       assert.equal(orderRow(id).status, "deposit_received");
       assert.equal(orderRow(id).net_payable_minor, 350000);
-      assert.equal(orderRow(id).balance_due_minor, 250000);
+      assert.equal(orderRow(id).balance_due_minor, 262500);
     });
 
     it("the release switch is left where it was: the tests that change it put it back", () => {
@@ -1020,7 +1076,7 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
       const id = placeOk(OLIVIA, ID.custA, ONE(435055), { discount: fixed(10000, "private reason text"), points: 435 });
       const mine = JSON.parse(h.scalar(`select to_jsonb(o)::text from public.orders o where id = '${id}'`, AS.alice));
       assert.deepEqual([mine.total_minor, mine.discount_minor, mine.loyalty_points_redeemed, mine.loyalty_credit_minor, mine.net_payable_minor, mine.deposit_required_minor, mine.balance_due_minor],
-        [435055, 10000, 435, 4350, 420705, 108764, 420705]);
+        [435055, 10000, 435, 4350, 420705, 106264, 420705]);
       assert.equal(JSON.stringify(mine).includes("private reason text"), false, "the discount reason is staff-only");
       assert.equal(h.rowsSeen(AS.bob, `select count(*) from public.orders where id = '${id}'`), "0");
       assert.equal(h.rowsSeen(AS.alice, `select count(*) from public.loyalty_ledger where order_id = '${id}' and entry_type = 'redemption' and points = -435`), "1");
@@ -1333,10 +1389,10 @@ suite("order pricing and rewards (PLAT-0005): five deposit tiers, discounts, loy
         // the new route still works: an ordinary order for staff, a discounted order for the owner, through the website's own statement
         const plain = oh.viaGateway(oh.SAM, "create_order_priced", [ID.custA, JSON.stringify(ONE(100000)), null, null, newKey("plain"), null, 0, "100000", "15000"]);
         assert.ok(plain.ok, plain.err);
-        const discounted = oh.viaGateway(oh.OLIVIA, "create_order_priced", [ID.custA, JSON.stringify(ONE(100000)), null, null, newKey("disc"), JSON.stringify(fixed(1000)), 0, "99000", "15000"]);
+        const discounted = oh.viaGateway(oh.OLIVIA, "create_order_priced", [ID.custA, JSON.stringify(ONE(100000)), null, null, newKey("disc"), JSON.stringify(fixed(1000)), 0, "99000", "14850"]);
         assert.ok(discounted.ok, discounted.err);
         // and staff still cannot discount through it
-        const staffDiscount = oh.viaGateway(oh.SAM, "create_order_priced", [ID.custA, JSON.stringify(ONE(100000)), null, null, newKey("sd"), JSON.stringify(fixed(1000)), 0, "99000", "15000"]);
+        const staffDiscount = oh.viaGateway(oh.SAM, "create_order_priced", [ID.custA, JSON.stringify(ONE(100000)), null, null, newKey("sd"), JSON.stringify(fixed(1000)), 0, "99000", "14850"]);
         assert.equal(staffDiscount.ok, false);
         assert.ok(lines(own.ok(`select count(*) from public.orders where id = '${legacyOrder}';`)).pop() === "1", "the earlier order is still there");
 

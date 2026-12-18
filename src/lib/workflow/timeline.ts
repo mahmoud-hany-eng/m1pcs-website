@@ -153,6 +153,8 @@ export interface PackageInput {
   shared?: boolean;
   /** The caller's wording of the package's current status. */
   statusLabel: string;
+  /** Staff view only: the owner's own note of what is in the package. A customer's page is never given it. */
+  contents?: string | null;
   events: readonly PackageEventInput[];
 }
 /** A package inside the Live tracking stage: its own tracking number and carrier, and ITS OWN events only, oldest first, the newest marked. */
@@ -163,6 +165,8 @@ export interface PackageNode {
   carrier: string | null;
   shared: boolean;
   statusLabel: string;
+  /** Staff only (see PackageInput). */
+  contents: string | null;
   updates: TrackingNode[];
   latest: TrackingNode | null;
 }
@@ -229,7 +233,7 @@ export function buildPackageNodes(pack: PackageInput): PackageNode {
     pack.events.map((e) => ({ id: e.id, title: e.title, message: e.message, location: e.location, published_at: e.created_at, event_kind: e.kind === "correction" ? "correction" : "update", by: e.by ?? null })),
     false,
   );
-  return { id: pack.id, position: pack.position, trackingNumber: pack.trackingNumber, carrier: pack.carrier, shared: pack.shared !== false, statusLabel: pack.statusLabel, updates, latest: updates.find((n) => n.isLatest) ?? null };
+  return { id: pack.id, position: pack.position, trackingNumber: pack.trackingNumber, carrier: pack.carrier, shared: pack.shared !== false, statusLabel: pack.statusLabel, contents: pack.contents ?? null, updates, latest: updates.find((n) => n.isLatest) ?? null };
 }
 
 export function buildWorkflowTimeline(input: TimelineInput): WorkflowTimeline {

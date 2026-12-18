@@ -106,7 +106,7 @@ export interface OrderSummaryView {
   /** True for a purchase made on WhatsApp before the website existed: it has no tracking steps and no deposit stage to show. */
   isHistorical: boolean;
   status: StatusView;
-  /** The order value BEFORE any discount or loyalty credit (the gross value). The deposit is worked out from it. */
+  /** The order value BEFORE any discount or loyalty credit (the gross value). It picks the deposit rate; the deposit itself is worked out on the total after the discount. */
   total: string;
   /** True when a discount or redeemed points reduce what is payable. */
   adjusted: boolean;

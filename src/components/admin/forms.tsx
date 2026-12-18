@@ -332,7 +332,7 @@ export function PricingRewardsSection({
         <h3 id="pricing-heading" className="font-display text-lg font-semibold text-white">
           Pricing &amp; Rewards
         </h3>
-        <p className="mt-1 text-xs text-text-muted">The deposit is always worked out from the original order total. A discount or redeemed points never lower it.</p>
+        <p className="mt-1 text-xs text-text-muted">The original order total sets the rate. The deposit is calculated on the total after discount. Redeemed points never lower it.</p>
       </div>
 
       <div className="flex flex-col gap-3" data-testid="pricing-discount-block">
@@ -464,7 +464,7 @@ export function PricingRewardsSection({
               testId="pricing-deposit"
               label="Recommended deposit"
               value={fmt(figures.depositMinor)}
-              note={`${figures.depositRateBps !== null ? percentLabel(figures.depositRateBps) : "A fixed amount"} of the original order total${figures.depositTier ? ` (tier ${figures.depositTier})` : ""}. Not reduced by the discount or by points.`}
+              note={`${figures.depositRateBps !== null ? percentLabel(figures.depositRateBps) : "A fixed amount"}${figures.depositTier ? ` (tier ${figures.depositTier})` : ""}. The original order total sets the rate. The deposit is calculated on the total after discount.`}
             />
             <SummaryRow testId="pricing-after-deposit" label="Remaining balance" value={fmt(figures.cashBalanceAfterDepositMinor)} note="Cash or Fawran still to pay once the deposit is paid." />
             {view.pointsToEarn !== null ? (
@@ -607,7 +607,7 @@ export function OrderForm({ customerId, customerName, idempotencyKey, pricing, c
           disabled={previewing || total === null || total <= 0}
           onClick={() =>
             startPreview(async () => {
-              const result = await previewDepositAction(total as number);
+              const result = await previewDepositAction(total as number, pricingView.figures?.discountMinor ?? 0);
               setPreview(result.message);
             })
           }
@@ -652,9 +652,42 @@ export function OrderForm({ customerId, customerName, idempotencyKey, pricing, c
   );
 }
 
+/**
+ * Asks the database (read only) which status the order holds now, after the answer to a status change was lost. It never repeats the change: it only tells the person what is true, so a
+ * retry is offered only when the order really is where it was (PLAT-0025).
+ */
+async function reconcileTransition(orderId: string, wanted: string): Promise<StaffFormState> {
+  try {
+    const response = await fetch("/admin/order-status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ orderId }), cache: "no-store", credentials: "same-origin" });
+    const answer = (await response.json()) as { state?: unknown; status?: unknown; label?: unknown };
+    if (answer.state === "ok" && typeof answer.status === "string") {
+      if (answer.status === wanted) return { status: "success", message: "The status was updated." };
+      const label = typeof answer.label === "string" ? answer.label : answer.status;
+      return { status: "error", message: `The change did not reach the database: the order is still "${label}". Nothing was changed, so it is safe to try again.` };
+    }
+  } catch {
+    // fall through: the check itself failed
+  }
+  return { status: "error", unknown: true, message: "The answer was lost and the current status could not be checked. Reload the page to see the saved status before trying again." };
+}
+
+/** The status change itself (the server action), with a lost answer reconciled against the saved status instead of left hanging. */
+async function transitionOrReconcile(previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  try {
+    return await transitionOrderAction(previous, formData);
+  } catch {
+    return reconcileTransition(String(formData.get("order_id") ?? ""), String(formData.get("to_status") ?? ""));
+  }
+}
+
 export function TransitionForm({ orderId, next, packageGuard = null }: { orderId: string; next: NextStatus[]; packageGuard?: { notArrived: number; canOverride: boolean } | null }) {
-  const [state, action, pending] = useStaffForm(transitionOrderAction);
+  const [state, action, pending] = useStaffForm(transitionOrReconcile);
   const [override, setOverride] = useState(false);
+  // The change is saved: the page is loaded again so the badge, the timeline and the next choices show the saved status. The form stays closed meanwhile, so nothing is sent twice.
+  const saved = state.status === "success";
+  useEffect(() => {
+    if (saved) window.location.reload();
+  }, [saved]);
   // Only moves that can be made right now are offered. A move that is valid but not available yet (for example Deposit confirmed
   // before the deposit is recorded) is listed below with the reason, so the person knows what is missing; it cannot be chosen.
   const ready = next.filter((n) => !n.blocked_reason);
@@ -678,8 +711,8 @@ export function TransitionForm({ orderId, next, packageGuard = null }: { orderId
           <Field id="t-reason" label="Reason (optional)" error={errorOf(state, "reason")}>
             <Input state={state} id="t-reason" name="reason" maxLength={500} />
           </Field>
-          <Submit pending={pending} pendingLabel="Updating…">
-            Update status
+          <Submit pending={pending} disabled={saved} pendingLabel="Updating…">
+            {saved ? "Refreshing…" : "Update status"}
           </Submit>
         </div>
       ) : (

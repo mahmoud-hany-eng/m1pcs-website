@@ -72,6 +72,29 @@ export function parsePackageUpdate(form: FormData): Parsed<PackageUpdateInput> {
   return { ok: true, value: { trackingNumber: trackingNumber || null, carrier: carrier || null, status: status as PackageStatus, message: message || null, location: location || null } };
 }
 
+/** The free-text "Package contents" label (for example "CPU" or "CPU, RAM and SSD"). Empty clears it. */
+export const PACKAGE_CONTENTS_MAX = 200;
+export function parsePackageContents(form: FormData): Parsed<string> {
+  const contents = text(form, "contents").replace(/\s+/g, " ");
+  if (contents.length > PACKAGE_CONTENTS_MAX) return { ok: false, errors: { contents: `The package contents are too long (${PACKAGE_CONTENTS_MAX} characters at most).` } };
+  return { ok: true, value: contents };
+}
+
+// ---- the owner's private "Amount paid now" tracker --------------------------------------------------------------------------------------------
+export interface PaidNowInput {
+  description: string;
+  amountMinor: number;
+}
+export function parsePaidNow(form: FormData): Parsed<PaidNowInput> {
+  const errors: StaffFieldErrors = {};
+  const description = text(form, "description");
+  if (description.length < 1 || description.length > 200) errors.description = "Describe the amount in a few words (200 characters at most).";
+  const amountMinor = parseQarToMinor(text(form, "amount"));
+  if (amountMinor === null || amountMinor <= 0) errors.amount = "Enter the amount in QAR, like 500 or 500.25.";
+  if (Object.keys(errors).length || amountMinor === null) return { ok: false, errors };
+  return { ok: true, value: { description, amountMinor } };
+}
+
 // ---- direct cost ------------------------------------------------------------------------------------------------------------------------
 export const VENDORS = ["Store974", "ABBASMA Store", "PCbuilder Qatar", "Amazon US", "Amazon Qatar", "Best Buy", "Aramex"] as const;
 export type Vendor = (typeof VENDORS)[number];
@@ -97,10 +120,14 @@ export function parseSimpleCost(form: FormData): Parsed<SimpleCostInput> {
 /** The two kinds of entry the Add Cost form takes: money spent (a purchase cost) and money received back (cashback, a separate positive credit). */
 export const ENTRY_TYPES = [
   { value: "purchase", label: "Purchase Cost" },
+  { value: "paid_now", label: "Amount paid now" },
   { value: "cashback", label: "Cashback" },
 ] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number]["value"];
-export const entryType = (form: FormData): EntryType => (text(form, "entry_type") === "cashback" ? "cashback" : "purchase");
+export const entryType = (form: FormData): EntryType => {
+  const value = text(form, "entry_type");
+  return value === "cashback" ? "cashback" : value === "paid_now" ? "paid_now" : "purchase";
+};
 
 export interface CashbackInput {
   vendor: Vendor;

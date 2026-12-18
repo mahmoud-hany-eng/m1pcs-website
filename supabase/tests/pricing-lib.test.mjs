@@ -82,20 +82,48 @@ describe("the deposit, from the ORIGINAL gross total (the owner's five tiers)", 
 });
 
 describe("the pricing of an order", { skip }, () => {
-  test("the brief's example: gross 4,350.55, discount 100.00, 435 points -> net 4,207.05, deposit 1,087.64, cash after deposit 3,119.41, 420 points earned", () => {
+  test("the brief's example: gross 4,350.55, discount 100.00, 435 points -> net 4,207.05, deposit 1,062.64 (25% of 4,250.55), cash after deposit 3,144.41, 420 points earned", () => {
     const r = p.computePricing(input({ discount: { mode: "fixed", amountMinor: 10000 }, pointsToRedeem: 435, pointsBalance: 500 }));
     assert.equal(r.ok, true);
     const g = r.figures;
     assert.deepEqual(
       [g.grossMinor, g.discountMinor, g.afterDiscountMinor, g.creditMinor, g.netPayableMinor, g.depositMinor, g.cashBalanceAfterDepositMinor, g.pointsBalanceAfter],
-      [435055, 10000, 425055, 4350, 420705, 108764, 311941, 65],
+      [435055, 10000, 425055, 4350, 420705, 106264, 314441, 65],
     );
     assert.equal(p.pointsEarned(g.netPayableMinor, 1000), 420, "floor(4,207.05 / 10), not 435 on the gross");
   });
-  test("a discount or points never lower the tier or the deposit (4,000 with 500 off -> 1,000; 12,000 with 1,000 off -> 6,000)", () => {
-    assert.equal(p.computePricing(input({ grossMinor: 400000, discount: { mode: "fixed", amountMinor: 50000 } })).figures.depositMinor, 100000);
-    assert.equal(p.computePricing(input({ grossMinor: 1200000, discount: { mode: "fixed", amountMinor: 100000 } })).figures.depositMinor, 600000);
+  test("the original total picks the rate; the deposit is calculated on the total after discount (4,000 with 500 off -> 25% of 3,500 = 875; 12,000 with 1,000 off -> 50% of 11,000 = 5,500); points never change it", () => {
+    assert.equal(p.computePricing(input({ grossMinor: 400000, discount: { mode: "fixed", amountMinor: 50000 } })).figures.depositMinor, 87500);
+    assert.equal(p.computePricing(input({ grossMinor: 1200000, discount: { mode: "fixed", amountMinor: 100000 } })).figures.depositMinor, 550000);
     assert.equal(p.computePricing(input({ grossMinor: 1200000, pointsToRedeem: 4000, pointsBalance: 5000 })).figures.depositMinor, 600000);
+  });
+  test("the exact example: gross 16,073.00, discount 1,093.00 -> subtotal 14,980.00, the 60% tier is picked from 16,073.00, deposit 8,988.00, balance 5,992.00", () => {
+    const r = p.computePricing(input({ grossMinor: 1607300, discount: { mode: "fixed", amountMinor: 109300 } }));
+    assert.equal(r.ok, true);
+    const g = r.figures;
+    assert.deepEqual([g.afterDiscountMinor, g.depositMinor, g.netPayableMinor, g.cashBalanceAfterDepositMinor], [1498000, 898800, 1498000, 599200]);
+    const q = p.depositQuote(1607300, POLICY, 109300);
+    assert.deepEqual([q.amountMinor, q.rateBps, q.tier], [898800, 6000, 5]);
+  });
+  test("a no-discount order is exactly as before: 16,073.00 -> 9,643.80, balance 6,429.20", () => {
+    const g = p.computePricing(input({ grossMinor: 1607300 })).figures;
+    assert.deepEqual([g.depositMinor, g.cashBalanceAfterDepositMinor], [964380, 642920]);
+    assert.equal(p.depositQuote(1607300, POLICY, 0).amountMinor, 964380);
+  });
+  test("a discount that takes the subtotal below its original tier threshold keeps the ORIGINAL rate: 16,000.00 less 2,000.00 (subtotal 14,000.00, in the 50% band) -> 60% of 14,000.00 = 8,400.00", () => {
+    const g = p.computePricing(input({ grossMinor: 1600000, discount: { mode: "fixed", amountMinor: 200000 } })).figures;
+    assert.deepEqual([g.afterDiscountMinor, g.depositMinor, g.cashBalanceAfterDepositMinor], [1400000, 840000, 560000]);
+    assert.equal(p.depositQuote(1600000, POLICY, 200000).rateBps, 6000);
+  });
+  test("loyalty is unchanged: points cannot leave less to pay than the deposit, and points are earned on the net payable only", () => {
+    // 16,073.00 less 1,093.00: deposit 8,988.00, so at most 14,980.00 - 8,988.00 = 5,992.00 of credit (59,920 points at 0.10)
+    const base = { grossMinor: 1607300, discount: { mode: "fixed", amountMinor: 109300 }, pointsBalance: 100000 };
+    const ok = p.computePricing(input({ ...base, pointsToRedeem: 59920 }));
+    assert.equal(ok.ok, true);
+    assert.deepEqual([ok.figures.netPayableMinor, ok.figures.depositMinor, ok.figures.cashBalanceAfterDepositMinor], [898800, 898800, 0]);
+    assert.equal(p.computePricing(input({ ...base, pointsToRedeem: 59921 })).code, "net_below_deposit");
+    assert.equal(p.computePricing(input(base)).figures.maxPointsKeepingDeposit, 59920);
+    assert.equal(p.pointsEarned(ok.figures.netPayableMinor, 1000), 898, "floor(8,988.00 / 10)");
   });
   test("a percentage discount rounds to the nearest 0.01, a half rounding up", () => {
     assert.equal(p.discountAmount(435055, { mode: "percent", percentBps: 1250 }), 54382);
@@ -113,15 +141,19 @@ describe("the pricing of an order", { skip }, () => {
     r = bad({ grossMinor: 20000, discount: { mode: "fixed", amountMinor: 5000 }, pointsToRedeem: 1501, pointsBalance: 5000 });
     assert.deepEqual([r.ok, r.code], [false, "credit_exceeds_remaining"]);
     assert.match(r.problem, /redeem at most 1500 points/i);
-    r = bad({ grossMinor: 100000, discount: { mode: "fixed", amountMinor: 91000 } });
+    r = bad({ grossMinor: 100000, pointsToRedeem: 8501, pointsBalance: 9000 });
     assert.deepEqual([r.ok, r.code], [false, "net_below_deposit"]);
+    assert.match(r.problem, /order total after the discount/);
     assert.match(r.problem, /The deposit is not lowered automatically and no payment can be invented/);
     r = bad({ depositPolicy: { mode: "unconfigured" } });
     assert.deepEqual([r.ok, r.code], [false, "no_deposit_policy"]);
   });
   test("a net payable equal to the deposit is allowed (nothing left after the deposit); one minor unit less is not", () => {
-    assert.equal(p.computePricing(input({ grossMinor: 100000, discount: { mode: "fixed", amountMinor: 85000 } })).ok, true);
-    assert.equal(p.computePricing(input({ grossMinor: 100000, discount: { mode: "fixed", amountMinor: 85001 } })).ok, false);
+    // 1,000.00 (15% = 150.00): 8,500 points of credit leave exactly the deposit; 8,501 do not
+    assert.equal(p.computePricing(input({ grossMinor: 100000, pointsToRedeem: 8500, pointsBalance: 9000 })).ok, true);
+    assert.equal(p.computePricing(input({ grossMinor: 100000, pointsToRedeem: 8501, pointsBalance: 9000 })).ok, false);
+    // a discount alone can never push the net payable below the deposit (the deposit follows the discounted subtotal)
+    assert.equal(p.computePricing(input({ grossMinor: 100000, discount: { mode: "fixed", amountMinor: 99999 } })).ok, true);
   });
   test("the largest points that can be redeemed: the balance, the price left after the discount, and the most that keeps the deposit payable", () => {
     // gross 200.00 (deposit 30.00), no discount, 5,000 points: the price allows 2,000 points; to keep 30.00 payable in cash, 1,700
@@ -249,13 +281,13 @@ describe("the Pricing & Rewards section's state machine", { skip }, () => {
     assert.match(view({ discountMode: "percent", discountPercent: "0", discountReason: "Returning customer" }).discountError, /0\.01 to 100/);
     assert.match(view({ discountMode: "fixed", discountAmount: "100", discountReason: "ab" }).reasonError, /at least 3 characters/);
   });
-  test("the order is BLOCKED, with the owner-decision explanation, when the net payable is below the gross-based deposit; no figures are sent", () => {
-    const v = view({ discountMode: "fixed", discountAmount: "910", discountReason: "Returning customer" }, 100000);
+  test("the order is BLOCKED, with the owner-decision explanation, when the loyalty credit would leave less than the deposit; no figures are sent", () => {
+    const v = view({ redeemOn: true, points: "8501" }, 100000, { ...CTX, pointsBalance: 9000 });
     assert.equal(v.canSubmit, false);
     assert.equal(v.result.code, "net_below_deposit");
-    assert.match(v.submitHint, /cash deposit worked out from the original order total/);
+    assert.match(v.submitHint, /cash deposit worked out from the order total after the discount/);
     assert.deepEqual([v.expectedNet, v.expectedDeposit], ["", ""]);
-    assert.equal(v.figures.maxPointsKeepingDeposit, 0);
+    assert.equal(v.figures.maxPointsKeepingDeposit, 8500);
   });
   test("only the owner sees the controls: a staff member's discount and points are locked (and nothing they typed is used)", () => {
     const staff = { ...CTX, canDiscount: false, canRedeem: false, pointsBalance: null };
@@ -294,17 +326,17 @@ describe("the Pricing & Rewards section's state machine", { skip }, () => {
 
 describe("the customer's own view of an order's money", { skip }, () => {
   const row = {
-    id: "o1", order_ref: "O-2611-00007", customer_id: "c1", status: "awaiting_deposit", currency: "QAR", total_minor: 435055, deposit_required_minor: 108764,
-    discount_minor: 10000, loyalty_points_redeemed: 435, loyalty_credit_minor: 4350, net_payable_minor: 420705, amount_paid_minor: 108764, balance_due_minor: 311941,
+    id: "o1", order_ref: "O-2611-00007", customer_id: "c1", status: "awaiting_deposit", currency: "QAR", total_minor: 435055, deposit_required_minor: 106264,
+    discount_minor: 10000, loyalty_points_redeemed: 435, loyalty_credit_minor: 4350, net_payable_minor: 420705, amount_paid_minor: 106264, balance_due_minor: 314441,
     created_at: "2026-11-23T10:00:00Z", workflow_version: 1,
   };
   const statuses = [{ code: "awaiting_deposit", customer_label: "Awaiting deposit", customer_description: "", sort_order: 20, is_terminal: false }];
   test("the summary keeps the gross value and the deposit, and adds the net payable amount and the statement", () => {
     const s = vm.buildOrderSummary(row, statuses);
     assert.equal(s.adjusted, true);
-    assert.deepEqual([s.total, s.netPayable, s.depositRequired, s.paid, s.balanceDue], ["QAR 4,350.55", "QAR 4,207.05", "QAR 1,087.64", "QAR 1,087.64", "QAR 3,119.41"]);
+    assert.deepEqual([s.total, s.netPayable, s.depositRequired, s.paid, s.balanceDue], ["QAR 4,350.55", "QAR 4,207.05", "QAR 1,062.64", "QAR 1,062.64", "QAR 3,144.41"]);
     assert.deepEqual(s.statement.map((l) => [l.key, l.amount]), [
-      ["gross", "QAR 4,350.55"], ["discount", "-QAR 100.00"], ["credit", "-QAR 43.50"], ["net", "QAR 4,207.05"], ["paid", "QAR 1,087.64"], ["balance", "QAR 3,119.41"],
+      ["gross", "QAR 4,350.55"], ["discount", "-QAR 100.00"], ["credit", "-QAR 43.50"], ["net", "QAR 4,207.05"], ["paid", "QAR 1,062.64"], ["balance", "QAR 3,144.41"],
     ]);
   });
   test("an order with nothing taken off, or from a database without the pricing columns, is unchanged", () => {

@@ -47,6 +47,8 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`),
+    orderPaidNow: async (oid) => q(`select admin.order_paid_now(${lit(oid)})::text`),
+    orderPackageLabels: async (oid) => q(`select admin.order_package_labels(${lit(oid)})::text`),
     orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`),
   };
@@ -195,7 +197,7 @@ suite("the owner's refinements in a real browser: status journey with nested Liv
           assert.ok(box && box.x >= -1 && box.x + box.width <= viewport.width + 1, "the form fits");
           const button = await form.locator('button[type="submit"]').first().boundingBox();
           assert.ok(button && button.height >= 40, "the Add tracking update button is a comfortable target");
-          assert.equal(await form.locator("input[name], select[name]").evaluateAll((els) => els.map((e) => e.name).filter((n) => !["order_id"].includes(n)).join(",")), "package_id,status,tracking_number,carrier,location,message,share_present,share_tracking");
+          assert.equal(await form.locator("input[name], select[name]").evaluateAll((els) => els.map((e) => e.name).filter((n) => !["order_id"].includes(n)).join(",")), "contents,package_id,status,tracking_number,carrier,location,message,share_present,share_tracking");
         } finally {
           await close();
         }

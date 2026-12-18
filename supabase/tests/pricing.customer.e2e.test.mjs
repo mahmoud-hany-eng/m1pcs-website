@@ -5,7 +5,7 @@
 // covered by the database suites and the page render tests instead. Nothing here touches a hosted project; every name is synthetic.
 //
 // What it proves: the customer's order page is a STATEMENT (order value, discount, loyalty credit that is not a payment, total payable, paid so far,
-// balance due, and the deposit worked out from the value before the discount), on a desktop and on a phone; the order list and the payments page show
+// balance due, and the deposit calculated on the value after the discount), on a desktop and on a phone; the order list and the payments page show
 // what is PAYABLE; the points history shows the points used and, after a cancellation, the points returned; the balance is the database's; the reason
 // for a discount and who authorized it never reach the customer; and another customer cannot open the order.
 import assert from "node:assert/strict";
@@ -111,7 +111,7 @@ describe("pricing and rewards: the customer's statement (production build, real 
       assert.match(text, /Order value \(before discount\)/);
       assert.match(text, /Loyalty credit \(435 points\)/);
       assert.match(text, /Points used as a credit on this order\. Not a payment\./);
-      assert.match(text, /Recommended deposit: QAR 1,087\.64\. It is worked out from the order value before the discount/);
+      assert.match(text, /Recommended deposit: QAR 1,062\.64\. The original order total sets the rate, and the deposit is calculated on the total after the discount/);
     });
   });
 

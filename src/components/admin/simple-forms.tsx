@@ -5,7 +5,7 @@
  * confirmation dialog for removing a cost or reversing a payment. Each form posts to a server action (simplify-actions.ts); the server
  * validates everything again and the database authorizes again. Nothing here holds an id the server page did not render for it.
  */
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   addCostSimpleAction,
   addPackageAction,
@@ -13,9 +13,12 @@ import {
   addPaymentSimpleAction,
   checkOrderNumberAction,
   createSimpleOrderAction,
+  deletePackageAction,
   removeCashbackSimpleAction,
+  removePaidNowAction,
   removeCostSimpleAction,
   reversePaymentSimpleAction,
+  setPackageContentsAction,
   setTestOrderAction,
   updatePackageAction,
 } from "@/lib/staff/simplify-actions";
@@ -24,6 +27,7 @@ import { parseQarToMinor } from "@/lib/platform/money";
 import { derivePricingView, EMPTY_PRICING_FORM, type PricingContextView, type PricingFormState } from "@/lib/staff/pricing-form";
 import { Feedback, Field, Input, PricingRewardsSection, Select, Submit, errorOf, useStaffForm } from "./forms";
 import { useIdempotencyKey } from "./use-idempotency-key";
+import { usePackageSelection } from "@/components/workflow/package-selection";
 
 // ---------------------------------------------------------------------------------------------------------------
 // New order: customer (chosen on the page before), type, one-line description, packages, total price. One action.
@@ -111,7 +115,7 @@ export function SimpleOrderForm({ customerId, customerName, idempotencyKey, pric
           <Field id="so-packages" label="Number of packages" error={errorOf(state, "packages")}>
             <Input state={state} id="so-packages" name="packages" inputMode="numeric" defaultValue="1" maxLength={2} />
           </Field>
-          <Field id="so-total" label="Gross selling price (QAR)" hint="Before any discount or points. The deposit is worked out from this price." error={errorOf(state, "total")} required>
+          <Field id="so-total" label="Gross selling price (QAR)" hint="Before any discount or points. This price sets the deposit rate; the deposit is calculated on the total after discount." error={errorOf(state, "total")} required>
             <Input state={state} id="so-total" name="total" inputMode="decimal" placeholder="0.00" maxLength={16} autoComplete="off" value={gross} onChange={(e) => setGross(e.target.value)} />
           </Field>
         </div>
@@ -143,13 +147,111 @@ export interface PackageChoice {
   trackingNumber: string | null;
   carrier: string | null;
   status: string;
+  /** The owner's own note of what is in the package (admin only). */
+  contents?: string | null;
 }
 
-export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackage }: { orderId: string; packages: PackageChoice[]; mode: "live" | "correction"; canAddPackage: boolean }) {
+/**
+ * The small "+" button right after the package tabs. It uses the existing Add a package action; the new package is opened as soon as the page shows it. There is exactly one add button:
+ * the earlier "Add a package" button at the bottom of the form is gone.
+ */
+export function AddPackageButton({ orderId }: { orderId: string }) {
+  const [state, action, pending] = useStaffForm(addPackageAction);
+  const selection = usePackageSelection();
+  const handled = useRef<unknown>(null);
+  useEffect(() => {
+    if (state.status === "success" && state.packageId && handled.current !== state) {
+      handled.current = state;
+      selection?.select(state.packageId);
+    }
+  }, [state, selection]);
+  return (
+    <form action={action} noValidate className="contents" data-testid="add-package-form">
+      <input type="hidden" name="order_id" value={orderId} />
+      <button
+        type="submit"
+        disabled={pending}
+        aria-label="Add package"
+        title="Add package"
+        aria-busy={pending}
+        className="btn-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-lg font-semibold leading-none disabled:cursor-not-allowed disabled:opacity-60"
+        data-testid="add-package"
+      >
+        <span aria-hidden="true">{pending ? "…" : "+"}</span>
+      </button>
+      {state.status !== "idle" ? (
+        <span role={state.status === "error" ? "alert" : "status"} className={`text-xs ${state.status === "error" ? "text-error" : "text-text-secondary"}`} data-testid="add-package-notice">
+          {state.message}
+        </span>
+      ) : null}
+    </form>
+  );
+}
+
+/** "Delete package" under the selected package: one simple confirmation that names the package. The database keeps the package's history and refuses to delete the last package. */
+export function DeletePackageButton({ orderId, packageId, position, total, contents }: { orderId: string; packageId: string; position: number; total: number; contents: string | null }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [state, action, pending] = useStaffForm(deletePackageAction);
+  const selection = usePackageSelection();
+  const handled = useRef<unknown>(null);
+  useEffect(() => {
+    if (state.status === "success" && handled.current !== state) {
+      handled.current = state;
+      if (state.packageId) selection?.select(state.packageId);
+      ref.current?.close();
+    }
+  }, [state, selection]);
+  const only = total <= 1;
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="delete-package-wrap">
+      <button
+        type="button"
+        onClick={() => ref.current?.showModal()}
+        disabled={only}
+        title={only ? "An order keeps at least one package" : undefined}
+        className="text-xs font-semibold text-text-secondary hover:text-error disabled:cursor-not-allowed disabled:opacity-50"
+        data-testid="delete-package"
+      >
+        Delete package
+      </button>
+      <dialog ref={ref} aria-labelledby={titleId} className="glass w-[min(92vw,26rem)] rounded-glass p-5 text-white backdrop:bg-black/60" data-testid="delete-package-dialog">
+        <form action={action} className="flex flex-col gap-4">
+          <input type="hidden" name="order_id" value={orderId} />
+          <input type="hidden" name="package_id" value={packageId} />
+          <h3 id={titleId} className="font-display text-base font-semibold">
+            Delete Package {position} of {total}{contents ? ` (${contents})` : ""}?
+          </h3>
+          <p className="text-sm text-text-secondary">
+            It leaves the active tracking and the package count. Its tracking details and history are kept in the order&apos;s records. The other packages are not changed.
+          </p>
+          <Feedback state={state} />
+          <div className="flex justify-end gap-3">
+            <button type="button" onClick={() => ref.current?.close()} className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-5 text-sm font-semibold" data-testid="delete-package-cancel">
+              Cancel
+            </button>
+            <Submit pending={pending} tone="danger" pendingLabel="Deleting…">
+              Delete package
+            </Submit>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  );
+}
+
+export function PackageUpdateCompactForm({ orderId, packages, mode }: { orderId: string; packages: PackageChoice[]; mode: "live" | "correction" }) {
   const correction = mode === "correction";
   const [state, action, pending] = useStaffForm(correction ? correctPackageAction : updatePackageAction);
-  const [addState, addAction, addPending] = useStaffForm(addPackageAction);
-  const [selected, setSelected] = useState(packages[0]?.id ?? "");
+  const [labelState, labelAction, labelPending] = useStaffForm(setPackageContentsAction);
+  // The tabs, the "+" button and this form follow one choice (on the staff page); a form shown elsewhere keeps its own.
+  const shared = usePackageSelection();
+  const [localSelected, setLocalSelected] = useState(packages[0]?.id ?? "");
+  const selected = shared?.selectedId ?? localSelected;
+  const choose = (id: string) => {
+    setLocalSelected(id);
+    shared?.select(id);
+  };
   // after a saved update the description, the place and the reason are cleared (a new form), while the package stays chosen
   const [saved, setSaved] = useState(0);
   const seen = useRef<unknown>(null);
@@ -158,15 +260,37 @@ export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackag
     queueMicrotask(() => setSaved((n) => n + 1));
   }
   const current = packages.find((p) => p.id === selected) ?? packages[0];
+  // The label is typed in a controlled field, so saving it (which resets an uncontrolled form) never wipes it, and switching package loads that package's own label.
+  const [draft, setDraft] = useState<{ id: string; text: string }>({ id: current?.id ?? "", text: current?.contents ?? "" });
+  const contentsText = draft.id === current?.id ? draft.text : (current?.contents ?? "");
   if (!current) return <p className="text-sm text-text-muted">This order has no package yet.</p>;
   return (
     <div className="flex flex-col gap-3" data-testid={correction ? "package-correction-form-wrap" : "package-update-form-wrap"}>
       <form action={action} noValidate className="flex flex-col gap-3" data-testid={correction ? "package-correction-form" : "package-update-form"} key={`${current.id}-${saved}`}>
         <input type="hidden" name="order_id" value={orderId} />
         <Feedback state={state} />
-        <div className="grid gap-3 sm:grid-cols-2">
+        <Feedback state={labelState} />
+        {/* First row: the wider contents label on the left, the two smaller dropdowns on its right. They stack on a narrow screen. */}
+        <div className={`grid gap-3 ${correction ? "sm:grid-cols-2" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"}`}>
+          {correction ? null : (
+          <Field id="pu-contents" label="Package contents" hint="Your own note, for example CPU or CPU, RAM and SSD. Only staff see it." error={errorOf(labelState, "contents") ?? errorOf(state, "contents")}>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input state={state} id="pu-contents" name="contents" value={contentsText} onChange={(e) => setDraft({ id: current.id, text: e.target.value })} maxLength={200} autoComplete="off" placeholder="What is in this package" />
+              <button
+                  type="submit"
+                  formAction={labelAction}
+                  formNoValidate
+                  disabled={labelPending}
+                  className="btn-glass inline-flex min-h-[2.5rem] shrink-0 items-center justify-center rounded-full px-4 text-xs font-semibold disabled:opacity-60"
+                  data-testid="save-package-label"
+                >
+                  {labelPending ? "Saving…" : "Save label"}
+                </button>
+            </div>
+          </Field>
+          )}
           <Field id="pu-package" label="Package" error={errorOf(state, "package_id")}>
-            <Select state={state} id="pu-package" name="package_id" value={current.id} onChange={(e) => setSelected(e.target.value)}>
+            <Select state={state} id="pu-package" name="package_id" value={current.id} onChange={(e) => choose(e.target.value)}>
               {packages.map((p) => (
                 <option key={p.id} value={p.id}>
                   Package {p.position} of {packages.length}
@@ -183,6 +307,8 @@ export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackag
               ))}
             </Select>
           </Field>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field id="pu-number" label="Tracking number" error={errorOf(state, "tracking_number")}>
             <Input state={state} id="pu-number" name="tracking_number" defaultValue={current.trackingNumber ?? ""} maxLength={80} autoComplete="off" />
           </Field>
@@ -212,14 +338,8 @@ export function PackageUpdateCompactForm({ orderId, packages, mode, canAddPackag
           <Submit pending={pending} pendingLabel="Saving…">
             {correction ? "Add correction" : "Add tracking update"}
           </Submit>
-          {canAddPackage ? (
-            <button type="submit" formAction={addAction} formNoValidate disabled={addPending} className="btn-glass inline-flex min-h-[2.5rem] items-center rounded-full px-4 text-sm font-semibold" data-testid="add-package">
-              {addPending ? "Adding…" : "Add a package"}
-            </button>
-          ) : null}
         </div>
       </form>
-      <Feedback state={addState} />
     </div>
   );
 }
@@ -285,13 +405,48 @@ export function MoneySections({ costs, payments }: { costs: ReactNode | null; pa
   );
 }
 
-export function SimpleCostForm({ orderId, entryId, entries }: { orderId: string; entryId: string; entries: number }) {
+/**
+ * The two views of the costs area: "Costs & cashback" (the default: the purchase-cost and cashback tables) and "Amount paid now" (only the owner's private entries). Both views are drawn by the
+ * server and only one is shown; the two summary bars live OUTSIDE this switch, so every total stays readable in either view.
+ */
+export function CostsViewToggle({ costsView, paidNowView }: { costsView: ReactNode; paidNowView: ReactNode }) {
+  const [view, setView] = useState<"costs" | "paid">("costs");
+  const options = [
+    { value: "costs", label: "Costs & cashback" },
+    { value: "paid", label: "Amount paid now" },
+  ] as const;
+  return (
+    <div className="flex flex-col gap-4" data-testid="costs-view-toggle" data-view={view}>
+      <div role="group" aria-label="Show" className="inline-flex flex-wrap gap-2">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={view === o.value}
+            onClick={() => setView(o.value)}
+            className={`inline-flex min-h-[2.25rem] items-center rounded-full px-4 text-xs font-semibold ${view === o.value ? "btn-red" : "btn-glass"}`}
+            data-testid={`costs-view-button-${o.value}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <div hidden={view !== "costs"} data-testid="costs-view-costs">{costsView}</div>
+      <div hidden={view !== "paid"} data-testid="costs-view-paid">{paidNowView}</div>
+    </div>
+  );
+}
+
+export function SimpleCostForm({ orderId, entryId, entries, allowPaidNow = false }: { orderId: string; entryId: string; entries: number; allowPaidNow?: boolean }) {
   const [state, action, pending] = useStaffForm(addCostSimpleAction);
   // The entry id is chosen once per entry: a double click or a retry saves nothing twice. It changes after a saved entry.
   const key = useIdempotencyKey(`simple-cost:${orderId}`, entryId, String(entries), state);
   // The two kinds of entry share the same fields, so what is typed survives a switch between them.
-  const [type, setType] = useState<"purchase" | "cashback">("purchase");
+  const [type, setType] = useState<(typeof ENTRY_TYPES)[number]["value"]>("purchase");
   const cashback = type === "cashback";
+  const paidNow = type === "paid_now";
+  // "Amount paid now" is offered only to the person who can see it (the page loads it only for them, and the database checks again).
+  const types = ENTRY_TYPES.filter((t) => allowPaidNow || t.value !== "paid_now");
   return (
     <form action={action} noValidate className="flex flex-col gap-3" data-testid="simple-cost-form" data-entry-type={type}>
       <input type="hidden" name="order_id" value={orderId} />
@@ -300,19 +455,37 @@ export function SimpleCostForm({ orderId, entryId, entries }: { orderId: string;
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-xs font-semibold uppercase tracking-[0.16em] text-text-muted">Entry type</legend>
         <div role="radiogroup" aria-label="Entry type" className="inline-flex flex-wrap gap-2">
-          {ENTRY_TYPES.map((t) => (
+          {types.map((t) => (
             <label key={t.value} className={`inline-flex min-h-[2.25rem] cursor-pointer items-center rounded-full px-4 text-xs font-semibold ${type === t.value ? "btn-red" : "btn-glass"}`}>
               <input type="radio" name="entry_type" value={t.value} checked={type === t.value} onChange={() => setType(t.value)} className="sr-only" data-testid={`entry-type-${t.value}`} />
               {t.label}
             </label>
           ))}
         </div>
+        {paidNow ? (
+          <p className="text-xs text-text-muted" data-testid="paid-now-note">
+            A private note for you. It is not a cost, a cashback or a customer payment, and it changes no total, balance or report. The date is recorded automatically.
+          </p>
+        ) : null}
         {cashback ? (
           <p className="text-xs text-text-muted" data-testid="cashback-note">
             Only cashback you have actually received. It is recorded as a separate credit and lowers the direct costs; it never changes what the customer pays or owes.
           </p>
         ) : null}
       </fieldset>
+      {paidNow ? (
+        <div className="grid gap-3 sm:grid-cols-[1fr_10rem_auto] sm:items-end" data-testid="paid-now-fields">
+          <Field id="sc-desc" label="Description" error={errorOf(state, "description")}>
+            <Input state={state} id="sc-desc" name="description" maxLength={200} autoComplete="off" />
+          </Field>
+          <Field id="sc-amount" label="Amount (QAR)" error={errorOf(state, "amount")}>
+            <Input state={state} id="sc-amount" name="amount" inputMode="decimal" placeholder="0.00" maxLength={16} autoComplete="off" />
+          </Field>
+          <Submit pending={pending} pendingLabel="Saving…">
+            Save amount
+          </Submit>
+        </div>
+      ) : (
       <div className="grid gap-3 sm:grid-cols-[12rem_1fr_10rem_auto] sm:items-end">
         <Field id="sc-vendor" label={cashback ? "Cashback vendor" : "Vendor"} error={errorOf(state, "vendor")}>
           <Select state={state} id="sc-vendor" name="vendor" defaultValue="">
@@ -336,6 +509,7 @@ export function SimpleCostForm({ orderId, entryId, entries }: { orderId: string;
           {cashback ? "Add cashback" : "Add cost"}
         </Submit>
       </div>
+      )}
     </form>
   );
 }
@@ -400,11 +574,11 @@ export function ConfirmRemove({
   consequence: string;
   confirmLabel: string;
   fields: Record<string, string>;
-  action: "cost" | "payment" | "cashback";
+  action: "cost" | "payment" | "cashback" | "paid_now";
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [state, formAction, pending] = useStaffForm(action === "cost" ? removeCostSimpleAction : action === "cashback" ? removeCashbackSimpleAction : reversePaymentSimpleAction);
+  const [state, formAction, pending] = useStaffForm(action === "cost" ? removeCostSimpleAction : action === "cashback" ? removeCashbackSimpleAction : action === "paid_now" ? removePaidNowAction : reversePaymentSimpleAction);
   return (
     <>
       <button type="button" onClick={() => ref.current?.showModal()} className="text-xs font-semibold text-text-secondary hover:text-error" aria-label={`${label}: ${title}`} data-testid={`${action}-remove`}>

@@ -1033,13 +1033,13 @@ suite("order costs, completion dates and financial reporting (PLAT-0006): real P
       const id = mkOrder({ customer: cust, total: 1500001, discount: { mode: "fixed", amount_minor: 100000, reason: "owner discount for the test" }, points: 100, costs: [cost({ amount_minor: 1 })] });
       commit(`select admin.transition_order('${id}', 'awaiting_deposit');`);
       const o = orderRow(id);
-      assert.equal(o.deposit_required_minor, 900001, "60 percent of the ORIGINAL gross, not of the net");
+      assert.equal(o.deposit_required_minor, 840001, "60 percent (the rate of the ORIGINAL gross) of the total after discount: 14,000.01");
       assert.equal(o.deposit_rate_bps, 6000);
       assert.equal(o.net_payable_minor, 1500001 - 100000 - 1000);
       assert.equal(count(`select count(*) from public.loyalty_ledger where order_id = '${id}' and entry_type = 'redemption'`), 1);
       // costs and completion never touch the deposit, the totals or the ledger
       addCost(id, cost({ amount_minor: 99 }));
-      assert.equal(orderRow(id).deposit_required_minor, 900001);
+      assert.equal(orderRow(id).deposit_required_minor, 840001);
       assert.equal(orderRow(id).total_minor, 1500001);
     });
   });

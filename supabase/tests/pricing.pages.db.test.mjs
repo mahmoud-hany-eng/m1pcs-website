@@ -60,6 +60,8 @@ suite("the pricing and rewards screens, rendered with the database's own answers
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
+    orderPaidNow: async (oid) => q(`select admin.order_paid_now(${lit(oid)})::text`, who),
+    orderPackageLabels: async (oid) => q(`select admin.order_package_labels(${lit(oid)})::text`, who),
     orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
@@ -104,8 +106,8 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       assert.match(t, /Final amount payable/);
       assert.match(t, /Loyalty credit \(435 points\)/);
       assert.match(t, /Points used as a credit on this order\. Not a payment\./);
-      assert.match(t, /After the deposit, QAR 3,119\.41 is still to pay in cash or Fawran/);
-      assert.match(t, /\(25% of the whole original total\)|worked out from the order total before any discount or loyalty credit/);
+      assert.match(t, /After the deposit, QAR 3,144.41 is still to pay in cash or Fawran/);
+      assert.match(t, /The original order total sets the rate\. The deposit is calculated on the total after discount\./);
     });
 
     it("who authorized the discount, when and why is shown to staff, with the redemption record", async () => {
@@ -181,7 +183,7 @@ suite("the pricing and rewards screens, rendered with the database's own answers
       assert.match(t, /Loyalty credit \(435 points\)/);
       assert.match(t, /Points used as a credit on this order\. Not a payment\./);
       assert.match(t, /Paid so far Cash or Fawran received\./);
-      assert.match(t, /Recommended deposit: QAR 1,087\.64\s*\. It is worked out from the order value before the discount, so a discount or loyalty credit does not lower it/);
+      assert.match(t, /Recommended deposit: QAR 1,062\.64\s*\. The original order total sets the rate, and the deposit is calculated on the total after the discount\. Loyalty credit does not lower it/);
       assert.equal(JSON.stringify(mine).includes("private reason text"), false, "the discount's reason never reaches the customer's row");
       // the order list's card shows what is payable
       const card = text(renderToStaticMarkup(dashboard.OrderCard({ order: summary })));

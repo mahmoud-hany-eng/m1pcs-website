@@ -2,7 +2,7 @@
 import "server-only";
 import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } from "./gateway";
 import type {
-  AuditRow, OrderCashbackView, OrderPackagesView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
+  AuditRow, OrderCashbackView, OrderPackagesView, OrderPaidNowView, PayLaterRow, ClaimCodeRow, CompletedOrdersPage, CustomerDetail, CustomerListRow, CustomerOrdersPage, CustomersPage, CustomersSort, DashboardSummary, DepositPreview, FinancialReport,
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount, CustomerMergeOverview,
 } from "./types";
@@ -47,7 +47,8 @@ export function staffApi(staff: VerifiedStaff) {
     myStaffProfile: () => call<StaffHeaderProfile | null>("my_staff_profile"),
     permissions: () => call<string[]>("my_permissions"),
     dashboard: () => call<DashboardSummary>("dashboard_summary"),
-    previewDeposit: (totalMinor: number) => call<DepositPreview>("preview_deposit", [totalMinor]),
+    previewDeposit: (totalMinor: number, discountMinor = 0) =>
+      discountMinor > 0 ? call<DepositPreview>("preview_deposit_after_discount", [totalMinor, discountMinor]) : call<DepositPreview>("preview_deposit", [totalMinor]),
 
     searchCustomers: (query: string, limit = 25) => call<CustomerListRow[]>("search_customers", [query, limit]),
     // The Customers page: one page of customers, searched, sorted and counted by the database (historical customers first by default).
@@ -301,6 +302,13 @@ export function staffApi(staff: VerifiedStaff) {
       return { id: value, replayed };
     },
     voidOrderCashback: (cashbackId: string, expectedVersion: number, reason: string) => call<number>("void_order_cashback", [cashbackId, expectedVersion, reason]),
+    // PLAT-0025: the package label (admin only), package deletion, and the private "Amount paid now" tracker (finance access only, checked again in the database).
+    orderPackageLabels: (orderId: string) => call<Record<string, string>>("order_package_labels", [orderId]),
+    setPackageContents: (packageId: string, contents: string) => call<{ package_id: string; contents: string | null; changed: boolean }>("set_package_contents", [packageId, contents]),
+    deleteOrderPackage: (packageId: string) => call<{ deleted_package_id: string; remaining: number; selected_package_id: string | null }>("delete_order_package", [packageId]),
+    orderPaidNow: (orderId: string) => call<OrderPaidNowView>("order_paid_now", [orderId]),
+    addOrderPaidNow: (orderId: string, entryId: string, description: string, amountMinor: number) => call<string>("add_order_paid_now", [orderId, entryId, description, amountMinor]),
+    voidOrderPaidNow: (entryId: string, expectedVersion: number, reason: string) => call<number>("void_order_paid_now", [entryId, expectedVersion, reason]),
     orderCostVendors: (orderId: string) => call<Record<string, string>>("order_cost_vendors", [orderId]),
     recordPayLater: (orderId: string, method: string, amountMinor: number) => call<string>("record_paylater", [orderId, method, amountMinor]),
     orderPayLater: (orderId: string) => call<PayLaterRow[]>("order_paylater", [orderId]),

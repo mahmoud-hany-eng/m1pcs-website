@@ -59,6 +59,8 @@ suite("the historical import screens in a real browser: desktop and phone widths
     orderPackages: async (id) => q(`select admin.order_packages(${lit(id)})::text`, AS.olivia),
     orderCostVendors: async (id) => q(`select admin.order_cost_vendors(${lit(id)})::text`, AS.olivia),
     orderCashback: async (id) => q(`select admin.order_cashback(${lit(id)})::text`, AS.olivia),
+    orderPaidNow: async (id) => q(`select admin.order_paid_now(${lit(id)})::text`, AS.olivia),
+    orderPackageLabels: async (id) => q(`select admin.order_package_labels(${lit(id)})::text`, AS.olivia),
     orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (id) => q(`select admin.order_paylater(${lit(id)})::text`, AS.olivia),
     getOrder: async (id) => q(`select admin.get_order(${lit(id)})::text`, AS.olivia),

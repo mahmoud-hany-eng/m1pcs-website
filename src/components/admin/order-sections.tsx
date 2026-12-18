@@ -5,13 +5,13 @@
  */
 import type { ReactNode } from "react";
 import { CostsCompleteForm } from "@/components/admin/forms";
-import { ConfirmRemove, SimpleCostForm, SimplePaymentForm } from "@/components/admin/simple-forms";
+import { ConfirmRemove, CostsViewToggle, SimpleCostForm, SimplePaymentForm } from "@/components/admin/simple-forms";
 import { Badge, DataTable, Money } from "@/components/admin/ui";
 import { describeRevision } from "@/lib/staff/finance";
 import { formatQar } from "@/lib/platform/money";
 import { formatWhen } from "@/lib/staff/format";
 import { orderMoney, paymentMethodLabel, paymentTypeLabel, vendorCell, type OrderMoney } from "@/lib/staff/simplify";
-import type { OrderCashbackView, OrderCostsView, OrderDetail, PayLaterRow } from "@/lib/staff/types";
+import type { OrderCashbackView, OrderCostsView, OrderDetail, OrderPaidNowView, PayLaterRow } from "@/lib/staff/types";
 
 function Card({ label, children, hint, tone = "default", testId }: { label: string; children: ReactNode; hint?: ReactNode; tone?: "default" | "red"; testId: string }) {
   return (
@@ -83,7 +83,11 @@ export function OrderSummaryCards({ order, costs, cashback = null, refundedMinor
   );
 }
 
-export function CostsPanel({ view, vendors, cashback = null, entryId }: { view: OrderCostsView; vendors: Record<string, string>; cashback?: OrderCashbackView | null; entryId: string }) {
+/**
+ * The costs area of an order. The two summary bars (Purchase costs | Cashback received | Net direct costs, then the owner's private Amount paid now) are always drawn; the toggle above the tables
+ * only switches between the cost and cashback tables and the private entries. `paidNow` is null for anyone who cannot read it, and then nothing about it exists on the page.
+ */
+export function CostsPanel({ view, vendors, cashback = null, paidNow = null, entryId }: { view: OrderCostsView; vendors: Record<string, string>; cashback?: OrderCashbackView | null; paidNow?: OrderPaidNowView | null; entryId: string }) {
   const active = view.entries.filter((e) => e.status === "active");
   const s = view.summary;
   const complete = s.cost_state === "complete";
@@ -96,34 +100,34 @@ export function CostsPanel({ view, vendors, cashback = null, entryId }: { view: 
         : cashback?.exceeds
           ? "The cashback received is more than the purchase costs. Correct the purchase costs or remove a cashback entry first."
           : null;
-  return (
-    <div className="glass glass-flat flex flex-col gap-4 p-4 sm:p-5" data-testid="costs-section">
-      <DataTable
-        rows={active}
-        rowKey={(e) => e.id}
-        empty="No cost has been recorded for this order. A missing cost is never counted as zero."
-        columns={[
-          { key: "vendor", header: "Vendor", cell: (e) => { const v = vendorCell(vendors[e.id], e.category); return v.legacy ? <span className="text-text-muted" title="Entered before vendors were recorded">{v.text}</span> : v.text; }, primary: true },
-          { key: "description", header: "Description", cell: (e) => e.description },
-          { key: "amount", header: "Amount (QAR)", cell: (e) => <Money minor={e.amount_minor} />, align: "right" },
-          {
-            key: "remove",
-            header: "",
-            cell: (e) =>
-              view.can_edit ? (
-                <ConfirmRemove
-                  action="cost"
-                  label="Remove"
-                  title={`Remove ${e.description}?`}
-                  consequence={`The cost of ${formatQar(e.amount_minor)} stops counting in the order's profit and the reports. It stays in the order's history.`}
-                  confirmLabel="Remove"
-                  fields={{ order_id: view.order_id, cost_id: e.id, expected_version: String(e.version) }}
-                />
-              ) : null,
-            align: "right",
-          },
-        ]}
-      />
+  const costsView = (
+    <div className="flex flex-col gap-4">
+        <DataTable
+          rows={active}
+          rowKey={(e) => e.id}
+          empty="No cost has been recorded for this order. A missing cost is never counted as zero."
+          columns={[
+            { key: "vendor", header: "Vendor", cell: (e) => { const v = vendorCell(vendors[e.id], e.category); return v.legacy ? <span className="text-text-muted" title="Entered before vendors were recorded">{v.text}</span> : v.text; }, primary: true },
+            { key: "description", header: "Description", cell: (e) => e.description },
+            { key: "amount", header: "Amount (QAR)", cell: (e) => <Money minor={e.amount_minor} />, align: "right" },
+            {
+              key: "remove",
+              header: "",
+              cell: (e) =>
+                view.can_edit ? (
+                  <ConfirmRemove
+                    action="cost"
+                    label="Remove"
+                    title={`Remove ${e.description}?`}
+                    consequence={`The cost of ${formatQar(e.amount_minor)} stops counting in the order's profit and the reports. It stays in the order's history.`}
+                    confirmLabel="Remove"
+                    fields={{ order_id: view.order_id, cost_id: e.id, expected_version: String(e.version) }}
+                  />
+                ) : null,
+              align: "right",
+            },
+          ]}
+        />
       {cashback ? (
         <div className="flex flex-col gap-3" data-testid="cashback-section">
           <h4 className="text-sm font-semibold text-white">Cashback received</h4>
@@ -154,6 +158,47 @@ export function CostsPanel({ view, vendors, cashback = null, entryId }: { view: 
               },
             ]}
           />
+        </div>
+      ) : null}
+    </div>
+  );
+  const paidRows = paidNow?.entries.filter((k) => k.status === "active") ?? [];
+  const paidNowView = paidNow ? (
+    <div className="flex flex-col gap-3" data-testid="paid-now-section">
+      <h4 className="text-sm font-semibold text-white">Amount paid now</h4>
+      <DataTable
+        rows={paidRows}
+        rowKey={(k) => k.id}
+        empty="Nothing has been noted here for this order."
+        columns={[
+          { key: "description", header: "Description", cell: (k) => k.description, primary: true },
+          { key: "at", header: "Date", cell: (k) => formatWhen(k.created_at) },
+          { key: "amount", header: "Amount (QAR)", cell: (k) => <Money minor={k.amount_minor} />, align: "right" },
+          {
+            key: "remove",
+            header: "",
+            cell: (k) =>
+              paidNow.can_edit ? (
+                <ConfirmRemove
+                  action="paid_now"
+                  label="Remove"
+                  title={`Remove the ${formatQar(k.amount_minor)} entry?`}
+                  consequence="The Amount paid now total goes down by this amount. Nothing else changes. The entry stays in the order's history."
+                  confirmLabel="Remove"
+                  fields={{ order_id: view.order_id, paid_now_id: k.id, expected_version: String(k.version) }}
+                />
+              ) : null,
+            align: "right",
+          },
+        ]}
+      />
+    </div>
+  ) : null;
+  return (
+    <div className="glass glass-flat flex flex-col gap-4 p-4 sm:p-5" data-testid="costs-section">
+      {paidNowView ? <CostsViewToggle costsView={costsView} paidNowView={paidNowView} /> : costsView}
+      {cashback ? (
+        <>
           <dl className="grid gap-2 rounded-glass-sm border border-border bg-black/20 p-3 text-sm sm:grid-cols-3" data-testid="cost-breakdown">
             <div>
               <dt className="text-xs text-text-muted">Purchase costs</dt>
@@ -173,11 +218,19 @@ export function CostsPanel({ view, vendors, cashback = null, entryId }: { view: 
               The cashback received is more than the purchase costs recorded. The net cost is shown as the purchase costs minus the cashback, never below zero: check the entries.
             </p>
           ) : null}
-        </div>
+        </>
+      ) : null}
+      {paidNow ? (
+        <dl className="rounded-glass-sm border border-border bg-black/20 p-3 text-sm" data-testid="paid-now-bar">
+          <div>
+            <dt className="text-xs text-text-muted">Amount paid now</dt>
+            <dd className="font-display text-base font-semibold text-white" data-testid="paid-now-total"><Money minor={paidNow.total_minor} /></dd>
+          </div>
+        </dl>
       ) : null}
       {view.can_edit ? (
         <>
-          <SimpleCostForm orderId={view.order_id} entryId={entryId} entries={view.entries.length + (cashback?.entries.length ?? 0)} />
+          <SimpleCostForm orderId={view.order_id} entryId={entryId} entries={view.entries.length + (cashback?.entries.length ?? 0) + (paidNow?.entries.length ?? 0)} allowPaidNow={paidNow !== null && paidNow.can_edit} />
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
             <p className="text-xs text-text-muted">{complete ? "Costs declared complete: the profit is final." : "Declare the costs complete once every cost of this order is entered."}</p>
             <CostsCompleteForm orderId={view.order_id} complete={complete} blockedReason={blocked} />

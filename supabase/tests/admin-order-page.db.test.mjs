@@ -80,6 +80,8 @@ suite("the staff order page, rendered with the hosted synthetic order's data (re
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`),
+    orderPaidNow: async (oid) => q(`select admin.order_paid_now(${lit(oid)})::text`),
+    orderPackageLabels: async (oid) => q(`select admin.order_package_labels(${lit(oid)})::text`),
     orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`),
   };

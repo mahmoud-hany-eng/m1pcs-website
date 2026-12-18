@@ -24,10 +24,26 @@ const { renderToStaticMarkup } = require("react-dom/server");
 const lines = (out) => out.split("\n").filter((l) => l !== "");
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const tag = (html, testId) => new RegExp(`<[a-z]+[^>]*data-testid="${testId}"[^>]*>`).exec(html)?.[0] ?? null;
-const block = (html, testId) => {
-  const m = new RegExp(`<([a-z]+)[^>]*data-testid="${testId}"[^>]*>([\\s\\S]*?)</\\1>`).exec(html);
-  return m ? m[2] : null;
+
+// The inner HTML of the element with this test id. A <div> is read up to ITS OWN closing tag (nested divs are balanced), so a section may contain other divs.
+const innerHtml = (html, testId) => {
+  const open = new RegExp(`<([a-z0-9]+)[^>]*data-testid="${testId}"[^>]*>`).exec(html);
+  if (!open) return null;
+  const tagName = open[1];
+  if (tagName !== "div") {
+    const m = new RegExp(`<${tagName}[^>]*data-testid="${testId}"[^>]*>([\\s\\S]*?)</${tagName}>`).exec(html);
+    return m ? m[1] : null;
+  }
+  const re = /<(\/?)div\b[^>]*>/g;
+  re.lastIndex = open.index + open[0].length;
+  let depth = 1;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(open.index + open[0].length, m.index);
+  }
+  return null;
 };
+const block = (html, testId) => innerHtml(html, testId);
 const names = (html) => [...html.matchAll(/<(?:input|select)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]);
 const num = (v) => (v === null || v === undefined ? "null" : String(Number(v)));
 const lit = (v) => (v === null || v === undefined ? "null" : `'${String(v).replaceAll("'", "''")}'`);
@@ -58,6 +74,8 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
     orderPricingContext: async (cid) => q(`select admin.order_pricing_context(${lit(cid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
+    orderPaidNow: async (oid) => q(`select admin.order_paid_now(${lit(oid)})::text`, who),
+    orderPackageLabels: async (oid) => q(`select admin.order_package_labels(${lit(oid)})::text`, who),
     orderTestMark: async () => ({ available: false, marked: false }),
     nextOrderRefPreview: async () => q(`select admin.next_order_ref_preview()::text`, who),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
@@ -163,7 +181,7 @@ suite("the simplified screens, rendered with the database's own answers (PLAT-00
     // the order is in Live Tracking, so the compact form is available, with the fields the owner listed
     const form = block(html, "package-update-form");
     assert.ok(form, "the compact tracking form is on the page");
-    assert.deepEqual([...new Set(names(form).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["package_id", "status", "tracking_number", "carrier", "location", "message", "share_present", "share_tracking"]);
+    assert.deepEqual([...new Set(names(form).filter((n) => !["order_id", "idempotency_key"].includes(n)))], ["contents", "package_id", "status", "tracking_number", "carrier", "location", "message", "share_present", "share_tracking"]);
     assert.match(text(form), /Add tracking update/);
     assert.match(text(from(html, "workflow-stage")), /Awaiting deposit/);
     assert.doesNotMatch(text(html), /Order received.*Awaiting deposit.*Deposit confirmed/s, "the journey starts at Awaiting deposit");

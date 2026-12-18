@@ -47,7 +47,7 @@ export default async function PoliciesPage() {
         {tiers ? (
           <div className="mb-5">
             <p className="mb-3 text-sm text-text-secondary">
-              The deposit is a percentage of the <span className="font-semibold text-white">whole original order total</span> (before any discount or redeemed loyalty points, which never lower it), chosen by that total, rounded to the nearest dirham (a half rounds up). It is recorded as paid only after a staff member confirms receipt.
+              The percentage is chosen by the <span className="font-semibold text-white">whole original order total</span> (before any discount). The deposit is that percentage of the total <span className="font-semibold text-white">after the discount</span> (redeemed loyalty points never lower it), rounded to the nearest dirham (a half rounds up). It is recorded as paid only after a staff member confirms receipt.
             </p>
             <DataTable
               rows={tiers.map((tier, index) => ({ tier, index }))}

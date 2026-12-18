@@ -427,6 +427,8 @@ export interface DepositPreview {
   rate_bps: number | null;
   policy_version: number;
   rule: string;
+  /** The subtotal the deposit was worked out on (the total less the discount). */
+  after_discount_minor?: number;
 }
 export interface AuditRow {
   id: number;
@@ -695,10 +697,29 @@ export interface OrderPackage {
   carrier: string | null;
   /** May the customer see the tracking number and the carrier or link? (They are kept either way.) */
   share_tracking?: boolean;
+  /** What is in the package, in the owner's own words. Admin only: it is never part of a customer's view. */
+  contents?: string | null;
   status: string;
   updated_at: string;
   /** Newest first. */
   events: PackageEvent[];
+}
+export interface OrderPaidNowEntry {
+  id: string;
+  description: string;
+  amount_minor: number;
+  status: "active" | "voided";
+  version: number;
+  created_at: string;
+  by: string | null;
+  voided_at: string | null;
+  voided_by: string | null;
+}
+/** The owner's private "Amount paid now" tracker for one order. It is read by nothing else. */
+export interface OrderPaidNowView {
+  total_minor: number;
+  can_edit: boolean;
+  entries: OrderPaidNowEntry[];
 }
 export interface OrderPackagesView {
   /** Whole PC / component / bundle, or null for an order that was not created with the simplified form. */

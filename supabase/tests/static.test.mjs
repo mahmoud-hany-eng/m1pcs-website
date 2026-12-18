@@ -108,6 +108,9 @@ describe("migrations are well formed", () => {
       "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.login_challenges",
       "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.signup_continuations",
       "20261221120000_delete_choices_unlinked_accounts_handoff.sql: private.totp_challenges",
+      // PLAT-0025: deleting a package removes its label and the package itself, after its whole record was copied to private.order_package_archive
+      "20261223120000_admin_order_improvements.sql: private.order_package_labels",
+      "20261223120000_admin_order_improvements.sql: public.order_packages",
     ]);
   });
 

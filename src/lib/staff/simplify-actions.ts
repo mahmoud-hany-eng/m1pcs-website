@@ -12,7 +12,7 @@ import { echoValues, type StaffFormState } from "./form-state";
 import { StaffOperationError } from "./gateway";
 import { DENIED, failureState } from "./outcomes";
 import { isUuid, parseEntryId, parseExpectedPaid, parseExpectedVersion, parseIdempotencyKey, parsePricing, STALE_FORM_MESSAGE } from "./validation";
-import { LEDGER_PURPOSE, entryType, parseCashback, parsePackageUpdate, parseSimpleCost, parseSimpleOrder, parseSimplePayment } from "./simplify";
+import { LEDGER_PURPOSE, entryType, parseCashback, parsePackageContents, parsePackageUpdate, parsePaidNow, parseSimpleCost, parseSimpleOrder, parseSimplePayment } from "./simplify";
 
 const field = (form: FormData, name: string): string => {
   const value = form.get(name);
@@ -106,9 +106,9 @@ export async function addPackageAction(_previous: StaffFormState, formData: Form
   const orderId = field(formData, "order_id");
   return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "tracking.publish", formData, async ({ api }) => {
     if (!isUuid(orderId)) return badId();
-    const { position } = await api.addOrderPackage(orderId);
+    const { package_id: newId, position } = await api.addOrderPackage(orderId);
     revalidatePath(`/admin/orders/${orderId}`);
-    return { status: "success", message: `Package ${position} was added.` };
+    return { status: "success", message: `Package ${position} was added.`, packageId: newId };
   });
 }
 
@@ -121,9 +121,43 @@ export async function updatePackageAction(_previous: StaffFormState, formData: F
     if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
     // The checkbox is an explicit choice only when the form says it was shown; otherwise the visibility stays exactly as it is.
     const share = formData.get("share_present") === "1" ? formData.get("share_tracking") === "yes" : null;
+    // A label typed in the form is saved with it, so it is never silently lost. It writes no tracking update and tells nobody.
+    let labelSaved = false;
+    if (formData.has("contents")) {
+      const label = parsePackageContents(formData);
+      if (!label.ok) return { status: "error", fieldErrors: label.errors };
+      labelSaved = (await api.setPackageContents(packageId, label.value)).changed;
+    }
     const { changed } = await api.updateOrderPackage(packageId, parsed.value.trackingNumber, parsed.value.carrier, parsed.value.status, parsed.value.message, parsed.value.location, share);
     revalidatePath(`/admin/orders/${orderId}`);
+    if (!changed && labelSaved) return { status: "success", message: "The package label was saved. Nothing was added to the tracking and the customer was not told." };
     return { status: "success", message: changed ? "The package was updated." : "Nothing was different, so nothing was added." };
+  });
+}
+
+/** Saves the package's contents label on its own: no tracking update is invented and the customer is not told. Admin only. */
+export async function setPackageContentsAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  const packageId = field(formData, "package_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "tracking.publish", formData, async ({ api }) => {
+    if (!isUuid(orderId) || !isUuid(packageId)) return badId();
+    const parsed = parsePackageContents(formData);
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    const { changed } = await api.setPackageContents(packageId, parsed.value);
+    revalidatePath(`/admin/orders/${orderId}`);
+    return { status: "success", message: changed ? (parsed.value ? "The package label was saved." : "The package label was cleared.") : "The label was already like that.", packageId };
+  });
+}
+
+/** Deletes one package. The database refuses the last one, archives the package's history first and closes the numbering. */
+export async function deletePackageAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  const packageId = field(formData, "package_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "tracking.publish", formData, async ({ api }) => {
+    if (!isUuid(orderId) || !isUuid(packageId)) return badId();
+    const result = await api.deleteOrderPackage(packageId);
+    revalidatePath(`/admin/orders/${orderId}`);
+    return { status: "success", message: "The package was deleted. Its history is kept in the order's records.", packageId: result.selected_package_id ?? undefined };
   });
 }
 
@@ -161,6 +195,15 @@ export async function addCostSimpleAction(_previous: StaffFormState, formData: F
   return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "finance.manage", formData, async ({ api }) => {
     if (!isUuid(orderId)) return badId();
     const entryId = parseEntryId(formData);
+    if (entryType(formData) === "paid_now") {
+      // The owner's private tracker: it is stored apart from the costs, the cashback and every payment, and only its own total changes.
+      const parsed = parsePaidNow(formData);
+      if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+      if (!entryId) return { status: "error", message: STALE_FORM_MESSAGE };
+      await api.addOrderPaidNow(orderId, entryId, parsed.value.description, parsed.value.amountMinor);
+      revalidatePath(`/admin/orders/${orderId}`);
+      return { status: "success", message: "The amount was saved. It is a private note: it changes no cost, payment or balance." };
+    }
     if (entryType(formData) === "cashback") {
       const parsed = parseCashback(formData);
       if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
@@ -175,6 +218,20 @@ export async function addCostSimpleAction(_previous: StaffFormState, formData: F
     const { replayed } = await api.addOrderCostSimple(orderId, entryId, parsed.value.vendor, parsed.value.description, parsed.value.amountMinor);
     refreshOrder(orderId);
     return { status: "success", message: replayed ? "This cost was already saved, so nothing was added again." : "The cost was saved." };
+  });
+}
+
+/** Removes a private "Amount paid now" entry: it is voided (kept in the history) and leaves the total. */
+export async function removePaidNowAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  const entryId = field(formData, "paid_now_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "finance.manage", formData, async ({ api }) => {
+    if (!isUuid(orderId) || !isUuid(entryId)) return badId();
+    const version = parseExpectedVersion(formData);
+    if (version === null) return { status: "error", message: STALE_FORM_MESSAGE };
+    await api.voidOrderPaidNow(entryId, version, "Removed by the owner");
+    revalidatePath(`/admin/orders/${orderId}`);
+    return { status: "success", message: "The entry was removed. It stays in the order's history." };
   });
 }
 

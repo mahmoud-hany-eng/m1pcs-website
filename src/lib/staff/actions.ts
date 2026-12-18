@@ -149,9 +149,8 @@ export async function transitionOrderAction(_previous: StaffFormState, formData:
     } else {
       await api.transitionOrder(orderId, toStatus, reasonText || null);
     }
-    revalidatePath(`/admin/orders/${orderId}`);
-    revalidatePath("/admin/orders");
-    revalidatePath("/admin");
+    // No revalidatePath here on purpose (PLAT-0025): it made this response carry the whole re-rendered order page (about 275 KB), and the button stayed "Updating…" until all of it had
+    // arrived. The answer is now a few bytes; the form reloads the page itself, so the badge and the timeline show the saved status.
     return { status: "success", message: "The status was updated." };
   });
 }
@@ -287,12 +286,13 @@ export interface DepositPreviewResult {
 }
 
 /** What deposit the schedule would ask for on a total. Nothing is saved; the deposit is fixed when the order is confirmed. */
-export async function previewDepositAction(totalMinor: number): Promise<DepositPreviewResult> {
+export async function previewDepositAction(totalMinor: number, discountMinor = 0): Promise<DepositPreviewResult> {
   const ctx = await requireStaff("/admin/orders/new");
   if (!ctx.can("orders.read")) return { ok: false, message: DENIED };
   if (!Number.isSafeInteger(totalMinor) || totalMinor <= 0 || totalMinor > 100_000_000_000) return { ok: false, message: "Add priced items first." };
   try {
-    const quote = await ctx.api.previewDeposit(totalMinor);
+    if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > totalMinor) return { ok: false, message: "The discount cannot be more than the order total." };
+    const quote = await ctx.api.previewDeposit(totalMinor, discountMinor);
     return { ok: true, message: `${formatQar(quote.amount_minor)} (${quote.rule})` };
   } catch (error) {
     if (error instanceof StaffOperationError) return { ok: false, message: error.message };

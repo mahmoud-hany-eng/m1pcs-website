@@ -102,7 +102,7 @@ suite("the package route and the owner's refinements (PLAT-0014)", () => {
   });
 
   test("the Add Cost form has two entry types; anything else is a purchase cost; cashback needs a known vendor (Amazon among them), a description and a positive amount in QAR", () => {
-    assert.deepEqual(s.ENTRY_TYPES.map((t) => t.label), ["Purchase Cost", "Cashback"]);
+    assert.deepEqual(s.ENTRY_TYPES.map((t) => t.label), ["Purchase Cost", "Amount paid now", "Cashback"]);
     assert.equal(s.entryType(form({ entry_type: "cashback" })), "cashback");
     assert.equal(s.entryType(form({ entry_type: "purchase" })), "purchase");
     assert.equal(s.entryType(form({})), "purchase");

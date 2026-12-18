@@ -32,9 +32,28 @@ const require = createRequire(import.meta.url);
 const { renderToStaticMarkup } = require("react-dom/server");
 
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/\s+/g, " ");
+
+// The inner HTML of the element with this test id. A <div> is read up to ITS OWN closing tag (nested divs are balanced), so a section may contain other divs.
+const innerHtml = (html, testId) => {
+  const open = new RegExp(`<([a-z0-9]+)[^>]*data-testid="${testId}"[^>]*>`).exec(html);
+  if (!open) return null;
+  const tagName = open[1];
+  if (tagName !== "div") {
+    const m = new RegExp(`<${tagName}[^>]*data-testid="${testId}"[^>]*>([\\s\\S]*?)</${tagName}>`).exec(html);
+    return m ? m[1] : null;
+  }
+  const re = /<(\/?)div\b[^>]*>/g;
+  re.lastIndex = open.index + open[0].length;
+  let depth = 1;
+  for (let m = re.exec(html); m; m = re.exec(html)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return html.slice(open.index + open[0].length, m.index);
+  }
+  return null;
+};
 const inner = (html, testId) => {
-  const m = new RegExp(`<([a-z0-9]+)[^>]*data-testid="${testId}"[^>]*>([\\s\\S]*?)</\\1>`).exec(html);
-  return m ? text(m[2]).trim() : null;
+  const m = innerHtml(html, testId);
+  return m === null ? null : text(m).trim();
 };
 const has = (html, testId) => new RegExp(`data-testid="${testId}"`).test(html);
 const lit = (v) => (v === null || v === undefined ? "null" : `'${String(v).replaceAll("'", "''")}'`);
@@ -81,6 +100,8 @@ suite("the finance screens, rendered with the database's own answers (real funct
     orderPackages: async (oid) => q(`select admin.order_packages(${lit(oid)})::text`, who),
     orderCostVendors: async (oid) => q(`select admin.order_cost_vendors(${lit(oid)})::text`, who),
     orderCashback: async (oid) => q(`select admin.order_cashback(${lit(oid)})::text`, who),
+    orderPaidNow: async (oid) => q(`select admin.order_paid_now(${lit(oid)})::text`, who),
+    orderPackageLabels: async (oid) => q(`select admin.order_package_labels(${lit(oid)})::text`, who),
     orderTestMark: async () => ({ available: false, marked: false }),
     orderPayLater: async (oid) => q(`select admin.order_paylater(${lit(oid)})::text`, who),
   });
@@ -339,7 +360,7 @@ suite("the finance screens, rendered with the database's own answers (real funct
       assert.match(inner(html, "card-profit"), /Profit estimate/, "an estimate while an estimated cost remains");
       assert.match(inner(html, "card-profit"), /more costs may still come/);
       assert.ok(has(html, "simple-cost-form") && has(html, "costs-complete-form"));
-      const section = inner(html, "costs-section");
+      const section = inner(html, "costs-view-costs") ?? inner(html, "costs-section");
       assert.ok(section.includes("Estimated freight"));
       assert.match(section, /Vendor Description Amount \(QAR\)/);
       assert.match(section, /Not recorded \(earlier entry: /, "an earlier entry has no vendor and says so, with its original category");
@@ -378,7 +399,7 @@ suite("the finance screens, rendered with the database's own answers (real funct
       commit(`select admin.void_order_cost('${entry.id}', ${entry.version}, 'entered on the wrong order');`);
       const html = await orderHtml(id);
       assert.match(inner(html, "card-costs"), /None entered yet/, "the voided entry is not counted");
-      assert.ok(!inner(html, "costs-section").includes("Wrong order entry QAR") && !/<td[^>]*>Wrong order entry/.test(html), "it is no longer in the costs table");
+      assert.ok(!inner(html, "costs-view-costs").includes("Wrong order entry QAR") && !/<td[^>]*>Wrong order entry/.test(html), "it is no longer in the costs table");
       assert.ok(/Removed from the totals: Wrong order entry/.test(inner(html, "cost-history")));
     });
 

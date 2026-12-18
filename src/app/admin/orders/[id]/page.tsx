@@ -13,14 +13,15 @@ import {
 } from "@/components/admin/forms";
 import { CompletionBanner } from "@/components/admin/finance";
 import { CostsPanel, OrderSummaryCards, PaymentsPanel } from "@/components/admin/order-sections";
-import { MoneySections, PackageUpdateCompactForm, TestOrderToggle } from "@/components/admin/simple-forms";
+import { AddPackageButton, DeletePackageButton, MoneySections, PackageUpdateCompactForm, TestOrderToggle } from "@/components/admin/simple-forms";
 import { orderTypeLabel } from "@/lib/staff/simplify";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
 import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
 import { AssignReferenceForm } from "@/components/admin/reference-form";
 import { Notice } from "@/components/account/ui";
 import { WorkflowTimeline } from "@/components/workflow/WorkflowTimeline";
-import { PackageTimelines } from "@/components/workflow/PackageTimelines";
+import { PackageTimelines, type PackageStaffExtras } from "@/components/workflow/PackageTimelines";
+import { PackageSelectionProvider } from "@/components/workflow/package-selection";
 import { fulfillmentLabel } from "@/lib/workflow/labels";
 import { orderStatement } from "@/lib/platform/pricing";
 import { buildPackageNodes, buildWorkflowTimeline, type PackageInput } from "@/lib/workflow/timeline";
@@ -55,20 +56,26 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   ]);
   const historical = origin.ok && origin.value.origin === "historical_import";
   // Packages (one tracking record each), the vendor of each cost, and the PayLater approvals (not money received). A failure of any never hides the order.
-  const [packagesResult, vendorsResult, payLaterResult, cashbackResult, testMarkResult] = await Promise.all([
+  const [packagesResult, labelsResult, vendorsResult, payLaterResult, cashbackResult, paidNowResult, testMarkResult] = await Promise.all([
     historical ? null : settle(() => api.orderPackages(id)),
+    // The owner's own "Package contents" notes. A failure only leaves the labels out; the packages themselves are untouched.
+    historical ? null : settle(() => api.orderPackageLabels(id)),
     can("finance.read") ? settle(() => api.orderCostVendors(id)) : null,
     can("payments.read") ? settle(() => api.orderPayLater(id)) : null,
     // Cashback received (a separate credit that nets into the direct costs). A failure never hides the order; the costs then show without it.
     can("finance.read") ? settle(() => api.orderCashback(id)) : null,
+    // The owner's private "Amount paid now" tracker. Only read for a person with finance access (the database checks again); nothing else on the page uses it.
+    can("finance.read") ? settle(() => api.orderPaidNow(id)) : null,
     // DEV test database only: whether the owner can designate this order as a test order (the database answers false everywhere else)
     can("records.delete") ? settle(() => api.orderTestMark(id)) : null,
   ]);
   const testMark = testMarkResult?.ok ? testMarkResult.value : null;
-  const packages = packagesResult?.ok ? packagesResult.value.packages : [];
+  const labels = labelsResult?.ok ? labelsResult.value : {};
+  const packages = (packagesResult?.ok ? packagesResult.value.packages : []).map((p) => ({ ...p, contents: labels[p.id] ?? null }));
   const vendors = vendorsResult?.ok ? vendorsResult.value : {};
   const payLater = payLaterResult?.ok ? payLaterResult.value : [];
   const cashback = cashbackResult?.ok ? cashbackResult.value : null;
+  const paidNow = paidNowResult?.ok ? paidNowResult.value : null;
   const historicalInfo = historical && can("import.manage") ? await settle(() => api.histOrderInfo(id)) : null;
   const historicalPayments = historical && can("import.manage") ? await settle(() => api.histPayments(id)) : null;
   const fixed = order.deposit_fixed_at !== null;
@@ -89,6 +96,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     carrier: p.carrier,
     shared: p.share_tracking ?? true,
     statusLabel: packageStatusLabel(p.status),
+    contents: p.contents ?? null,
     events: p.events.map((e) => ({ id: e.id, title: packageStatusLabel(e.status), message: e.message, location: e.location, created_at: e.created_at, kind: e.kind, by: e.by })),
   }));
   const timeline = stages.length > 0
@@ -101,18 +109,26 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         packages: onCurrentWorkflow ? packageInputs : [],
       })
     : null;
-  const packageChoices = packages.map((p) => ({ id: p.id, position: p.position, share: p.share_tracking ?? true, trackingNumber: p.tracking_number, carrier: p.carrier, status: p.status }));
+  const packageChoices = packages.map((p) => ({ id: p.id, position: p.position, share: p.share_tracking ?? true, trackingNumber: p.tracking_number, carrier: p.carrier, status: p.status, contents: p.contents ?? null }));
   const notArrived = packages.filter((p) => !["arrived_in_qatar", "out_for_delivery", "delivered"].includes(p.status)).length;
   const phase = order.tracking_phase ?? null;
   const type = order.fulfillment_type ?? null;
   const correctable = order.tracking.filter((event) => !event.retracted && event.event_kind !== "correction").map((event) => ({ id: event.id, title: event.title }));
   const canPublish = can("tracking.publish");
+  // The "+" button after the package tabs and "Delete package" under the selected one: only where a package can be added now (the same condition the old bottom button had).
+  const canEditPackages = canPublish && order.status !== "cancelled" && (phase === "live" || phase === null);
+  const packageExtras: PackageStaffExtras | undefined = canEditPackages
+    ? {
+        afterTabs: <AddPackageButton orderId={order.id} />,
+        panelExtras: (pack) => <DeletePackageButton orderId={order.id} packageId={pack.id} position={pack.position} total={packages.length} contents={pack.contents} />,
+      }
+    : undefined;
   // The shipment-update form of an order that has packages: while the order is in Live Tracking it adds an event to the chosen package and never changes the order's status.
   const packageFooter = packages.length === 0 ? null : phase === "live" || phase === null ? (
     order.status === "cancelled" ? (
       <p className="text-sm text-text-muted" data-testid="tracking-closed">This order was cancelled. No further tracking updates can be added.</p>
     ) : canPublish ? (
-      <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="live" canAddPackage />
+      <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="live" />
     ) : (
       <p className="text-sm text-text-muted">Your role cannot publish tracking updates.</p>
     )
@@ -126,7 +142,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         {phase === "paused" ? "This order is on hold, so tracking updates wait until it returns to Live Tracking. " : "Live Tracking has ended for this order, so its shipment history is read-only. "}
         Adding to it now is a correction, made by the owner with a reason.
       </p>
-      {can("tracking.correct") ? <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="correction" canAddPackage={false} /> : null}
+      {can("tracking.correct") ? <PackageUpdateCompactForm orderId={order.id} packages={packageChoices} mode="correction" /> : null}
     </div>
   );
   const trackingFooter = packages.length > 0 ? packageFooter : !onCurrentWorkflow ? null : phase === "live" ? (
@@ -196,6 +212,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
 
       {historical ? null : (
         <Section title={onCurrentWorkflow ? "Order progress" : "Package tracking"} aside={onCurrentWorkflow || packages.length > 0 ? undefined : <Badge tone="paused">Earlier workflow</Badge>}>
+          <PackageSelectionProvider initialId={packages[0]?.id ?? null}>
           {timeline && (onCurrentWorkflow || packages.length === 0) ? (
             <div className="flex flex-col gap-5" data-testid="legacy-tracking">
               {packages.length === 0 ? (
@@ -209,6 +226,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
                 audience="staff"
                 updateExtras={onCurrentWorkflow && can("tracking.publish") ? (node) => <RetractTrackingForm orderId={order.id} eventId={node.id} /> : undefined}
                 trackingFooter={trackingFooter}
+                packageExtras={packageExtras}
                 branchNote={
                   onCurrentWorkflow && type === null ? (
                     <p className="rounded-glass-sm border border-warning/40 bg-warning/10 p-3 text-sm text-warning" data-testid="branch-note">
@@ -252,18 +270,19 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             </div>
           ) : packages.length > 0 ? (
             <div className="flex flex-col gap-4" data-testid="package-tracking">
-              <PackageTimelines packages={packageInputs.map(buildPackageNodes)} formatTime={formatWhen} audience="staff" />
+              <PackageTimelines packages={packageInputs.map(buildPackageNodes)} formatTime={formatWhen} audience="staff" extras={packageExtras} />
               <div className="border-t border-border pt-4">{packageFooter}</div>
             </div>
           ) : (
             <p className="text-sm text-text-muted">No tracking has been recorded for this order.</p>
           )}
+          </PackageSelectionProvider>
         </Section>
       )}
 
       {historical ? null : (
         <MoneySections
-          costs={costs?.ok ? <CostsPanel view={costs.value} vendors={vendors} cashback={cashback} entryId={randomUUID()} /> : null}
+          costs={costs?.ok ? <CostsPanel view={costs.value} vendors={vendors} cashback={cashback} paidNow={paidNow} entryId={randomUUID()} /> : null}
           payments={payments !== undefined ? <PaymentsPanel order={order} payLater={payLater} canRecord={can("payments.record")} canReverse={can("payments.reverse")} idempotencyKey={randomUUID()} /> : null}
         />
       )}
@@ -323,7 +342,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
                 </p>
               ) : null}
               <p className="mt-2 text-xs text-text-muted">
-                The deposit is worked out from the order total before any discount or loyalty credit. After the deposit,{" "}
+                The original order total sets the rate. The deposit is calculated on the total after discount. After the deposit,{" "}
                 <span className="text-text-secondary"><Money minor={order.cash_balance_after_deposit_minor ?? 0} /></span> is still to pay in cash or Fawran.
               </p>
             </Section>
@@ -331,7 +350,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {historical ? null : (
             <Section title="Deposit">
               <p className="text-sm text-text-secondary">
-                {fixed ? <>Recommended deposit <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>{order.deposit_rate_bps !== null ? ` (${percentLabel(order.deposit_rate_bps)} of the original total)` : ""}.</> : <>Recommended deposit (provisional): <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>, fixed when the order is confirmed.</>}{" "}
+                {fixed ? <>Recommended deposit <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>{order.deposit_rate_bps !== null ? ` (${percentLabel(order.deposit_rate_bps)} of the total after discount, rate set by the original total)` : ""}.</> : <>Recommended deposit (provisional): <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>, fixed when the order is confirmed.</>}{" "}
                 {order.deposit_received ? <Badge tone="done">Deposit received</Badge> : order.amount_paid_minor > 0 ? <Badge tone="paused">Deposit partly received</Badge> : <Badge tone="paused">Deposit not received yet</Badge>}
               </p>
               {order.amount_paid_minor > 0 && order.amount_paid_minor < order.deposit_required_minor && order.status !== "cancelled" ? (
