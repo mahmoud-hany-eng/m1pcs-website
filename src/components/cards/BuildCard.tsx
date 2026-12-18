@@ -9,9 +9,11 @@ const coreSpecRows: { key: keyof CompletedBuild; label: string }[] = [
   { key: "storage", label: "Storage" },
 ];
 
+// One link per card: the title link is stretched over the whole card (its ::after), so the photo, title, specs preview and "View build details" cue all open the detail page. The two other
+// controls (the specifications disclosure and "Request a Similar Build") sit above it with z-10, because a link cannot contain another control.
 export function BuildCard({ build }: { build: CompletedBuild }) {
   return (
-    <div className="glass glass-flat glass-interactive flex flex-col">
+    <div className="group/card glass glass-flat glass-interactive relative flex flex-col has-[.build-card-link:focus-visible]:outline has-[.build-card-link:focus-visible]:outline-2 has-[.build-card-link:focus-visible]:outline-offset-2 has-[.build-card-link:focus-visible]:outline-accent">
       {build.imageSrc ? (
         <BuildImageFrame
           src={build.imageSrc}
@@ -38,7 +40,7 @@ export function BuildCard({ build }: { build: CompletedBuild }) {
         <h3 className="font-display text-lg font-semibold text-white">
           <Link
             href={`/completed-builds/${build.slug}`}
-            className="transition-colors hover:text-accent"
+            className="build-card-link transition-colors after:absolute after:inset-0 after:z-0 after:content-[''] hover:text-accent focus-visible:outline-none group-hover/card:text-accent"
           >
             {build.name}
           </Link>
@@ -55,18 +57,16 @@ export function BuildCard({ build }: { build: CompletedBuild }) {
 
         <p className="text-sm text-text-secondary">{build.description}</p>
 
-        <Link
-          href={`/completed-builds/${build.slug}`}
-          className="group inline-flex w-fit items-center gap-1.5 text-sm font-semibold text-accent transition-colors hover:text-accent-hover"
-        >
+        {/* The visual cue of the card's link (the link itself is the title above): not a second link. */}
+        <span className="inline-flex w-fit items-center gap-1.5 text-sm font-semibold text-accent transition-colors group-hover/card:text-accent-hover">
           View build details
-          <span aria-hidden="true" className="transition-transform group-hover:translate-x-1">
+          <span aria-hidden="true" className="transition-transform group-hover/card:translate-x-1">
             &rarr;
           </span>
-        </Link>
+        </span>
 
         {/* Native <details> — no client JS needed for this simple disclosure. */}
-        <details className="group rounded-xl bg-white/[0.03] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] open:pb-3">
+        <details className="group relative z-10 rounded-xl bg-white/[0.03] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] open:pb-3">
           <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wide text-text-secondary transition-colors hover:text-white [&::-webkit-details-marker]:hidden">
             Full specifications
             <svg
@@ -110,7 +110,7 @@ export function BuildCard({ build }: { build: CompletedBuild }) {
 
         <Link
           href={`/build-my-pc?reference=${encodeURIComponent(build.name)}`}
-          className="btn-sheen btn-red mt-auto inline-flex items-center justify-center rounded-full px-5 py-3 text-sm font-semibold"
+          className="btn-sheen btn-red relative z-10 mt-auto inline-flex items-center justify-center rounded-full px-5 py-3 text-sm font-semibold"
         >
           Request a Similar Build
         </Link>
