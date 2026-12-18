@@ -5,7 +5,7 @@ import type { CompletedBuild } from "@/types";
  * photos of each build (see /public/builds/). Ordered newest first — this
  * array order is what /completed-builds and the homepage "Built by M1."
  * gallery both render in, so do not reorder without also updating that
- * intent. Do not add builds beyond these 16 or invent pricing.
+ * intent. Do not add builds beyond these 17 or invent pricing.
  *
  * `imageScale`/`imageTranslateX`/`imageTranslateY` correct for each photo's
  * transparent canvas having a different amount of empty padding around the
@@ -16,6 +16,26 @@ import type { CompletedBuild } from "@/types";
  * photo is ever replaced.
  */
 export const completedBuilds: CompletedBuild[] = [
+  {
+    slug: "ryzen-7-9800x3d-rtx-5080-prime",
+    name: "Ryzen 7 9800X3D + RTX 5080",
+    cpu: "AMD Ryzen 7 9800X3D",
+    cpuCooler: "Jungle Leopard SE 360mm",
+    gpu: "ASUS Prime GeForce RTX 5080 OC 16GB",
+    ram: "KLEVV 64GB DDR5-6400",
+    storage: "KingSpec 2TB M.2 Gen 4",
+    motherboard: "GIGABYTE B850 EAGLE",
+    psu: "ASRock PRO 850W Gold",
+    accessories: ["7x ARGB fans (3 intake, 4 exhaust)"],
+    description:
+      "A Ryzen 7 9800X3D and ASUS Prime RTX 5080 OC build with a 360mm Jungle Leopard SE liquid cooler, 64GB of DDR5-6400 and a 7-fan ARGB layout.",
+    imageAlt:
+      "M1 completed gaming PC build with an AMD Ryzen 7 9800X3D and ASUS Prime GeForce RTX 5080 OC, white case with blue ARGB lighting, a 360mm liquid cooler and a mesh front panel.",
+    imageSrc: "/builds/ryzen-7-9800x3d-rtx-5080-prime-white.webp",
+    imageScale: 0.9,
+    imageTranslateX: 0,
+    imageTranslateY: 0,
+  },
   {
     slug: "ryzen-7-9850x3d-rtx-5080",
     name: "Ryzen 7 9850X3D / RTX 5080 Build",
