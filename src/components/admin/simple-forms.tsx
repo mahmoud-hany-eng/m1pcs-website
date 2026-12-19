@@ -242,18 +242,22 @@ export function DeletePackageButton({ orderId, packageId, position, total, conte
   );
 }
 
+/**
+ * The tracking form of the selected package. The package TABS are the only way to choose a package (the form has no package dropdown): the form always belongs to the tab that is open.
+ * The inner form is keyed by the package, so switching tabs loads that package's own saved values and drops anything typed but unsaved, the messages of the other package included.
+ */
 export function PackageUpdateCompactForm({ orderId, packages, mode }: { orderId: string; packages: PackageChoice[]; mode: "live" | "correction" }) {
+  const shared = usePackageSelection();
+  const selected = shared?.selectedId ?? packages[0]?.id ?? "";
+  const current = packages.find((p) => p.id === selected) ?? packages[0];
+  if (!current) return <p className="text-sm text-text-muted">This order has no package yet.</p>;
+  return <PackageUpdateFields key={current.id} orderId={orderId} current={current} mode={mode} />;
+}
+
+function PackageUpdateFields({ orderId, current, mode }: { orderId: string; current: PackageChoice; mode: "live" | "correction" }) {
   const correction = mode === "correction";
   const [state, action, pending] = useStaffForm(correction ? correctPackageAction : updatePackageAction);
   const [labelState, labelAction, labelPending] = useStaffForm(setPackageContentsAction);
-  // The tabs, the "+" button and this form follow one choice (on the staff page); a form shown elsewhere keeps its own.
-  const shared = usePackageSelection();
-  const [localSelected, setLocalSelected] = useState(packages[0]?.id ?? "");
-  const selected = shared?.selectedId ?? localSelected;
-  const choose = (id: string) => {
-    setLocalSelected(id);
-    shared?.select(id);
-  };
   // after a saved update the description, the place and the reason are cleared (a new form), while the package stays chosen
   const [saved, setSaved] = useState(0);
   const seen = useRef<unknown>(null);
@@ -261,24 +265,21 @@ export function PackageUpdateCompactForm({ orderId, packages, mode }: { orderId:
     seen.current = state;
     queueMicrotask(() => setSaved((n) => n + 1));
   }
-  const current = packages.find((p) => p.id === selected) ?? packages[0];
-  // The label is typed in a controlled field, so saving it (which resets an uncontrolled form) never wipes it, and switching package loads that package's own label.
-  const [draft, setDraft] = useState<{ id: string; text: string }>({ id: current?.id ?? "", text: current?.contents ?? "" });
-  const contentsText = draft.id === current?.id ? draft.text : (current?.contents ?? "");
-  if (!current) return <p className="text-sm text-text-muted">This order has no package yet.</p>;
+  // The label is typed in a controlled field, so saving it (which resets an uncontrolled form) never wipes it.
+  const [contentsText, setContentsText] = useState(current.contents ?? "");
   return (
-    <div className="flex flex-col gap-3" data-testid={correction ? "package-correction-form-wrap" : "package-update-form-wrap"}>
-      <form action={action} noValidate className="flex flex-col gap-3" data-testid={correction ? "package-correction-form" : "package-update-form"} key={`${current.id}-${saved}`}>
+    <div className="flex flex-col gap-3" data-testid={correction ? "package-correction-form-wrap" : "package-update-form-wrap"} data-package={current.id}>
+      <form action={action} noValidate className="flex flex-col gap-3" data-testid={correction ? "package-correction-form" : "package-update-form"} key={saved}>
         <input type="hidden" name="order_id" value={orderId} />
         <Feedback state={state} />
         <Feedback state={labelState} />
-        {/* First row: the wider contents label on the left, the two smaller dropdowns on its right. They stack on a narrow screen. */}
-        <div className={`grid gap-3 ${correction ? "sm:grid-cols-2" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"}`}>
+        {/* First row: the wider contents label on the left, the package status on its right. They stack on a narrow screen. */}
+        <div className={`grid gap-3 ${correction ? "sm:grid-cols-2" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"}`}>
           {correction ? null : (
-          <Field id="pu-contents" label="Package contents" hint="Your own note, for example CPU or CPU, RAM and SSD. Only staff see it." error={errorOf(labelState, "contents") ?? errorOf(state, "contents")}>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Input state={state} id="pu-contents" name="contents" value={contentsText} onChange={(e) => setDraft({ id: current.id, text: e.target.value })} maxLength={200} autoComplete="off" placeholder="What is in this package" />
-              <button
+            <Field id="pu-contents" label="Package contents" hint="Your own note, for example CPU or CPU, RAM and SSD. Only staff see it." error={errorOf(labelState, "contents") ?? errorOf(state, "contents")}>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <Input state={state} id="pu-contents" name="contents" value={contentsText} onChange={(e) => setContentsText(e.target.value)} maxLength={200} autoComplete="off" placeholder="What is in this package" />
+                <button
                   type="submit"
                   formAction={labelAction}
                   formNoValidate
@@ -288,18 +289,10 @@ export function PackageUpdateCompactForm({ orderId, packages, mode }: { orderId:
                 >
                   {labelPending ? "Saving…" : "Save label"}
                 </button>
-            </div>
-          </Field>
+              </div>
+            </Field>
           )}
-          <Field id="pu-package" label="Package" error={errorOf(state, "package_id")}>
-            <Select state={state} id="pu-package" name="package_id" value={current.id} onChange={(e) => choose(e.target.value)}>
-              {packages.map((p) => (
-                <option key={p.id} value={p.id}>
-                  Package {p.position} of {packages.length}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          <input type="hidden" name="package_id" value={current.id} />
           <Field id="pu-status" label="Package status" hint="Keeps the current status unless you change it." error={errorOf(state, "status")}>
             <Select state={state} id="pu-status" name="status" defaultValue={current.status}>
               {PACKAGE_STATUSES.map((st) => (

@@ -198,9 +198,10 @@ describe("PLAT-0025 in a real browser, against the official Supabase local stack
     await page.waitForFunction(() => document.body.innerText.includes("The package label was saved"), null, { timeout: 20_000 }).catch(async (e) => {
       throw new Error(`${e.message.split("\n")[0]}; notices: ${JSON.stringify(await page.locator('[role="alert"], [role="status"]').allInnerTexts())}; wrap: ${(await page.locator('[data-testid="package-update-form-wrap"]').innerText()).slice(0, 300).replace(/\n/g, " | ")}; label rows: ${JSON.stringify((await db.query("select contents from private.order_package_labels")).rows)}`);
     });
-    assert.equal((await db.query("select count(*)::int as n from public.order_package_events")).rows[0].n, 0, "no tracking update was invented");
+    assert.equal((await db.query("select count(*)::int as n from public.order_package_events where package_id in (select id from public.order_packages where order_id = $1)", [orderId])).rows[0].n, 0, "no tracking update was invented");
     await page.locator('[data-testid="package-tab-2"]').click();
-    assert.equal(await page.inputValue("#pu-package"), (await db.query("select id from public.order_packages where order_id=$1 and position=2", [orderId])).rows[0].id, "the form follows the tab");
+    assert.equal(await page.locator('[data-testid="package-update-form"] input[name="package_id"]').inputValue(), (await db.query("select id from public.order_packages where order_id=$1 and position=2", [orderId])).rows[0].id, "the form follows the tab");
+    assert.equal(await page.locator("#pu-package").count(), 0, "there is no Package dropdown: the tabs are the only way to choose");
     assert.equal(await page.inputValue("#pu-contents"), "", "package 2 has no label yet");
     await page.fill("#pu-contents", "CPU, RAM and SSD");
     await page.click('[data-testid="save-package-label"]');
@@ -208,7 +209,7 @@ describe("PLAT-0025 in a real browser, against the official Supabase local stack
     await page.locator('[data-testid="package-tab-1"]').click();
     assert.equal(await page.inputValue("#pu-contents"), "CPU");
     assert.match(await page.locator('[data-testid="package-panel-1"]').innerText(), /Contents: CPU/);
-    const stored = (await db.query("select count(*)::int as n from private.order_package_labels")).rows[0].n;
+    const stored = (await db.query("select count(*)::int as n from private.order_package_labels where package_id in (select id from public.order_packages where order_id = $1)", [orderId])).rows[0].n;
     assert.equal(stored, 2);
 
     // + adds a fourth package and opens it
@@ -237,13 +238,67 @@ describe("PLAT-0025 in a real browser, against the official Supabase local stack
     assert.match(await page.locator('[data-testid="package-panel-1"]').innerText(), /Contents: CPU/);
   });
 
+  it("the tabs are the only way to choose a package: switching loads that package's own label, status and history, nothing unsaved carries over, and a label and an update saved on package 2 leave package 1 unchanged", async () => {
+    await page.goto(`${site.base}/admin/orders/${orderId}`);
+    await page.waitForLoadState("networkidle");
+    const pkg = async (n) => (await db.query("select p.id, p.status, p.tracking_number, p.carrier, (select contents from private.order_package_labels l where l.package_id=p.id) as contents, (select count(*)::int from public.order_package_events e where e.package_id=p.id) as events from public.order_packages p where order_id=$1 and position=$2", [orderId, n])).rows[0];
+    const one = await pkg(1);
+    const two = await pkg(2);
+    assert.equal(await page.locator("#pu-package").count(), 0);
+    // package 1: its saved label; type unsaved text into it, then open package 2
+    await page.locator('[data-testid="package-tab-1"]').click();
+    assert.equal(await page.inputValue("#pu-contents"), one.contents ?? "");
+    await page.fill("#pu-contents", "UNSAVED ON ONE");
+    await page.fill("#pu-location", "Unsaved place");
+    await page.fill("#pu-message", "Unsaved message");
+    await page.locator('[data-testid="package-tab-2"]').click();
+    assert.equal(await page.inputValue("#pu-contents"), two.contents ?? "", "package 2 loads its own label, not package 1's text");
+    assert.equal(await page.inputValue("#pu-location"), "");
+    assert.equal(await page.inputValue("#pu-message"), "");
+    assert.equal(await page.locator('[data-testid="package-update-form"] input[name="package_id"]').inputValue(), two.id);
+    assert.match(await page.locator('[data-testid="package-panel-2"]').innerText(), /No update has been entered for this package yet/);
+    // coming back to package 1 does not bring the unsaved text back either
+    await page.locator('[data-testid="package-tab-1"]').click();
+    assert.equal(await page.inputValue("#pu-contents"), one.contents ?? "");
+    assert.equal(await page.inputValue("#pu-message"), "");
+
+    // package 2: save a label, then a tracking update (status, number, message); sharing is left as it is
+    await page.locator('[data-testid="package-tab-2"]').click();
+    await page.fill("#pu-contents", "RAM and SSD");
+    await page.click('[data-testid="save-package-label"]');
+    await page.waitForFunction(() => (document.body.textContent ?? "").replace(/\s+/g, " ").includes("Contents: RAM and SSD"), null, { timeout: 20_000 });
+    assert.equal(await page.locator('[data-testid="share-tracking"]').count(), 1, "the customer-sharing checkbox is still there");
+    await page.selectOption("#pu-status", "shipped");
+    await page.fill("#pu-number", "TRK-SECOND");
+    await page.fill("#pu-message", "Left the warehouse");
+    await page.click('[data-testid="package-update-form"] button:has-text("Add tracking update")');
+    await page.waitForFunction(() => (document.body.textContent ?? "").includes("Left the warehouse"), null, { timeout: 20_000 });
+    const two2 = await pkg(2);
+    assert.deepEqual([two2.status, two2.tracking_number, two2.contents, two2.events], ["shipped", "TRK-SECOND", "RAM and SSD", 1]);
+    const one2 = await pkg(1);
+    assert.deepEqual([one2.status, one2.tracking_number, one2.carrier, one2.contents, one2.events], [one.status, one.tracking_number, one.carrier, one.contents, one.events], "package 1 is exactly as it was");
+
+    // each tab shows its own contents, status and history
+    await page.reload();
+    await page.waitForLoadState("networkidle");
+    const panel2 = await page.locator('[data-testid="package-panel-2"]').textContent();
+    assert.match(panel2, /Contents: RAM and SSD/);
+    assert.match(panel2, /Left the warehouse/);
+    assert.match(panel2, /TRK-SECOND/);
+    const panel1 = await page.locator('[data-testid="package-panel-1"]').textContent();
+    assert.doesNotMatch(panel1, /Left the warehouse|TRK-SECOND|RAM and SSD/);
+    // the form on tab 3 is package 3's
+    await page.locator('[data-testid="package-tab-3"]').click();
+    assert.equal(await page.locator('[data-testid="package-update-form"] input[name="package_id"]').inputValue(), (await pkg(3)).id);
+    assert.equal(await page.inputValue("#pu-number"), "");
+  });
+
   it("the tracking form's first row: contents on the left, the two dropdowns on its right; it stacks on a phone, with no sideways scroll", async () => {
     const box = async (sel) => (await page.locator(sel).boundingBox());
     const c = await box("#pu-contents");
-    const pk = await box("#pu-package");
     const st = await box("#pu-status");
-    assert.ok(c.x < pk.x && pk.x < st.x && Math.abs(c.y - pk.y) < 40 && Math.abs(pk.y - st.y) < 40, "one row: contents, package, status");
-    assert.ok(c.width > pk.width && c.width > st.width, "contents is the wider field");
+    assert.ok(c.x < st.x && Math.abs(c.y - st.y) < 40, "one row: contents on the left, status on the right");
+    assert.ok(c.width > st.width, "contents is the wider field");
     const phone = await browser.newContext({ viewport: PHONE });
     const p2 = await phone.newPage();
     await p2.context().addCookies(await ctx.cookies());
@@ -251,7 +306,7 @@ describe("PLAT-0025 in a real browser, against the official Supabase local stack
     await p2.waitForLoadState("networkidle");
     await p2.locator("#pu-contents").waitFor();
     const a = await p2.locator("#pu-contents").boundingBox();
-    const b = await p2.locator("#pu-package").boundingBox();
+    const b = await p2.locator("#pu-status").boundingBox();
     assert.ok(b.y > a.y + 20, "stacked on a phone");
     assert.ok((await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1, "no sideways scroll");
     await phone.close();
@@ -303,6 +358,8 @@ describe("PLAT-0025 in a real browser, against the official Supabase local stack
     await panel.locator("#sc-amount").fill("5000");
     await panel.locator('[data-testid="simple-cost-form"] button[type=submit]').click();
     await page.waitForFunction(() => document.body.innerText.includes("The amount was saved"), null, { timeout: 20_000 });
+    // the save answers at once; the rows and totals follow in a separate refresh (PLAT-0026)
+    await page.waitForFunction(() => document.querySelector('[data-testid="paid-now-total"]')?.textContent?.includes("5,000.00"), null, { timeout: 20_000 });
     await page.waitForLoadState("networkidle");
     if (!(await panel.isVisible())) await page.click('[data-testid="open-cost"]');
     assert.deepEqual(await bars(), { purchase: "QAR 13,362.40", cashback: "− QAR 1,350.00", net: "QAR 12,012.40", paid: "QAR 5,000.00" });
