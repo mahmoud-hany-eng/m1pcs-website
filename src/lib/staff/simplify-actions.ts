@@ -190,6 +190,8 @@ export async function setTestOrderAction(_previous: StaffFormState, formData: Fo
   });
 }
 
+// PLAT-0026: no revalidation in this action. It used to re-render the whole order page inside its own answer (115 to 125 KB measured), and the form stayed "Saving…" until all of it had
+// arrived. The answer is now a few bytes; the form refreshes the rows and totals itself, in a separate step (SimpleCostForm).
 export async function addCostSimpleAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   const orderId = field(formData, "order_id");
   return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "finance.manage", formData, async ({ api }) => {
@@ -201,7 +203,6 @@ export async function addCostSimpleAction(_previous: StaffFormState, formData: F
       if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
       if (!entryId) return { status: "error", message: STALE_FORM_MESSAGE };
       await api.addOrderPaidNow(orderId, entryId, parsed.value.description, parsed.value.amountMinor);
-      revalidatePath(`/admin/orders/${orderId}`);
       return { status: "success", message: "The amount was saved. It is a private note: it changes no cost, payment or balance." };
     }
     if (entryType(formData) === "cashback") {
@@ -209,16 +210,24 @@ export async function addCostSimpleAction(_previous: StaffFormState, formData: F
       if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
       if (!entryId) return { status: "error", message: STALE_FORM_MESSAGE };
       const { replayed } = await api.addOrderCashback(orderId, entryId, parsed.value.vendor, parsed.value.description, parsed.value.amountMinor);
-      refreshOrder(orderId);
       return { status: "success", message: replayed ? "This cashback was already saved, so nothing was added again." : "The cashback was saved. It reduces the direct costs; it is not a payment from the customer." };
     }
     const parsed = parseSimpleCost(formData);
     if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
     if (!entryId) return { status: "error", message: STALE_FORM_MESSAGE };
     const { replayed } = await api.addOrderCostSimple(orderId, entryId, parsed.value.vendor, parsed.value.description, parsed.value.amountMinor);
-    refreshOrder(orderId);
     return { status: "success", message: replayed ? "This cost was already saved, so nothing was added again." : "The cost was saved." };
   });
+}
+
+/**
+ * Draws the order page's rows and totals again, as an action of its own (PLAT-0026). The Add Cost save answers at once; the form then calls this, in a separate step, so the button never waits
+ * for the page. (An in-app router refresh asked for right after an action is not reliably completed by Next 15.5, an action's own revalidation is.) It changes nothing and reads nothing private.
+ */
+export async function refreshOrderViewAction(orderId: string): Promise<void> {
+  if (!isUuid(orderId)) return;
+  await requireStaff(`/admin/orders/${orderId}`);
+  revalidatePath(`/admin/orders/${orderId}`);
 }
 
 /** Removes a private "Amount paid now" entry: it is voided (kept in the history) and leaves the total. */

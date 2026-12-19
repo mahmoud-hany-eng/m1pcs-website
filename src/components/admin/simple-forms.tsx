@@ -5,7 +5,7 @@
  * confirmation dialog for removing a cost or reversing a payment. Each form posts to a server action (simplify-actions.ts); the server
  * validates everything again and the database authorizes again. Nothing here holds an id the server page did not render for it.
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import {
   addCostSimpleAction,
   addPackageAction,
@@ -14,6 +14,7 @@ import {
   checkOrderNumberAction,
   createSimpleOrderAction,
   deletePackageAction,
+  refreshOrderViewAction,
   removeCashbackSimpleAction,
   removePaidNowAction,
   removeCostSimpleAction,
@@ -26,6 +27,7 @@ import { ENTRY_TYPES, ORDER_TYPES, PACKAGE_STATUSES, PAYMENT_TYPES, SIMPLE_PAYME
 import { parseQarToMinor } from "@/lib/platform/money";
 import { derivePricingView, EMPTY_PRICING_FORM, type PricingContextView, type PricingFormState } from "@/lib/staff/pricing-form";
 import { Feedback, Field, Input, PricingRewardsSection, Select, Submit, errorOf, useStaffForm } from "./forms";
+import { echoValues, type StaffFormState } from "@/lib/staff/form-state";
 import { useIdempotencyKey } from "./use-idempotency-key";
 import { usePackageSelection } from "@/components/workflow/package-selection";
 
@@ -437,8 +439,58 @@ export function CostsViewToggle({ costsView, paidNowView }: { costsView: ReactNo
   );
 }
 
+/**
+ * Asks the database (read only) whether the entry with the id this form chose was saved, after the answer to a save was lost. It never repeats the save: a later press of Save reuses the
+ * same entry id, so the database's own repeat check cannot save it twice (PLAT-0026).
+ */
+async function reconcileEntry(formData: FormData): Promise<StaffFormState> {
+  const orderId = String(formData.get("order_id") ?? "");
+  const entryId = String(formData.get("idempotency_key") ?? "");
+  const type = String(formData.get("entry_type") ?? "purchase");
+  try {
+    const response = await fetch("/admin/entry-status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ orderId, entryId, type }), cache: "no-store", credentials: "same-origin" });
+    const answer = (await response.json()) as { state?: unknown };
+    if (answer.state === "saved") return { status: "success", message: "The entry was saved." };
+    if (answer.state === "absent") {
+      return { status: "error", values: echoValues(formData), message: "The change did not reach the database, so nothing was saved. What you typed is still here: press Save again (the same entry id is used, so it cannot be saved twice)." };
+    }
+  } catch {
+    // fall through: the check itself failed
+  }
+  return { status: "error", unknown: true, values: echoValues(formData), message: "The answer was lost and the entry could not be checked. Reload the page to see whether it was saved before pressing Save again." };
+}
+
+/** The save itself (the server action), with a lost answer reconciled against the saved entry instead of left hanging. */
+async function addOrReconcile(previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  try {
+    return await addCostSimpleAction(previous, formData);
+  } catch {
+    return reconcileEntry(formData);
+  }
+}
+
 export function SimpleCostForm({ orderId, entryId, entries, allowPaidNow = false }: { orderId: string; entryId: string; entries: number; allowPaidNow?: boolean }) {
-  const [state, action, pending] = useStaffForm(addCostSimpleAction);
+  const [state, action, pending] = useStaffForm(addOrReconcile);
+  // The save answers at once; the rows and totals are then refreshed in a step of their own, so the button never waits for the page to be drawn again. The entry type, the table view and
+  // everything else on the page stay as they are (a refresh keeps the page's own state).
+  const [refreshing, startRefresh] = useTransition();
+  const refreshed = useRef<unknown>(null);
+  useEffect(() => {
+    // Only once the save has fully settled (not pending): React joins overlapping transitions, so a refresh started earlier would keep the button busy until the page was drawn.
+    if (state.status === "success" && !pending && refreshed.current !== state) {
+      refreshed.current = state;
+      startRefresh(async () => {
+        await refreshOrderViewAction(orderId);
+      });
+    }
+  }, [state, pending, orderId]);
+  // Safety net: if the page has not been drawn again a few seconds after a saved entry (the router can leave a refresh unfinished after a connection was lost and retried), the page is loaded
+  // afresh, so the rows and totals are never left out of date. Nothing is lost: the entry is already saved and the form is empty.
+  useEffect(() => {
+    if (!refreshing) return;
+    const timer = setTimeout(() => window.location.reload(), 6000);
+    return () => clearTimeout(timer);
+  }, [refreshing]);
   // The entry id is chosen once per entry: a double click or a retry saves nothing twice. It changes after a saved entry.
   const key = useIdempotencyKey(`simple-cost:${orderId}`, entryId, String(entries), state);
   // The two kinds of entry share the same fields, so what is typed survives a switch between them.
@@ -451,13 +503,21 @@ export function SimpleCostForm({ orderId, entryId, entries, allowPaidNow = false
     <form action={action} noValidate className="flex flex-col gap-3" data-testid="simple-cost-form" data-entry-type={type}>
       <input type="hidden" name="order_id" value={orderId} />
       <input type="hidden" name="idempotency_key" value={key} />
+      {/* The entry type that is sent is this hidden field, not the radio buttons: React resets a form after every save, which would put a radio back to its first value while the screen
+          still showed the chosen one, and the next entry would then be saved as the wrong type. */}
+      <input type="hidden" name="entry_type" value={type} />
       <Feedback state={state} />
+      {refreshing ? (
+        <p role="status" className="text-xs text-text-muted" data-testid="costs-refreshing">
+          Updating the rows and totals…
+        </p>
+      ) : null}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-xs font-semibold uppercase tracking-[0.16em] text-text-muted">Entry type</legend>
         <div role="radiogroup" aria-label="Entry type" className="inline-flex flex-wrap gap-2">
           {types.map((t) => (
             <label key={t.value} className={`inline-flex min-h-[2.25rem] cursor-pointer items-center rounded-full px-4 text-xs font-semibold ${type === t.value ? "btn-red" : "btn-glass"}`}>
-              <input type="radio" name="entry_type" value={t.value} checked={type === t.value} onChange={() => setType(t.value)} className="sr-only" data-testid={`entry-type-${t.value}`} />
+              <input type="radio" value={t.value} checked={type === t.value} onChange={() => setType(t.value)} className="sr-only" data-testid={`entry-type-${t.value}`} />
               {t.label}
             </label>
           ))}
