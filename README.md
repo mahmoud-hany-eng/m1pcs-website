@@ -67,7 +67,7 @@ All of these are safe to expose publicly (`NEXT_PUBLIC_*`) — none are secrets:
 | Variable | Required before going live | Purpose |
 |---|---|---|
 | `NEXT_PUBLIC_WHATSAPP_NUMBER` | **Yes** | Digits only, international format (e.g. `974XXXXXXXX`). Drives every WhatsApp CTA and the quote form. |
-| `NEXT_PUBLIC_CONTACT_EMAIL` | Yes | Footer, Contact page, complaint form `mailto:`. |
+| `NEXT_PUBLIC_CONTACT_EMAIL` | Yes | The public business contact address (`info@monepcs.qa`): footer, Contact page, Policies page, complaint form `mailto:`. It is set only here, never in the code. |
 | `NEXT_PUBLIC_CONTACT_PHONE` | Yes | Display-only phone string. |
 | `NEXT_PUBLIC_SITE_URL` | Yes | The exact live origin, e.g. `https://monepcs.qa` (no path, no trailing slash) — used for canonical URLs, Open Graph, structured data, sitemap.xml and robots.txt. Set it on the **Production** environment. If unset it falls back to `https://monepcs.qa`. |
 | `NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION` | No | Only if you verify Search Console with the HTML-tag method: paste the token Google gives you (the `content` value). Leave unset when using DNS domain-property verification. |
