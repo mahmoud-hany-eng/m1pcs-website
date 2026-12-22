@@ -1,7 +1,8 @@
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
-import { AddExpenseButton, ExpenseRowActions } from "@/components/admin/expense-forms";
+import { AddExpenseButton, ExpenseRowActions, StopRecurringButton } from "@/components/admin/expense-forms";
 import { DataTable, Money, Section, Stat } from "@/components/admin/ui";
+import { formatQar } from "@/lib/platform/money";
 import { Notice } from "@/components/account/ui";
 import { expenseTypeLabel } from "@/lib/staff/expenses";
 import { parseReportParams } from "@/lib/staff/finance";
@@ -19,6 +20,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const { year, month } = parseReportParams(first(params.year) || undefined, first(params.month) || undefined);
   const result = await settle(() => api.listExpenses(year, month));
+  // Recurring schedules and which log rows came from one. A failure here never hides the expense log: the page then simply shows it without them.
+  const [recurringResult, infoResult] = await Promise.all([settle(() => api.listRecurringExpenses()), settle(() => api.expenseEntryInfo(year, month))]);
+  const recurring = recurringResult.ok ? recurringResult.value : null;
+  const info = infoResult.ok ? infoResult.value : {};
   const today = qatarToday();
   const shell = {
     active: "expenses" as const,
@@ -71,6 +76,32 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
         <Stat label={`Total expenses, ${period}`} value={<Money minor={v.total_minor} />} hint={`${v.count} ${v.count === 1 ? "expense" : "expenses"}, counted by the date of the expense`} />
       </div>
 
+      {recurring ? (
+        <Section title="Recurring expenses" aside={<span className="text-xs text-text-muted">Entries are added to the log automatically on their dates. Nothing here pays anyone.</span>}>
+          <div data-testid="recurring-section">
+            <DataTable
+              rows={recurring.schedules}
+              rowKey={(r) => r.id}
+              empty="No recurring expenses. Use Add expense, then Recurring, to set one up."
+              columns={[
+                { key: "description", header: "Description", cell: (r) => r.description, primary: true },
+                { key: "vendor", header: "Vendor", cell: (r) => r.vendor },
+                {
+                  key: "amount",
+                  header: "Amount",
+                  cell: (r) => (r.amount_mode === "split" ? <span>{formatQar(r.next_amount_minor)} per month <span className="text-xs text-text-muted">(set-aside of {formatQar(r.amount_minor)} a year)</span></span> : <Money minor={r.amount_minor} />),
+                  align: "right",
+                },
+                { key: "frequency", header: "Frequency", cell: (r) => (r.frequency === "monthly" ? "Monthly" : "Yearly") },
+                { key: "next", header: "Next date", cell: (r) => formatDay(r.next_due) },
+                { key: "stop", header: "", cell: (r) => <StopRecurringButton schedule={r} />, align: "right" },
+              ]}
+            />
+            {recurring.stopped_count > 0 ? <p className="mt-2 text-xs text-text-muted">{recurring.stopped_count} stopped {recurring.stopped_count === 1 ? "schedule is" : "schedules are"} not shown; their posted entries stay in the log.</p> : null}
+          </div>
+        </Section>
+      ) : null}
+
       <Section title="Expenses">
         <DataTable
           rows={v.rows}
@@ -79,7 +110,18 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
           columns={[
             { key: "date", header: "Date", cell: (r) => formatDay(r.expense_date), primary: true },
             { key: "type", header: "Type", cell: (r) => expenseTypeLabel(r.expense_type) },
-            { key: "description", header: "Description", cell: (r) => r.description },
+            {
+              key: "description",
+              header: "Description",
+              cell: (r) => (
+                <span>
+                  {r.description}
+                  {info[r.id]?.kind === "set_aside" ? <span className="ml-2 rounded-full border border-primary/50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-primary" data-testid="badge-set-aside">Set-aside</span> : null}
+                  {info[r.id]?.kind === "recurring" ? <span className="ml-2 rounded-full border border-border-strong px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted" data-testid="badge-recurring">Recurring</span> : null}
+                  {info[r.id]?.vendor ? <span className="mt-0.5 block text-xs text-text-muted">Paid to {info[r.id]?.vendor}</span> : null}
+                </span>
+              ),
+            },
             { key: "cost", header: "Cost", cell: (r) => <Money minor={r.amount_minor} />, align: "right" },
             { key: "actions", header: "", cell: (r) => <ExpenseRowActions expense={r} today={today} />, align: "right" },
           ]}

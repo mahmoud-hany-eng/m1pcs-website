@@ -91,6 +91,8 @@ suite("the finance screens, rendered with the database's own answers (real funct
     overview: async (year = null) => q(`select admin.overview_summary(${num(year)})::text`, who),
     expenseTotal: async (year = null) => Number(await q(`select admin.expense_total(${num(year)})::text`, who)),
     listExpenses: async (year = null, month = null) => q(`select admin.list_expenses(${num(year)}, ${num(month)})::text`, who),
+    listRecurringExpenses: async () => q(`select admin.list_recurring_expenses()::text`, who),
+    expenseEntryInfo: async (year = null, month = null) => q(`select admin.expense_entry_info(${num(year)}, ${num(month)})::text`, who),
     financialReport: async (year = null, month = null) => q(`select admin.financial_report(${num(year)}, ${num(month)})::text`, who),
     completedOrders: async (year = null, month = null, limit = 50, offset = 0) => q(`select admin.list_completed_orders(${num(year)}, ${num(month)}, ${limit}, ${offset})::text`, who),
     customerOrders: async (cid, limit = 25, offset = 0) => q(`select admin.customer_orders(${lit(cid)}, ${limit}, ${offset})::text`, who),

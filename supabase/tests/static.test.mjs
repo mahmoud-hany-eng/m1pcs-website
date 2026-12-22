@@ -590,11 +590,12 @@ describe("CI runs every regression suite (PLAT-0004 corrections, C7)", () => {
 });
 
 describe("admin performance fix: Mumbai functions and the loading placeholder (PLAT-0004)", () => {
-  it("vercel.json asks for ONE function region, bom1 (Mumbai, next to the Supabase project), and nothing else", () => {
+  it("vercel.json asks for ONE function region, bom1 (Mumbai, next to the Supabase project), and ONE daily cron call (PLAT-0028), and nothing else", () => {
     const config = JSON.parse(read("vercel.json"));
-    // Only the region (and the editor schema hint). A hosting file that also rewrote routes, headers, build commands or environment
-    // would be a different decision. One region is also what the Hobby plan allows.
-    assert.deepEqual(Object.keys(config).sort(), ["$schema", "regions"]);
+    // The region, the one daily call to the recurring-expense route (the Hobby plan allows daily crons; the route stays inert until it is switched on), and the editor schema hint.
+    // A hosting file that also rewrote routes, headers, build commands or environment would be a different decision. One region is also what the Hobby plan allows.
+    assert.deepEqual(Object.keys(config).sort(), ["$schema", "crons", "regions"]);
+    assert.deepEqual(config.crons, [{ path: "/api/cron/recurring-expenses", schedule: "0 21 * * *" }]);
     assert.deepEqual(config.regions, ["bom1"]);
     assert.equal(config.$schema, "https://openapi.vercel.sh/vercel.json");
   });

@@ -184,6 +184,12 @@ const CALLS = {
   update_expense: "select admin.update_expense($1::uuid, $2::text, $3::text, $4::bigint, $5::date) as r",
   delete_expense: "select admin.delete_expense($1::uuid) as r",
   expense_total: "select jsonb_build_object('total_minor', admin.expense_total($1::integer)) as r",
+  // PLAT-0028: recurring expenses (owner only) and the one daily job (the server's own call, see runRecurringExpensesJob)
+  add_recurring_expense: "select admin.add_recurring_expense($1::uuid, $2::text, $3::text, $4::bigint, $5::text, $6::date, $7::text) as r",
+  stop_recurring_expense: "select admin.stop_recurring_expense($1::uuid) as r",
+  list_recurring_expenses: "select admin.list_recurring_expenses() as r",
+  expense_entry_info: "select admin.expense_entry_info($1::integer, $2::integer) as r",
+  run_recurring_expenses_job: "select admin.run_recurring_expenses_job() as r",
   record_historical_payments: "select admin.record_historical_payments($1::uuid, $2::jsonb, $3::text) as r",
   // What an order is (platform, or a historical import) and the date it is listed by: for any staff member who may read orders.
   order_origin: "select admin.order_origin($1::uuid) as r",
@@ -323,6 +329,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "hist_stage_batch", "hist_get_batch", "hist_update_row", "hist_set_row_decision", "hist_merge_groups", "hist_unmerge_group", "hist_set_group_customer",
   "hist_resolve_flag", "hist_discard_batch", "hist_commit_batch", "hist_store_attachment", "hist_add_attachment", "hist_set_attachment_class",
   "hist_mark_attachment_unavailable", "hist_set_order_items", "record_historical_payments", "add_expense", "update_expense", "delete_expense",
+  "add_recurring_expense", "stop_recurring_expense", "run_recurring_expenses_job",
   // sign-in security (PLAT-0021): issuing and cancelling a code, counting a failure and the fresh-password mark write
   "auth_issue_login_code", "auth_cancel_login_code", "auth_record_totp_failure", "auth_mark_reauth", "auth_begin_factor", "auth_authorize_factor", "auth_revoke_factor", "auth_register_challenge", "auth_signup_status", "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
   "auth_open_first_enrollment", "auth_create_signup_continuation", "auth_start_signup_session", "auth_finish_onboarding", "auth_trust_browser", "auth_bind_trusted_browser", "auth_forget_browser", "auth_revoke_my_trusted_browsers",
@@ -495,6 +502,44 @@ export async function staffCallMeta<T>(staff: VerifiedStaff, name: StaffCallName
 /** As staffCallMeta, for the many calls where "was it a repeat" does not matter. */
 export async function staffCall<T>(staff: VerifiedStaff, name: StaffCallName, params: readonly unknown[] = []): Promise<T> {
   return (await staffCallMeta<T>(staff, name, params)).value;
+}
+
+/** What the daily recurring-expense run did (counts only). */
+export interface RecurringJobResult {
+  schedules_due: number;
+  schedules_run: number;
+  entries_posted: number;
+  today: string;
+}
+
+/**
+ * The daily recurring-expense run (PLAT-0028). It has no signed-in person: it is called by the scheduler route after that route checked its secret. The database accepts it only from this
+ * server connection and only with the marker set here for this one transaction; a staff member, a customer or the Data API cannot run it. One transaction: either every due entry is posted and
+ * every schedule moves forward, or nothing changes. A failure is thrown without detail.
+ */
+export async function runRecurringExpensesJob(): Promise<RecurringJobResult> {
+  let client: PoolClient | null = null;
+  let broken = false;
+  const absorb = () => {};
+  try {
+    client = await getPool().connect();
+    client.on("error", absorb);
+    await client.query("begin");
+    await client.query("set local statement_timeout = '25s'");
+    await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "authenticated" })]);
+    await client.query("select set_config('m1.system_job', 'recurring_expenses', true)");
+    const statement = CALLS.run_recurring_expenses_job;
+    const result = await client.query(statement);
+    await client.query("commit");
+    return (result.rows[0] as { r: RecurringJobResult }).r;
+  } catch (error) {
+    broken = (error as { severity?: string } | null)?.severity !== "ERROR";
+    if (client && !broken) await client.query("rollback").catch(() => undefined);
+    throw new StaffUnavailableError("The recurring-expense run did not complete; nothing was changed.");
+  } finally {
+    client?.removeListener("error", absorb);
+    client?.release(broken ? true : undefined);
+  }
 }
 
 /** Closes the pool (used by tests and on shutdown). */

@@ -26,6 +26,7 @@ Fill in `.env.local` (or your Vercel project's Environment Variables) with:
 | `NEXT_PUBLIC_WHATSAPP_NUMBER` | **Yes** | Full international format, digits only (e.g. `974XXXXXXXX`). Every "quote" and "contact" flow uses this single value. |
 | `NEXT_PUBLIC_CONTACT_EMAIL` | Yes | Shown in footer, Contact page and used by the complaint form's `mailto:` link. |
 | `NEXT_PUBLIC_CONTACT_PHONE` | Yes | Display-only phone string. |
+| `RECURRING_EXPENSES_ENABLED` / `CRON_SECRET` | No (server only) | Switch the daily recurring-expense job on: `RECURRING_EXPENSES_ENABLED=true` and a random `CRON_SECRET` (Vercel Cron sends it as a bearer token). Leave both unset and the job route answers 404 and does nothing. Not `NEXT_PUBLIC_*`. See `docs/project-memory/architecture/PLAT_0028_RECURRING_EXPENSES.md`. |
 | `NEXT_PUBLIC_ECOMMERCE_LICENCE_NUMBER` | No | Leave empty until the licence is issued — the site only renders this field when it's set. |
 | `NEXT_PUBLIC_SITE_URL` | Yes | Canonical production URL, no trailing slash (used by metadata/sitemap/robots). |
 

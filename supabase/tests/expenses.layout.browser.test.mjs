@@ -41,7 +41,11 @@ suite("the Expenses page in a real browser: desktop, laptop, tablet and phone wi
     const ownerPerms = new Set(JSON.parse(read("select coalesce(jsonb_agg(p), '[]'::jsonb)::text from admin.my_permissions() p", AS.olivia)));
     const types = ["advertising", "subscription", "licensing", "transportation", "equipment", "other"];
     for (let i = 1; i <= 8; i += 1) db.commit(`${AS.olivia}select admin.add_expense('${EX(i)}', '${types[i % 6]}', 'A rather long synthetic expense description number ${i} to test wrapping on a phone', ${i * 12345}, '2026-12-0${(i % 9) + 1}');`);
-    const api = { listExpenses: async (y, m) => q(`select admin.list_expenses(${num(y)}, ${num(m)})::text`, AS.olivia) };
+    const api = {
+      listExpenses: async (y, m) => q(`select admin.list_expenses(${num(y)}, ${num(m)})::text`, AS.olivia),
+      listRecurringExpenses: async () => q(`select admin.list_recurring_expenses()::text`, AS.olivia),
+      expenseEntryInfo: async (y, m) => q(`select admin.expense_entry_info(${num(y)}, ${num(m)})::text`, AS.olivia),
+    };
     globalThis.__M1_STAFF__ = { staff: { email: "owner@example.test" }, permissions: ownerPerms, api };
     const page = await import("../../src/app/admin/expenses/page.tsx");
     const body = renderToStaticMarkup(await page.default({ searchParams: Promise.resolve({ year: "2026" }) }));

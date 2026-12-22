@@ -6,7 +6,7 @@ import type {
   LoyaltyOverview, NewOrderCost, OrderCompletion, OrderCostsView, OrderDetail, OrderListRow, OrderPricingContext, OrdersOverview, OrdersPage, OrdersSort, OverviewSummary, PaymentListRow,
   PolicyRow, PolicyVersionRow, ReceiptFile, StaffHeaderProfile, LinkedAccount, CustomerMergeOverview,
 } from "./types";
-import type { ExpenseInput, ExpensesView } from "./expenses";
+import type { EntryInfo, ExpenseInput, ExpensesView, RecurringInput, RecurringView } from "./expenses";
 import type {
   AttachmentFile, CommitConfirmation, HistoricalItem, HistoricalOrderInfo, HistoricalPaymentInput, HistoricalPaymentsView, ImportBatch, ImportBatchListRow, ImportReport, OrderOrigin, StagedBatch, StoredAttachment,
 } from "./historical/types";
@@ -119,6 +119,12 @@ export function staffApi(staff: VerifiedStaff) {
     addExpense: (id: string, input: ExpenseInput) => call<{ id: string; replayed: boolean }>("add_expense", [id, input.type, input.description, input.amountMinor, input.date]),
     updateExpense: (id: string, input: ExpenseInput) => call<{ id: string; changed: boolean }>("update_expense", [id, input.type, input.description, input.amountMinor, input.date]),
     deleteExpense: (id: string) => call<{ id: string; removed: boolean }>("delete_expense", [id]),
+    // PLAT-0028: recurring expenses. Saving a schedule creates no expense; the daily job posts the entries.
+    listRecurringExpenses: () => call<RecurringView>("list_recurring_expenses", []),
+    expenseEntryInfo: (year: number | null, month: number | null) => call<EntryInfo>("expense_entry_info", [year, month]),
+    addRecurringExpense: (id: string, input: RecurringInput) =>
+      call<{ id: string; replayed: boolean; next_due: string }>("add_recurring_expense", [id, input.description, input.vendor, input.amountMinor, input.frequency, input.firstDate, input.mode]),
+    stopRecurringExpense: (id: string) => call<{ id: string; stopped: boolean }>("stop_recurring_expense", [id]),
     expenseTotal: async (year: number | null): Promise<number> => (await call<{ total_minor: number }>("expense_total", [year])).total_minor,
     // What an order is and the date it is listed by: for any staff member who may read orders.
     orderOrigin: (orderId: string) => call<OrderOrigin>("order_origin", [orderId]),

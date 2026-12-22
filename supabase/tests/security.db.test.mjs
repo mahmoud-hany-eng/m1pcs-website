@@ -14,6 +14,7 @@ const suite = haveServer ? describe : describe.skip;
 // The administrative functions that carry no permission check of their own, and why that is safe: they are either self-describing (they answer only for the
 // caller), or thin overloads that call the checked function, or they call a guard function first.
 const NO_INLINE_CHECK = new Set([
+  "run_recurring_expenses_job", // PLAT-0028: no signed-in person; it refuses everything except the server's own gateway connection carrying the one-call job marker (via_gateway() and m1.system_job)
   "my_permissions", "is_staff_member", "my_staff_profile", // answer for the caller only
   "create_refund", "confirm_refund", // old overloads delegating to the checked overloads
   "records_delete", "records_delete_preview", // private.record_cleanup_guard / record_run check permission, MFA and the deployment
