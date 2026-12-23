@@ -37,7 +37,7 @@ describe("the official Supabase stack: password-first second step, enrolment aut
     await mailer.sendSecurityEmail(issued.email, templates.loginCodeEmail(issued.code), mailEnv);
     const message = await mail.waitFor(email, { subject: "verification code", after: started });
     assert.ok(message, "the verification email reached the mail service");
-    const code = /letter-spacing:10px[^>]*>(\d{6})</.exec(message.html)?.[1];
+    const code = />(\d{6})<\/span>/.exec(message.html)?.[1];
     assert.match(code, /^\d{6}$/);
     assert.equal(code, issued.code, "the delivered code is the issued one");
     return { code, message, issued };

@@ -123,7 +123,7 @@ describe("customers, in a real browser, against the official Supabase local stac
 
     await page.goto(`${site.base}/account/orders`);
     assert.match(await body(page), /No orders yet|Your orders/);
-    await page.click('form:has(button:has-text("Sign out")) button[type=submit]');
+    await page.locator('form:has(button:has-text("Sign out")) button[type=submit]:visible').first().click();
     await page.waitForURL(/\/auth\/sign-in\?reason=signed_out/);
     assert.equal((await cookies(context)).length, 0, "signing out clears the session cookies");
     await page.goto(`${site.base}/account`);
