@@ -96,8 +96,7 @@ export async function createSimpleOrderAction(_previous: StaffFormState, formDat
       throw error;
     }
     const { id, replayed } = created;
-    revalidatePath("/admin/orders");
-    revalidatePath("/admin");
+    // No revalidatePath (as for order status and deletion): it could leave the button on "Creating…" after the order was saved. The form opens the new order with a full load.
     return { status: "success", message: replayed ? "This order was already created, so nothing was added again." : "The order was created.", href: `/admin/orders/${id}` };
   });
 }

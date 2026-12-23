@@ -81,7 +81,7 @@ export async function createCustomerAction(_previous: StaffFormState, formData: 
     const parsed = parseCustomer(formData);
     if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
     const id = await api.createCustomer(parsed.value);
-    revalidatePath("/admin/customers");
+    // No revalidatePath (as for order status and deletion): it left the button on "Saving…" after the record was already saved. Every admin page is rendered on request.
     return { status: "success", message: "Customer record created.", href: `/admin/customers/${id}` };
   });
 }
@@ -93,7 +93,7 @@ export async function issueClaimCodeAction(_previous: StaffFormState, formData: 
     const hours = Number(field(formData, "hours"));
     if (!(CLAIM_CODE_HOURS as readonly number[]).includes(hours)) return { status: "error", fieldErrors: { hours: "Choose how long the code lasts." } };
     const code = await api.issueClaimCode(customerId, hours);
-    revalidatePath(`/admin/customers/${customerId}`);
+    // No revalidatePath: it could leave the button on "Issuing…" and the code, which is shown only once, never appeared.
     // Shown exactly once: only its hash is stored, so it cannot be shown again.
     return { status: "success", message: `Give this code to the customer. It works once and expires in ${hours} hours.`, secret: code };
   });

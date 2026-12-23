@@ -7,6 +7,7 @@
   },
   "scripts": {
     "dev": "next dev",
+    "lab:numbering": "npx --yes supabase@3.7.0 start && npx --yes supabase@3.7.0 db reset && node scripts/numbering-lab.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

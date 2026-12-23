@@ -7,12 +7,11 @@ import { after, before, describe, it } from "node:test";
 import { findPgBin } from "./harness.mjs";
 import { AS, startDatabase } from "./fixtures.mjs";
 import { ROOT } from "./support/browser.mjs";
+import { EXAMPLE, FINGERPRINT_SQL, mappingSql, proposed, seedSql } from "../../scripts/numbering-fixture.mjs";
 
 const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
 const suite = haveServer ? describe : describe.skip;
-// one old-format customer per row: the number after C-2612-000, the first purchase day, the orders
-const ROWS = `60 2024-11-11 H-2411-00001;59 2025-02-10 H-2502-00002;51 2025-03-25 H-2503-00003,H-2606-00011,H-2607-00013;58 2025-12-07 H-2512-00004;57 2025-12-20 H-2512-00005;55 2026-02-17 H-2602-00006;56 2026-02-24 H-2602-00007;54 2026-02-25 H-2602-00008,H-2603-00009;53 2026-06-09 H-2606-00010;50 2026-07-06 H-2607-00012;45 2026-07-09 261001,261004,H-2607-00014,H-2609-00018;52 2026-07-25 H-2607-00015;48 2026-08-20 H-2608-00016;49 2026-08-27 H-2608-00017;47 2026-09-06 H-2609-00019;44 2026-10-10 261003;46 2026-10-27 261002;42 2026-11-04 261005;41 2026-11-26 261006,261009;43 2026-11-28 261007`.split(";").map((x) => x.split(" "));
 const SCRIPT = readFileSync(join(ROOT, "supabase/release/plat0029_customer_numbers.sql"), "utf8");
 
 suite("customer numbering and the prepared correction (PLAT-0029)", () => {
@@ -51,36 +50,34 @@ suite("customer numbering and the prepared correction (PLAT-0029)", () => {
     assert.equal(Number(counter()), start + 2);
   });
 
-  it("the correction refuses stale data, renumbers only the customer codes, keeps the old ones, and is a no-op the second time", () => {
-    // the synthetic copy of the reported shape (the report's counter is 13)
-    let seed = "begin; set local session_replication_role = replica;\n";
-    let i = 0;
-    for (const [n, day, orders] of ROWS) {
-      const id = `00000000-0000-4000-8000-0000000029${n}`;
-      seed += `insert into public.customers (id, full_name, source, customer_code, created_at) values ('${id}', 'Synthetic ${n}', 'whatsapp', 'C-2612-000${n}', '${day} 09:00+03');\n`;
-      for (const ref of orders.split(",")) {
-        i += 1;
-        seed += `insert into public.orders (id, order_ref, customer_id, status, total_minor, deposit_required_minor, amount_paid_minor, placed_via, origin, workflow_version, completed_at) values (gen_random_uuid(), '${ref}', '${id}', 'delivered', ${1000 + i}00, 0, ${1000 + i}00, 'whatsapp', 'historical_import', 2, '${day} 12:00+03');\n`;
-      }
-    }
-    seed += "insert into private.reference_counters as k values ('C', '26', 13) on conflict (kind, scope) do update set last_value = greatest(k.last_value, 13); commit;";
-    q(seed);
-    assert.equal(counter(), "13", "the fixture assumes the year 2026");
-    const everythingElse = () => q("select md5(string_agg(x, '|' order by x)) from (select to_jsonb(o)::text x from public.orders o union all select (to_jsonb(c) - 'customer_code' - 'legacy_code' - 'updated_at')::text from public.customers c) t;");
-    const before_ = everythingElse();
+  it("the correction refuses a changed counter or mapping, renumbers only the codes, keeps the old ones searchable, and is a no-op the second time", () => {
+    q(seedSql());
+    const counters = () => JSON.parse(q("select coalesce(jsonb_object_agg(scope, last_value), '{}')::text from private.reference_counters where kind = 'C';"));
+    const made = counters(); // as seen when the mapping is made
+    const mapping = proposed(made);
+    const apply = (before_ = "", expected = made) => db.cluster.psql(`begin;\n${before_}\n${mappingSql(expected, mapping)}\n${SCRIPT}\ncommit;`);
+    const state = () => q("select string_agg(customer_code || coalesce('/' || legacy_code, ''), ' ' order by id) from public.customers;");
+    const same = () => q(`${FINGERPRINT_SQL};`);
+    const codesBefore = state(), sameBefore = same();
+    const refused = (r) => {
+      assert.equal(r.ok, false);
+      assert.match(r.err, /rebuild the mapping/);
+      assert.equal(state(), codesBefore, "nothing changed");
+    };
+    refused(apply("update private.reference_counters set last_value = last_value + 1 where kind = 'C';"));
+    refused(apply("select private.set_write_ctx(true); insert into public.customers (full_name, source, customer_code) values ('Synthetic late', 'whatsapp', 'C-2612-09999');"));
+    refused(apply("select private.set_write_ctx(true); delete from public.customers where full_name = 'Synthetic new';", { ...made, 25: 7 }));
 
-    const stale = db.cluster.psql(`begin; update private.reference_counters set last_value = 14 where kind = 'C' and scope = '26';\n${SCRIPT}\nrollback;`);
-    assert.equal(stale.ok, false);
-    assert.match(stale.err, /rebuild the mapping/);
+    const first = apply();
+    assert.ok(first.ok, first.err);
+    for (const m of mapping) assert.equal(q(`select customer_code from public.customers where legacy_code = '${m.old}';`), m.next);
+    assert.equal(same(), sameBefore, "ids, links, amounts, payments, refunds and receipts are unchanged");
+    const found = q(`begin; ${AS.olivia}select (admin.list_customers_page('${EXAMPLE[0].old}'))::text; commit;`);
+    assert.ok(found.includes(mapping[0].next), "the old code still finds the customer");
 
-    const proposed = JSON.parse(q(`begin; ${AS.olivia}select (admin.proposed_reference_mapping() -> 'customers')::text; commit;`)).filter((p) => p.current.startsWith("C-2612-"));
-    q(`begin;\n${SCRIPT}\ncommit;`);
-    assert.equal(proposed.length, 20);
-    for (const p of proposed) assert.equal(q(`select customer_code from public.customers where legacy_code = '${p.current}';`), p.proposed, "the script agrees with the existing proposal function");
-    assert.equal(everythingElse(), before_);
-    q(`begin;\n${SCRIPT}\ncommit;`);
-    assert.equal(q("select string_agg(scope || '=' || last_value, ' ' order by scope) from private.reference_counters where kind = 'C';"), "24=1 25=4 26=28");
-    assert.equal(q("select count(*) from private.audit_log where action = 'customer.reference_assigned';"), "20");
-    assert.equal(q("select private.next_code('C');"), "C2600029");
+    const once = [state(), JSON.stringify(counters()), q("select count(*) from private.audit_log where action = 'customer.reference_assigned';")];
+    const second = db.cluster.psql(`begin;\n${mappingSql(counters(), mapping)}\n${SCRIPT}\ncommit;`);
+    assert.ok(second.ok, second.err);
+    assert.deepEqual([state(), JSON.stringify(counters()), q("select count(*) from private.audit_log where action = 'customer.reference_assigned';")], once);
   });
 });
