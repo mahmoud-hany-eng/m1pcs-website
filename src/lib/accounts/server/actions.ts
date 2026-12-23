@@ -23,7 +23,7 @@ import { parseEmailOnly, parseNewPassword, parseProfile, parseSignIn, parseSignU
 import { createSupabaseServerClient, type AppSupabaseClient } from "./client";
 import { requireCustomerContext, requireLinkedCustomer, requireSignedIn } from "./guard";
 import { isSecondStepEnforced, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKIE, CODE_MESSAGES, normalizeCode } from "../shared/second-step";
-import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth, siteOrigin } from "./second-step";
+import { getAuthStatus, issueAndEmailCode, setPendingRemember, clientAddressHash, finishSecondStep, readPendingRemember, readVerifiedAuth } from "./second-step";
 import { getStaffState } from "@/lib/staff/session";
 import { AuthLimitError, authCall, handoffCall, isGatewayConfigured, signupCall, signupStatus } from "@/lib/staff/gateway";
 import { randomBytes, randomInt } from "node:crypto";
@@ -494,7 +494,7 @@ async function securityAftermath(supabase: AppSupabaseClient, email: string | nu
     revokeAuthorization: async () => supabase.rpc("revoke_my_other_sessions"),
     sendNotice: async () => {
       if (!email) throw new EmailDeliveryError();
-      await sendSecurityEmail(email, securityNoticeEmail(kind, await siteOrigin()));
+      await sendSecurityEmail(email, securityNoticeEmail(kind));
     },
   });
   if (factorRecordRevoked !== undefined) outcome.factorRecordRevoked = factorRecordRevoked;

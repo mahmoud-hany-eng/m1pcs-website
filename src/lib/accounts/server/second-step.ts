@@ -11,7 +11,6 @@ import { PENDING_COOKIE_SECONDS, PENDING_REMEMBER_COOKIE, SESSION_DEADLINE_COOKI
 import type { AppSupabaseClient } from "./client";
 import { loginCodeEmail } from "./email-templates";
 import { EmailDeliveryError, sendSecurityEmail, type MailFailure } from "./mailer";
-import { resolveSiteOrigin } from "../shared/site-url";
 
 export interface AuthStatus {
   verified: boolean;
@@ -47,11 +46,6 @@ export async function clientAddressHash(): Promise<string | null> {
   const ip = (h.get("x-forwarded-for") ?? "").split(",")[0].trim() || h.get("x-real-ip") || "";
   if (!ip) return null;
   return createHash("sha256").update(`${process.env.AUTH_IP_SALT ?? ""}|${ip}`).digest("hex").slice(0, 32);
-}
-
-export async function siteOrigin(): Promise<string> {
-  const h = await headers();
-  return resolveSiteOrigin(process.env, h.get("x-forwarded-host") ?? h.get("host"), h.get("x-forwarded-proto")) ?? "https://monepcs.qa";
 }
 
 // The Remember me choice is carried through the second step in an HttpOnly cookie for up to an hour; the e-mail code carries it inside the challenge too.
@@ -93,7 +87,7 @@ export async function issueAndEmailCode(supabase: AppSupabaseClient, remember: b
     return { ok: false, reason: "unavailable", message: "We could not send a code just now. Please try again in a moment." };
   }
   try {
-    await sendSecurityEmail(issued.email, loginCodeEmail(issued.code, await siteOrigin()));
+    await sendSecurityEmail(issued.email, loginCodeEmail(issued.code));
   } catch (error) {
     if (!(error instanceof EmailDeliveryError)) throw error;
     await authCall(auth, "cancel_login_code", [issued.challenge_id]).catch(() => undefined);

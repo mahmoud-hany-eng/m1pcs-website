@@ -15,7 +15,6 @@ const skip = stack ? false : "the official Supabase local stack is not running (
 const api = stack ? makeApi(stack) : null;
 const mail = stack ? makeMail(stack) : null;
 const gatewayPassword = randomBytes(18).toString("hex");
-const ORIGIN = "https://example.test";
 
 describe("the official Supabase stack: password-first second step, enrolment authorization, sessions and staff freshness", { skip, timeout: 600_000 }, () => {
   let db, gw, mailer, templates, forwarder, mailEnv;
@@ -35,7 +34,7 @@ describe("the official Supabase stack: password-first second step, enrolment aut
   async function emailStep(email, token, { remember = false } = {}) {
     const started = Date.now() - 1000;
     const issued = await gw.authCall(verifiedAuth(token), "issue_login_code", [remember, null]);
-    await mailer.sendSecurityEmail(issued.email, templates.loginCodeEmail(issued.code, ORIGIN), mailEnv);
+    await mailer.sendSecurityEmail(issued.email, templates.loginCodeEmail(issued.code), mailEnv);
     const message = await mail.waitFor(email, { subject: "verification code", after: started });
     assert.ok(message, "the verification email reached the mail service");
     const code = /letter-spacing:10px[^>]*>(\d{6})</.exec(message.html)?.[1];

@@ -9,29 +9,28 @@ const second = await import("../../src/lib/accounts/shared/second-step.ts");
 const cookies = await import("../../src/lib/accounts/shared/cookies.ts");
 const outcome = await import("../../src/lib/accounts/shared/security-outcome.ts");
 
-const ORIGIN = "https://example.test";
-
 describe("the verification email (PLAT-0021)", () => {
-  const mail = loginCodeEmail("482913", ORIGIN);
+  const mail = loginCodeEmail("482913");
   it("has the required subject, the logo, a dark card, a white heading, light-grey text and a prominent gold code", () => {
     assert.equal(mail.subject, "Your M1 Gaming PCs verification code");
-    assert.ok(mail.html.includes(`src="${ORIGIN}/logo.png"`));
-    assert.ok(mail.html.includes("background:#14141a") && mail.html.includes("background:#0b0b0f"));
+    assert.ok(mail.html.includes('src="https://monepcs.qa/logo.png" alt="M1 Gaming PCs"'), "the logo from the public site, with a text alternative");
+    assert.ok(mail.html.includes("linear-gradient(#16161d,#16161d)") && mail.html.includes("linear-gradient(#0b0b0f,#0b0b0f)"), "gradient surfaces stay dark in apps that recolour plain backgrounds");
     assert.ok(/<h1[^>]*color:#ffffff[^>]*>Verify your sign-in<\/h1>/.test(mail.html));
-    assert.ok(mail.html.includes("color:#d1d5db"), "readable light-grey text");
-    assert.ok(/color:#d4af37[^>]*>482913<\/span>/.test(mail.html), "the code in gold");
+    assert.ok(mail.html.includes("color:#e5e7eb"), "readable light-grey text");
+    assert.ok(/color:#f3c542[^>]*>482913<\/span>/.test(mail.html), "the code in gold");
     assert.ok(/font-size:34px/.test(mail.html), "prominent");
   });
   it("carries the ten-minute notice, the do-not-share warning, the ignore instruction, the website link and the footer", () => {
     assert.match(mail.html, /expires in 10 minutes/);
     assert.match(mail.html, /Never share this code/);
     assert.match(mail.html, /did not try to sign in, ignore this email/);
-    assert.match(mail.html, /href="https:\/\/example\.test"/);
-    assert.match(mail.html, /monepcs\.qa · This is an automatic message/);
+    assert.match(mail.html, /href="https:\/\/monepcs\.qa"/);
+    assert.match(mail.html, /This is an automated message/);
+    assert.ok(!/vercel\.app|localhost/.test(mail.html), "nothing points at a deployment");
     assert.match(mail.text, /482913/);
   });
   it("reuses the confirmation email's colour compatibility: explicit backgrounds on every cell and the colour-scheme hints", () => {
-    assert.ok(mail.html.includes('name="color-scheme"') && mail.html.includes("bgcolor=\"#14141a\""));
+    assert.ok(mail.html.includes('name="color-scheme" content="light only"') && mail.html.includes("bgcolor=\"#16161d\""));
     const cells = mail.html.match(/<td /g)?.length ?? 0;
     const backgrounds = mail.html.match(/<td [^>]*bgcolor=/g)?.length ?? 0;
     assert.equal(backgrounds, cells, "every cell names its background");
@@ -40,18 +39,15 @@ describe("the verification email (PLAT-0021)", () => {
     assert.ok(!mail.subject.includes("482913"));
     assert.ok(!/href="[^"]*482913/.test(mail.html));
     assert.ok(!/display:none[^>]*>[^<]*482913/.test(mail.html));
-    for (const bad of ["12345", "1234567", "12345a", "", "<script>"]) assert.throws(() => loginCodeEmail(bad, ORIGIN), RangeError);
-  });
-  it("escapes the site address it is given", () => {
-    assert.ok(!loginCodeEmail("123456", 'https://x.test"><script>').html.includes("<script>"));
+    for (const bad of ["12345", "1234567", "12345a", "", "<script>"]) assert.throws(() => loginCodeEmail(bad), RangeError);
   });
   it("the three notices carry no code, no link except the site, and say what to do if it was not the customer", () => {
     for (const kind of ["authenticator_enabled", "authenticator_removed", "authenticator_replaced"]) {
-      const n = securityNoticeEmail(kind, ORIGIN);
+      const n = securityNoticeEmail(kind);
       assert.ok(n.subject.includes("authenticator app"), kind);
       assert.match(n.html, /change your password now/);
       assert.ok(!/\b[0-9]{6}\b/.test(n.html), "no digits that look like a code");
-      assert.deepEqual([...n.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [ORIGIN]);
+      assert.deepEqual([...n.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["https://monepcs.qa"]);
     }
   });
 });
@@ -97,7 +93,7 @@ describe("the mail sender fails closed (PLAT-0021)", () => {
   // The mailer imports "server-only", which only the framework resolves; the test loader stubs it (see support/alias-loader.mjs).
   it("with no key, an unreachable service or a refusal it throws, and with a working service it sends exactly one message to the account's address", async () => {
     const { sendSecurityEmail, EmailDeliveryError, readMailConfig } = await import("../../src/lib/accounts/server/mailer.ts");
-    const msg = loginCodeEmail("123456", ORIGIN);
+    const msg = loginCodeEmail("123456");
     await assert.rejects(sendSecurityEmail("a@example.test", msg, {}), EmailDeliveryError);
     assert.equal(readMailConfig({ RESEND_API_KEY: "k" }), null, "a sender address is needed too");
     const received = [];
@@ -130,7 +126,7 @@ describe("the mail sender fails closed (PLAT-0021)", () => {
 describe("the mail sender tells an operator WHY it failed, and nothing else (PLAT-0021-B)", () => {
   it("categories: missing settings, provider rejection, rate limit, provider outage, network, and acceptance; the log never holds the address, the key, the code or the message", async () => {
     const { sendSecurityEmail, EmailDeliveryError, classifyMailStatus, missingMailSettings } = await import("../../src/lib/accounts/server/mailer.ts");
-    const msg = loginCodeEmail("654321", ORIGIN);
+    const msg = loginCodeEmail("654321");
     const lines = [];
     const realError = console.error;
     const realInfo = console.info;

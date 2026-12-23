@@ -29,3 +29,11 @@ All DNS-only (no proxy). They sit under `mail.`, so no existing website, MX or S
 2. `/account/claim`: enter a code issued from the customer's admin page (the page shows the customer's name, reference and phone first) → the orders appear; check payments, balance, package tracking and loyalty.
 3. Sign out → *Forgot password* → the recovery email arrives → set a new password → sign in.
 4. Owner: customer page → *Linked Website Account* → *Unlink account* → confirm → the customer account page shows nothing; issue a new code and link again.
+
+## Senders and templates as observed (PLAT-0029, 2026-12-23, from the provider's sent log)
+| Flow | Sent by | From | Template |
+| --- | --- | --- | --- |
+| Sign-up confirmation (and resend) | the auth service, custom SMTP | `no-reply` at `mail.monepcs.qa` | the HOSTED dashboard template: "light only", gradient backgrounds, logo `https://monepcs.qa/logo.png`. It has been restyled there and differs from `supabase/templates/confirmation.html`: **do not paste the repository file over it.** |
+| Sign-in code and authenticator notices | the application (`mailer.ts`) | `security` at `mail.monepcs.qa` | `src/lib/accounts/server/email-templates.ts` |
+
+The sign-in code email looked white on iPhone and had no logo because it used plain background colours with `color-scheme: dark light`, and took its logo from the deployment's own address (a protected Preview refuses the mail app's image request). It now uses the confirmation email's treatment and always points at `https://monepcs.qa` for the logo and the footer. Sign-in links in confirmation and recovery emails still use the environment's own address.
