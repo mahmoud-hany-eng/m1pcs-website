@@ -816,11 +816,12 @@ describe("customer accounts: browser journeys against the local emulator", { ski
       await claimAs(page, code.toLowerCase());
       await waitForQuery(page, "/account", "linked");
       assert.match(await text(page), /Your earlier orders are now linked/);
-      // PLAT-0024: the customer already has the profile made at sign-up; the claimed WhatsApp record is merged INTO it (orders, payments, points move over; nothing is duplicated or lost)
-      assert.match(await text(page), /Welcome back, Test/);
-      assert.equal(emu.query(`select string_agg(linked_via, ',') from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "self_signup");
-      assert.equal(emu.query(`select (merged_into is not null)::text from public.customers where id = '${wendy}';`), "true", "the claimed record is merged, not duplicated");
-      assert.equal(emu.query(`select count(*) from public.orders o join public.customer_accounts a on a.customer_id = o.customer_id where a.user_id = (select id from auth.users where email = '${email}');`) !== "0", true, "the earlier orders belong to the customer's profile now");
+      // PLAT-0030: the claimed WhatsApp record stays the customer, with its number; the profile made at sign-up is merged into it (nothing is duplicated or lost)
+      assert.match(await text(page), /Welcome back, Wendy/);
+      assert.equal((await page.getByTestId("my-customer-number").innerText()).trim(), emu.query(`select customer_code from public.customers where id = '${wendy}';`));
+      assert.equal(emu.query(`select string_agg(linked_via || ':' || (customer_id = '${wendy}')::text, ',') from public.customer_accounts where user_id = (select id from auth.users where email = '${email}');`), "claim_code:true");
+      assert.equal(emu.query(`select count(*) from public.customers where merged_into = '${wendy}';`), "1", "the sign-up profile is archived, not duplicated");
+      assert.equal(emu.query(`select count(*) from public.orders o join public.customer_accounts a on a.customer_id = o.customer_id where a.user_id = (select id from auth.users where email = '${email}');`) !== "0", true, "the earlier orders are visible to the account");
       assert.equal(emu.query(`select (used_at is not null)::text from private.customer_claim_codes where used_by = (select id from auth.users where email = '${email}');`), "true");
       await page.goto(`${on.base}/account/orders/${refs["Wendy Demo:sourcing"]}`);
       const detail = await text(page);
@@ -837,7 +838,7 @@ describe("customer accounts: browser journeys against the local emulator", { ski
     });
 
     it("a used code, an expired code and a code for a customer who is already linked all fail the same way", async () => {
-      // The earlier tests merged Wendy's record into a customer's own profile (a merged record is never claimed again), so this test uses a WhatsApp record of its own.
+      // The earlier tests linked Wendy's record to an account (a linked record is never claimed again), so this test uses a WhatsApp record of its own.
       const walkIn = "00000000-0000-4000-8000-0000000000d9";
       emu.exec(`insert into public.customers (id, full_name, phone, source) values ('${walkIn}', 'Walk In Demo', '+97455550099', 'whatsapp');`);
       const usedCode = emu.issueClaimCode(walkIn);
