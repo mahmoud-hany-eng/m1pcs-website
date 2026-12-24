@@ -47,7 +47,7 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
   const ids = {};
 
   describe("A. a successful claim leaves ONE customer", () => {
-    it("the customer's own profile becomes the primary; the staff profile is archived; orders, payments and points move without a copy; numbers and amounts are unchanged", () => {
+    it("the claimed record stays the customer (PLAT-0030); the sign-up profile is archived; orders, payments and points move without a copy; numbers and amounts are unchanged", () => {
       ids.eveProfile = one(`select public.create_my_customer_profile('Eve Website', '+97455559001', 'eve.site@example.test');`, AS.eve);
       ids.s1 = staffCustomer("Eve WhatsApp");
       ids.o1 = order(ids.s1, 100000);
@@ -61,21 +61,21 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       const paymentsBefore = scalar("select count(*) || ':' || sum(amount_minor) from public.payments;");
       const ledgerRealBefore = scalar("select sum(points) from public.loyalty_ledger;");
       const result = claim(code(ids.s1), AS.eve);
-      assert.equal(result, ids.eveProfile, "the answer is the customer's own profile");
+      assert.equal(result, ids.s1, "the answer is the existing customer record");
       // one active profile
       assert.equal(visibleCustomers(), customersBefore - 1);
-      assert.equal(scalar(`select merged_into from public.customers where id = '${ids.s1}';`), ids.eveProfile);
-      const p = JSON.parse(scalar(`select jsonb_build_object('name', full_name, 'email', email, 'code', customer_code)::text from public.customers where id = '${ids.eveProfile}';`));
-      assert.deepEqual([p.name, p.email], ["Eve Website", "eve.site@example.test"], "the primary keeps its own name and email");
+      assert.equal(scalar(`select merged_into from public.customers where id = '${ids.eveProfile}';`), ids.s1);
+      const p = JSON.parse(scalar(`select jsonb_build_object('name', full_name, 'email', email, 'code', customer_code)::text from public.customers where id = '${ids.s1}';`));
+      assert.equal(p.name, "Eve WhatsApp", "the existing record keeps its own name (and number)");
       // ownership moved, numbers and money did not change
-      assert.equal(scalar(`select count(*) from public.orders where customer_id = '${ids.eveProfile}' and id in ('${ids.o1}','${ids.o2}');`), "2");
-      assert.equal(scalar(`select string_agg(order_ref, ',' order by order_ref) from public.orders where customer_id = '${ids.eveProfile}' and id in ('${ids.o1}','${ids.o2}');`), orderNumbers);
+      assert.equal(scalar(`select count(*) from public.orders where customer_id = '${ids.s1}' and id in ('${ids.o1}','${ids.o2}');`), "2");
+      assert.equal(scalar(`select string_agg(order_ref, ',' order by order_ref) from public.orders where customer_id = '${ids.s1}' and id in ('${ids.o1}','${ids.o2}');`), orderNumbers);
       assert.equal(snapshot([ids.o1, ids.o2]), before, "order numbers, totals, paid amounts, statuses and dates are exactly what they were");
       assert.equal(scalar("select count(*) || ':' || sum(amount_minor) from public.payments;"), paymentsBefore, "no payment was copied or changed");
       // points: moved by two entries, never duplicated
       assert.equal(points(ids.eveProfile) + points(ids.s1), pointsBefore);
-      assert.equal(points(ids.s1), 0);
-      assert.equal(points(ids.eveProfile), 500 + 0);
+      assert.equal(points(ids.eveProfile), 0);
+      assert.equal(points(ids.s1), 500);
       assert.equal(scalar("select sum(points) from public.loyalty_ledger;"), ledgerRealBefore, "the ledger total is unchanged");
       // the account sees the orders through the primary; staff lists show one customer
       assert.equal(Number(scalar(`select count(*) from public.customer_accounts where user_id = '${ID.eve}';`)), 1, "the account is linked to ONE profile");
@@ -84,7 +84,7 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       const page = json(`select admin.list_customers_page('Eve', 'newest', 1, 50)::text;`);
       assert.equal(page.rows.filter((r) => r.full_name.startsWith("Eve")).length, 1, "the list shows one");
       // the archived profile takes no new order
-      denied(`select admin.create_simple_order('${ids.s1}', 'component', 'Later order', 1, 50000, 'unify-late-key', 0);`, AS.olivia, /merged into/);
+      denied(`select admin.create_simple_order('${ids.eveProfile}', 'component', 'Later order', 1, 50000, 'unify-late-key', 0);`, AS.olivia, /merged into/);
       ids.moved = [ids.o1, ids.o2];
       ids.snapshot = before;
     });
@@ -128,18 +128,18 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
 
   describe("B. reversing a merge", () => {
     it("the owner sees the impact; staff and customers cannot reverse; the original profile, orders and points come back; the code stays used; access is revoked at once", () => {
-      const overview = json(`select admin.customer_merge_overview('${ids.eveProfile}')::text;`);
+      const overview = json(`select admin.customer_merge_overview('${ids.s1}')::text;`);
       assert.equal(overview.merges.length, 1);
       const m = overview.merges[0];
-      assert.deepEqual([m.orders, m.points, m.status, m.blockers.length], [2, 500, "active", 0]);
-      assert.equal(m.source.full_name, "Eve WhatsApp");
+      assert.deepEqual([m.orders, m.points, m.status, m.blockers.length], [0, 0, "active", 0]);
+      assert.equal(m.source.full_name, "Eve Website");
       denied(`select admin.reverse_customer_merge('${m.merge_id}');`, AS.sam, /permission denied/);
       denied(`select admin.reverse_customer_merge('${m.merge_id}');`, AS.eve, /permission denied/);
       denied(`select admin.reverse_customer_merge('${m.merge_id}');`, AS.oliviaAal1, /permission denied/);
       const accountOrdersBefore = Number(as(AS.eve, "select count(*) from public.orders;"));
       assert.equal(accountOrdersBefore, 2);
       one(`select admin.reverse_customer_merge('${m.merge_id}');`);
-      assert.equal(scalar(`select merged_into is null from public.customers where id = '${ids.s1}';`), "t", "the original profile is active again");
+      assert.equal(scalar(`select merged_into is null from public.customers where id = '${ids.eveProfile}';`), "t", "the sign-up profile is active again");
       assert.equal(scalar(`select count(*) from public.orders where customer_id = '${ids.s1}';`), "2");
       assert.equal(snapshot(ids.moved), ids.snapshot, "orders are exactly what they were, numbers and amounts included");
       assert.equal(points(ids.s1), 500);
@@ -151,10 +151,11 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
     });
 
     it("an ambiguous reversal is refused (points used after the merge; points recorded on a moved order), and nothing is guessed or adjusted", () => {
+      // only what the SIGN-UP profile held moves, so that is what can become ambiguous
       const s2 = staffCustomer("Ambiguous WhatsApp");
-      const o = order(s2, 90000);
-      one(`select admin.adjust_loyalty('${s2}', 300, 'goodwill', 'unify-points-2');`);
-      const eveAgain = ids.eveProfile;
+      const o = order(ids.eveProfile, 90000);
+      one(`select admin.adjust_loyalty('${ids.eveProfile}', 300, 'goodwill', 'unify-points-2');`);
+      const eveAgain = s2;
       const c = code(s2);
       assert.equal(claim(c, AS.eve), eveAgain);
       const mid = json(`select admin.customer_merge_overview('${eveAgain}')::text;`).merges.find((x) => x.status === "active").merge_id;
@@ -164,7 +165,7 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       const blockers = json(`select admin.customer_merge_overview('${eveAgain}')::text;`).merges.find((x) => x.merge_id === mid).blockers;
       assert.match(JSON.stringify(blockers), /partly used/);
       denied(`select admin.reverse_customer_merge('${mid}');`, AS.olivia, /cannot be reversed safely/);
-      assert.equal(scalar(`select merged_into from public.customers where id = '${s2}';`), eveAgain, "nothing changed");
+      assert.equal(scalar(`select merged_into from public.customers where id = '${ids.eveProfile}';`), eveAgain, "nothing changed");
       assert.equal(scalar(`select customer_id from public.orders where id = '${o}';`), eveAgain);
       // a points entry on a moved order after the merge is also ambiguous
       one(`select private.set_write_ctx(true); insert into public.loyalty_ledger (customer_id, order_id, entry_type, points, description) values ('${eveAgain}', '${o}', 'award', 50, 'late award'); select private.set_write_ctx(false);`, AS.superuser);
@@ -174,7 +175,7 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
 
     it("an unrelated, legitimate merge is untouched by reversing another one", () => {
       assert.equal(scalar(`select count(*) from private.customer_merges where status = 'active';`), "1");
-      assert.equal(scalar(`select merged_into from public.customers where id = '${ids.keep.s2}';`), ids.eveProfile);
+      assert.equal(scalar(`select merged_into from public.customers where id = '${ids.eveProfile}';`), ids.keep.s2);
     });
   });
 
@@ -274,12 +275,12 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       const staffIdentity = identity(staff);
       const ownLink = link(HEIDI, own);
       const c = code(staff);
-      assert.equal(claim(c, AS_HEIDI), own);
+      assert.equal(claim(c, AS_HEIDI), staff);
       assert.equal(files(AS_HEIDI, o).length, 1);
-      const mid = scalar(`select id from private.customer_merges where source_customer_id = '${staff}' and status = 'active';`);
+      const mid = scalar(`select id from private.customer_merges where source_customer_id = '${own}' and status = 'active';`);
       const ownBefore = identity(own);
       const rev = json(`select admin.reverse_customer_merge('${mid}')::text;`);
-      assert.equal(rev.orders_restored, 1);
+      assert.equal(rev.orders_restored, 0, "the claimed record's orders never moved");
       assert.equal(identity(own), ownBefore);
       assert.equal(identity(staff), staffIdentity);
       assert.equal(link(HEIDI, own), ownLink);
@@ -409,9 +410,9 @@ suite("customer unification, merge reversal and customer receipts (PLAT-0017)", 
       const o3 = order(s3, 50000);
       const f = upload(o3, "warranty.pdf", "warranty", null);
       const c = code(s3);
-      assert.equal(claim(c, AS.eve), ids.eveProfile);
+      assert.equal(claim(c, AS.eve), ids.keep.s2, "a later claim joins the record the account already holds");
       assert.notEqual(get(f, AS.eve), "null", "after the merge the customer's account can download it");
-      const mid = json(`select admin.customer_merge_overview('${ids.eveProfile}')::text;`).merges.find((x) => x.source.customer_id === s3).merge_id;
+      const mid = json(`select admin.customer_merge_overview('${ids.keep.s2}')::text;`).merges.find((x) => x.source.customer_id === s3).merge_id;
       one(`select admin.reverse_customer_merge('${mid}');`);
       assert.equal(get(f, AS.eve), "null", "reversed: the account can no longer download it");
       assert.equal(Number(scalar(`select count(*) from private.order_receipts where order_id = '${o3}';`)), 1, "the attachment itself was neither copied nor deleted");

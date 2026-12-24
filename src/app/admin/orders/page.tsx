@@ -18,6 +18,7 @@ import { deletionControlsAvailable, deletionControlsNotice } from "@/lib/staff/d
 import { ordersScopeKey } from "@/lib/staff/selection";
 import { settle } from "@/lib/staff/settle";
 import { requireStaff } from "@/lib/staff/session";
+import { CodeNotice, loadCodeNotice } from "@/components/admin/code-notice";
 import type { FinancialReport, OrdersOverview, OverviewOrderRow } from "@/lib/staff/types";
 import type { RefundSummary } from "@/lib/staff/refund-types";
 
@@ -174,6 +175,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     />
   ) : null;
 
+  const codeNotice = await loadCodeNotice(api, query.q);
   return (
     <AdminShell
       active="orders"
@@ -191,6 +193,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       }
     >
       <section id="orders-list" aria-label="Orders" className="glass glass-flat p-4 sm:p-6" data-testid="orders-section">
+        <div className="mb-3 empty:hidden"><CodeNotice notice={codeNotice} /></div>
         <OrdersToolbar query={query} statuses={STATUSES} years={page?.years ?? []} effectiveYear={page?.filters.year ?? null} reportParams={reportParams} canSeeFinance={financeAllowed} />
         {listError ? (
           <div className="mt-4">

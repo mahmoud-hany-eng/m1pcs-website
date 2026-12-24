@@ -189,6 +189,7 @@ const CALLS = {
   stop_recurring_expense: "select admin.stop_recurring_expense($1::uuid) as r",
   list_recurring_expenses: "select admin.list_recurring_expenses() as r",
   expense_entry_info: "select admin.expense_entry_info($1::integer, $2::integer) as r",
+  customer_code_notice: "select admin.customer_code_notice($1::text) as r",
   run_recurring_expenses_job: "select admin.run_recurring_expenses_job() as r",
   record_historical_payments: "select admin.record_historical_payments($1::uuid, $2::jsonb, $3::text) as r",
   // What an order is (platform, or a historical import) and the date it is listed by: for any staff member who may read orders.

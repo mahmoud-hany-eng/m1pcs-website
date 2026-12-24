@@ -1,3 +1,4 @@
+import { CodeNotice, loadCodeNotice } from "@/components/admin/code-notice";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -52,12 +53,14 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
 
   const q = first(params.q).slice(0, 80);
   const rows = await api.searchCustomers(q, 25);
+  const codeNotice = await loadCodeNotice(api, q);
   return (
     <AdminShell {...shell} title="New order" description="First choose the customer. If they are not listed, create their record.">
       <Section title="Choose a customer" aside={can("customers.manage") ? <Link href="/admin/customers/new" className="text-sm font-semibold text-accent hover:underline">New customer</Link> : null}>
         <div className="mb-4">
           <SearchBar action="/admin/orders/new" value={q} placeholder="Search customers" />
         </div>
+        <div className="mb-3 empty:hidden"><CodeNotice notice={codeNotice} /></div>
         <DataTable
           rows={rows}
           rowKey={(r) => r.id}

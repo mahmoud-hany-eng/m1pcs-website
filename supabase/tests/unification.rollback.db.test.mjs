@@ -57,7 +57,7 @@ suite("the account-unlink-and-visibility migration can be rolled back, and the r
       const staff = out(db, "select admin.create_customer('Rehearsal Staff', '+97455559012', null, 'whatsapp');", AS.olivia).pop();
       const order = out(db, `select admin.create_simple_order('${staff}', 'component', 'Rehearsal', 1, 100000, 'rollback-v5-order-1', (admin.preview_deposit(100000) ->> 'amount_minor')::bigint);`, AS.olivia).pop();
       const code = out(db, `select admin.issue_claim_code('${staff}', 72);`, AS.olivia).pop();
-      assert.equal(out(db, `select public.claim_customer_profile('${code}');`, AS.eve).pop(), own);
+      assert.equal(out(db, `select public.claim_customer_profile('${code}');`, AS.eve).pop(), staff); // PLAT-0030: the existing record is kept, ${own ? "the sign-up profile is merged into it" : ""}
       out(db, `select admin.add_order_receipt('${order}', gen_random_uuid(), 'r.pdf', '\\x255044462d312e340a25e2e3cfd30a'::bytea, 'final_receipt', null);`, AS.olivia);
       const rows = () => out(db, "select (select count(*) from public.orders)||'/'||(select count(*) from public.payments)||'/'||(select count(*) from private.order_receipts)||'/'||(select md5(string_agg(o::text, ',' order by o.id)) from public.orders o where o.order_ref is not null);")[0];
       const sums = () => out(db, "select coalesce(sum(points), 0) from public.loyalty_ledger;")[0];

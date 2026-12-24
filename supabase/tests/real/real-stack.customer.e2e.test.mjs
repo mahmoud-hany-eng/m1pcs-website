@@ -267,8 +267,11 @@ describe("customers, in a real browser, against the official Supabase local stac
     // no duplicate records and nothing lost: one profile for the account, the claimed record merged into it, its order, payment and tracking now under it
     const mine = (await db.query("select customer_id from public.customer_accounts where user_id = (select id from auth.users where email = $1)", [email])).rows;
     assert.equal(mine.length, 1, "one profile for the account");
-    assert.equal((await db.query("select merged_into is not null as m from public.customers where id = $1", [customerId])).rows[0].m, true);
-    assert.equal((await db.query("select customer_id from public.orders where id = $1", [orderId])).rows[0].customer_id, mine[0].customer_id, "the earlier order now belongs to the account's profile");
+    // PLAT-0030: the EXISTING record stays the customer; the profile made at sign-up is the one that is archived
+    assert.equal(mine[0].customer_id, customerId, "the account now holds the existing record and its number");
+    assert.equal((await db.query("select count(*)::int as n from public.customers where merged_into = $1", [customerId])).rows[0].n, 1);
+    assert.equal((await db.query("select customer_id from public.orders where id = $1", [orderId])).rows[0].customer_id, customerId, "the earlier order never moved");
+    assert.match(overview, new RegExp((await db.query("select customer_code from public.customers where id = $1", [customerId])).rows[0].customer_code));
     assert.equal(Number((await db.query("select count(*) from public.payments where order_id = $1", [orderId])).rows[0].count), 1, "the payment is still there, once");
     await shot(page, "customer-3-after-claim");
 

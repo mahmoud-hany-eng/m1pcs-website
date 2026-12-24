@@ -56,6 +56,11 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
           This account shows orders from {customers.length} linked customer records ({customers.map((c) => c.customer_code).join(", ")}). They stay separate records at M1; this page simply shows them together.
         </Notice>
       ) : null}
+      {customers.length === 1 ? (
+        <p className="text-sm text-text-secondary">
+          Customer number <span className="font-mono font-semibold text-white" data-testid="my-customer-number">{customer.customer_code}</span>
+        </p>
+      ) : null}
       {first(params.welcome) === "1" ? <Notice tone="success">Your profile is ready. Your orders will appear here as soon as M1 creates one for you.</Notice> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-glass-sm border border-border px-4 py-3" data-testid="claim-callout">

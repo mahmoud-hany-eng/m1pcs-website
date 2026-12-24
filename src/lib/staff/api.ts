@@ -1,4 +1,5 @@
 /** Typed wrappers over the gateway's fixed call list, bound to one verified person. Server only. */
+import type { CustomerCodeNotice } from "@/components/admin/code-notice";
 import "server-only";
 import { StaffOperationError, staffCall, staffCallMeta, type VerifiedStaff } from "./gateway";
 import type {
@@ -144,6 +145,7 @@ export function staffApi(staff: VerifiedStaff) {
     // Official references (PLAT-0012), owner only.
     assignOrderReference: (orderId: string, officialRef: string) => call<{ order_id: string; order_ref: string; previous_ref: string }>("assign_order_reference", [orderId, officialRef]),
     proposedReferenceMapping: () => call<unknown>("proposed_reference_mapping", []),
+    customerCodeNotice: (code: string) => call<CustomerCodeNotice | null>("customer_code_notice", [code]),
     // Targeted administrative deletion (records.delete): the same preview and result shapes as the selection above.
     recordsPreview: (customerIds: readonly string[], orderIds: readonly string[]) => call<CleanupPreview>("records_delete_preview", [customerIds, orderIds]),
     recordsPreviewChoice: (customerIds: readonly string[], orderIds: readonly string[], accountMode: string) => call<CleanupPreview>("records_delete_preview_choice", [customerIds, orderIds, accountMode]),

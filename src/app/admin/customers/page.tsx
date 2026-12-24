@@ -1,3 +1,4 @@
+import { CodeNotice, loadCodeNotice } from "@/components/admin/code-notice";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { CustomersPager } from "@/components/admin/customers-pager";
@@ -18,6 +19,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   // cut to one page there, never loaded whole and sliced here. A total-spent sort is only accepted from a person who may read orders.
   const query = parseCustomersListQuery(await searchParams, { canSeeSpend: can("orders.read") });
   const page = await api.listCustomersPage({ search: query.q || null, sort: query.sort, page: query.page, pageSize: PAGE_SIZE });
+  const codeNotice = await loadCodeNotice(api, query.q);
   const showSpend = isSpendSort(page.sort) && page.can_see_spend;
   // Select and the delete icons are drawn only for the owner, on the synthetic DEV database, while the cleanup is switched on. Anywhere else this page is exactly what it was.
   const deletable = await deletionControlsAvailable({ api, can });
@@ -77,6 +79,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         <div className="mb-4">
           <CustomersToolbar query={query} canSeeSpend={page.can_see_spend} />
         </div>
+        <div className="mb-3 empty:hidden"><CodeNotice notice={codeNotice} /></div>
         {deletionNotice ? <p className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-text-secondary" data-testid="deletion-controls-notice" role="status">{deletionNotice}</p> : null}
         {deletable ? <ScopeGuard kind="customers" scope={customersScopeKey(query)} /> : null}
         {deletable ? <SelectionBar kind="customers" pageIds={pageIds} total={page.total} filters={{ q: query.q }} /> : null}

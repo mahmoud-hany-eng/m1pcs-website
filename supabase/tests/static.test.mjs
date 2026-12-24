@@ -111,6 +111,9 @@ describe("migrations are well formed", () => {
       // PLAT-0025: deleting a package removes its label and the package itself, after its whole record was copied to private.order_package_archive
       "20261223120000_admin_order_improvements.sql: private.order_package_labels",
       "20261223120000_admin_order_improvements.sql: public.order_packages",
+      // PLAT-0030: a claim keeps the existing record; reversing it takes that link away again (the sign-up link is put back)
+      "20261225120000_permanent_customer_numbers.sql: public.customer_accounts",
+      "20261225120000_permanent_customer_numbers.sql: public.customer_accounts",
     ]);
   });
 
