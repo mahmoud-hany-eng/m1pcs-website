@@ -69,7 +69,7 @@ export function ensureBuild({ force = false } = {}) {
   const sourceTime = Math.max(newestMtime(join(ROOT, "src")), statSync(join(ROOT, "package.json")).mtimeMs, statSync(join(ROOT, "next.config.ts")).mtimeMs);
   const reusable = !force && existsSync(marker) && statSync(marker).mtimeMs > sourceTime && existsSync(stamp) && readFileSync(stamp, "utf8") === wanted;
   if (reusable) return false;
-  execFileSync("npm", ["run", "build"], { cwd: ROOT, env: { ...process.env, ...BUILD_ENV }, stdio: "ignore", timeout: 600_000 });
+  execFileSync("npm", ["run", "build"], { shell: process.platform === "win32", cwd: ROOT, env: { ...process.env, ...BUILD_ENV }, stdio: "ignore", timeout: 600_000 });
   writeFileSync(stamp, wanted);
   return true;
 }

@@ -24,8 +24,9 @@ begin
   if exists (select 1 from public.customers c where c.merged_into is null and c.id not in (select customer_id from resequence_map)) then
     raise exception 'a customer exists that the mapping does not cover: rebuild the mapping' using errcode = '55000';
   end if;
-  if exists (select 1 from resequence_map m where not exists (select 1 from public.customers c where c.id = m.customer_id and c.customer_code = m.current_code and c.merged_into is null)) then
-    raise exception 'a mapped customer is gone, merged or has another number: rebuild the mapping' using errcode = '55000';
+  -- an archived (merged) profile may be listed, to move its number out of the way of the live sequence
+  if exists (select 1 from resequence_map m where not exists (select 1 from public.customers c where c.id = m.customer_id and c.customer_code = m.current_code)) then
+    raise exception 'a mapped customer is gone or has another number: rebuild the mapping' using errcode = '55000';
   end if;
   if exists (select 1 from resequence_map m where m.new_code !~ '^C[0-9]{7,}$' or exists (select 1 from public.customers c where c.id not in (select customer_id from resequence_map) and m.new_code in (c.customer_code, c.legacy_code))
                   or exists (select 1 from public.customers c where c.id <> m.customer_id and c.legacy_code = m.new_code)) then

@@ -11,6 +11,7 @@ const haveServer = Boolean(findPgBin());
 if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIRE_PG=1 but no PostgreSQL server programs were found (set PG_BIN)");
 const suite = haveServer ? describe : describe.skip;
 const SCRIPT = readFileSync(join(ROOT, "supabase/release/plat0030_resequence.sql"), "utf8");
+const TRANSFER = readFileSync(join(ROOT, "supabase/release/plat0030_transfer_duplicate.sql"), "utf8");
 const U = (n) => `00000000-0000-4000-8000-0000000030${String(n).padStart(2, "0")}`;
 
 suite("permanent customer numbers (PLAT-0030)", () => {
@@ -138,5 +139,30 @@ suite("permanent customer numbers (PLAT-0030)", () => {
     const existing = newCustomer("Synthetic direct claim");
     assert.equal(claim(uid, issue(existing)), existing);
     assert.equal(links(uid), `${existing}:claim_code`);
+  });
+
+  it("a duplicate profile's order moves to the original once, unchanged in every other way; the login sees it; the archived number can be moved out of the live sequence", () => {
+    const original = newCustomer("Synthetic Original");
+    const duplicate = newCustomer("Synthetic Duplicate");
+    q(`begin; ${W} update public.customers set phone = '+97455551234' where id in ('${original}', '${duplicate}'); commit;`);
+    const order = q(`begin; ${AS.olivia}select admin.create_simple_order('${duplicate}', 'component', 'Synthetic duplicate order', 2, 120000, 'dup-order-1', (admin.preview_deposit(120000) ->> 'amount_minor')::bigint); commit;`);
+    q(`begin; ${AS.olivia}select admin.record_payment('${order}', 'deposit', 10000, 'cash'); commit;`);
+    q(`begin; ${AS.olivia}select admin.add_order_receipt('${order}', gen_random_uuid(), 'synthetic.pdf', '\\x255044462d312e340a25e2e3cfd30a'::bytea, 'deposit_receipt', true); commit;`);
+    const uid = user(3);
+    assert.equal(claim(uid, issue(original)), original);
+    const ref = q(`select order_ref from public.orders where id = '${order}';`);
+    const kept = () => q(`select md5(concat((select (to_jsonb(o) - 'customer_id' - 'updated_at')::text from public.orders o where id = '${order}'),
+      (select string_agg(to_jsonb(p)::text, '|' order by p.id) from public.payments p where order_id = '${order}'), (select string_agg(to_jsonb(r)::text, '|' order by r.id) from private.order_receipts r where order_id = '${order}'),
+      (select string_agg(to_jsonb(k)::text, '|' order by k.id) from public.order_packages k where order_id = '${order}'), (select string_agg(to_jsonb(e)::text, '|' order by e.id) from public.order_package_events e)));`);
+    const before_ = kept();
+    const transfer = (refs) => run(`begin;\ncreate temporary table transfer_input (original_id uuid not null, duplicate_id uuid not null, order_refs text[] not null) on commit drop;\ninsert into transfer_input values ('${original}', '${duplicate}', '{${refs}}');\n${TRANSFER}\ncommit;`);
+    assert.match(transfer("999999").err, /other orders than listed/);
+    assert.ok(transfer(ref).ok);
+    assert.ok(transfer(ref).ok, "a second run does nothing");
+    assert.equal(kept(), before_);
+    assert.equal(q(`select count(*) || ':' || max(customer_id::text) from public.orders where order_ref = '${ref}';`), `1:${original}`);
+    assert.equal(q(`select merged_into from public.customers where id = '${duplicate}';`), original);
+    assert.equal(q(`begin; ${asUser(uid)}select count(*) from public.orders where id = '${order}'; commit;`), "1", "the login on the original sees the order");
+    assert.equal(q("select count(*) from private.customer_merges where source_customer_id = '" + duplicate + "' and status = 'active';"), "1");
   });
 });
