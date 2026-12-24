@@ -12,6 +12,7 @@ if (!haveServer && process.env.M1_REQUIRE_PG === "1") throw new Error("M1_REQUIR
 const suite = haveServer ? describe : describe.skip;
 const SCRIPT = readFileSync(join(ROOT, "supabase/release/plat0030_resequence.sql"), "utf8");
 const TRANSFER = readFileSync(join(ROOT, "supabase/release/plat0030_transfer_duplicate.sql"), "utf8");
+const UNDO = readFileSync(join(ROOT, "supabase/release/plat0030_undo_numbering.sql"), "utf8");
 const U = (n) => `00000000-0000-4000-8000-0000000030${String(n).padStart(2, "0")}`;
 
 suite("permanent customer numbers (PLAT-0030)", () => {
@@ -83,6 +84,20 @@ suite("permanent customer numbers (PLAT-0030)", () => {
     const again = run(`begin;\n${input()}\n${SCRIPT}\ncommit;`);
     assert.ok(again.ok, again.err);
     assert.equal(q("select count(*) from private.customer_code_history;"), "2");
+
+    // rollback: a customer added afterwards keeps its number, everyone else gets the old one back, no counter is lowered
+    const added = newCustomer("Synthetic added after");
+    const addedCode = code(added);
+    const undo = () => run(`begin;\n${UNDO}\ncommit;`);
+    const undone = undo();
+    assert.ok(undone.ok, undone.err);
+    assert.equal(q(`select string_agg(customer_code, ',' order by id) from public.customers where id <> '${added}';`), before_);
+    assert.equal(code(added), addedCode);
+    assert.equal(counter(), counters[yy] + 1);
+    const undoneState = state();
+    assert.ok(undo().ok);
+    assert.equal(state(), undoneState, "a second undo does nothing");
+    q(`begin; ${W} delete from public.customers where id = '${added}'; commit;`);
   });
 
   it("deleting the newest customer leaves a gap; the next one gets a new number", () => {
