@@ -24,7 +24,13 @@ class SampleQuery implements PromiseLike<Answer> {
   private single = false;
   private changes: Row | null = null;
 
-  constructor(private readonly rows: readonly Row[], private readonly save: ((changes: Row, id: unknown) => Promise<Answer>) | null) {}
+  private readonly rows: readonly Row[];
+  private readonly save: ((changes: Row, id: unknown) => Promise<Answer>) | null;
+
+  constructor(rows: readonly Row[], save: ((changes: Row, id: unknown) => Promise<Answer>) | null) {
+    this.rows = rows;
+    this.save = save;
+  }
 
   select(): this {
     return this;

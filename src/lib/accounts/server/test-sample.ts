@@ -65,8 +65,8 @@ export function buildSample(account: TestAccountView, userId: string, email: str
 
     const tracked = addOrder(10, { ref: `${yy}1901`, type: "whole_pc", status: "live_tracking", description: "Gaming PC: Ryzen 7 9800X3D + RTX 5070 Ti", total: 850000, paid: 297500, deposit: 297500, created: ago(5), completed: null, fulfillment: "custom_pc_build", method: "fawran" });
     const packages = [
-      { n: 20, status: "arrived_in_qatar", carrier: "DHL", number: "1234567890", events: [["ordered", "Ordered from the supplier.", "Online supplier", 4], ["shipped", "Shipped to Qatar.", "Dubai", 3], ["arrived_in_qatar", "Arrived in Qatar.", "Doha", 1]] },
-      { n: 21, status: "shipped", carrier: "Aramex", number: "9876543210", events: [["ordered", "Ordered from the supplier.", "Online supplier", 4], ["shipped", "On its way.", "In transit", 2]] },
+      { n: 20, status: "arrived_in_qatar", carrier: "DHL", number: "1234567890", events: [["ordered", "Your part has been ordered.", "Online store", 4], ["shipped", "Shipped to Qatar.", "Dubai", 3], ["arrived_in_qatar", "Arrived in Qatar.", "Doha", 1]] },
+      { n: 21, status: "shipped", carrier: "Aramex", number: "9876543210", events: [["ordered", "Your part has been ordered.", "Online store", 4], ["shipped", "On its way.", "In transit", 2]] },
     ] as const;
     packages.forEach((p, i) => {
       tables.order_packages.push({ id: id(p.n), order_id: tracked, position: i + 1, status: p.status, shared_tracking_number: p.number, shared_carrier: p.carrier, created_at: ago(5), updated_at: ago(1) });
