@@ -1,7 +1,7 @@
 "use client";
 
 /** Test website accounts (PLAT-0031): create, add a test service order, remove. */
-import { createTestAccountAction, createTestServiceOrderAction, deleteTestAccountAction } from "@/lib/staff/test-actions";
+import { createTestAccountAction, createTestServiceOrderAction, deleteTestAccountAction, loadSampleDataAction } from "@/lib/staff/test-actions";
 import { SIMPLE_PAYMENT_METHODS } from "@/lib/staff/simplify";
 import { Check, Feedback, Field, Input, Select, Submit, errorOf, useStaffForm } from "./forms";
 
@@ -59,6 +59,20 @@ export function TestServiceOrderForm({ userId, requestKey }: { userId: string; r
       <div>
         <Submit pending={pending} tone="glass">Add test service order</Submit>
       </div>
+    </form>
+  );
+}
+
+export function LoadSampleForm({ userId }: { userId: string }) {
+  const [state, action, pending] = useStaffForm(loadSampleDataAction);
+  return (
+    <form action={action} noValidate className="flex flex-col gap-2" data-testid="load-sample-form">
+      <input type="hidden" name="user_id" value={userId} />
+      <Feedback state={state} />
+      <div>
+        <Submit pending={pending} pendingLabel="Loading…">Load sample data</Submit>
+      </div>
+      <p className="text-xs text-text-muted">A tracked order with a receipt, a paid service and 450 points, shown only to this test login.</p>
     </form>
   );
 }

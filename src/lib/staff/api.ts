@@ -47,6 +47,7 @@ export interface TestAccount {
   verified: boolean;
   created_at: string;
   last_sign_in_at: string | null;
+  sample_loaded_at: string | null;
   orders: { ref: string; description: string; price_minor: number; completed_at: string | null }[];
 }
 
@@ -275,6 +276,7 @@ export function staffApi(staff: VerifiedStaff) {
     testAccountPrecheck: (email: string) => call<boolean>("test_account_precheck", [email]),
     testAccountRegister: (userId: string, email: string, verify: boolean) => call<string>("test_account_register", [userId, email, verify]),
     testAccountList: () => call<TestAccount[]>("test_account_list", []),
+    testAccountLoadSample: (userId: string) => call<string>("test_account_load_sample", [userId]),
     testAccountDelete: (userId: string) => call<string>("test_account_delete", [userId]),
     testServiceOrderCreate: (userId: string, description: string, priceMinor: number, requestKey: string, complete: boolean, method: string | null) =>
       call<string>("test_service_order_create", [userId, description, priceMinor, requestKey, complete, method]),

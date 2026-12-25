@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { Badge, Section } from "@/components/admin/ui";
-import { CreateTestAccountForm, DeleteTestAccountForm, TestServiceOrderForm } from "@/components/admin/test-account-forms";
+import { CreateTestAccountForm, DeleteTestAccountForm, LoadSampleForm, TestServiceOrderForm } from "@/components/admin/test-account-forms";
 import { Notice } from "@/components/account/ui";
+import { sampleCustomerNumber } from "@/lib/accounts/server/test-sample";
 import { formatQar } from "@/lib/platform/money";
 import { formatDay } from "@/lib/staff/format";
 import { requireStaff } from "@/lib/staff/session";
@@ -47,8 +48,17 @@ export default async function TestCustomersPage() {
                   ))}
                 </ul>
               ) : null}
+              <div className="mt-3">
+                {account.sample_loaded_at ? (
+                  <p className="text-sm text-text-secondary" data-testid="sample-loaded">
+                    Sample data loaded. This login’s own screens show the number <span className="font-mono text-white">{sampleCustomerNumber(account.code, account.created_at)}</span>, which is not a real customer number.
+                  </p>
+                ) : (
+                  <LoadSampleForm userId={account.user_id} />
+                )}
+              </div>
               <details className="mt-3">
-                <summary className="cursor-pointer text-sm font-semibold text-accent">Add a test service order</summary>
+                <summary className="cursor-pointer text-sm font-semibold text-accent">Add an extra service order</summary>
                 <div className="mt-3">
                   <TestServiceOrderForm userId={account.user_id} requestKey={randomUUID()} />
                 </div>

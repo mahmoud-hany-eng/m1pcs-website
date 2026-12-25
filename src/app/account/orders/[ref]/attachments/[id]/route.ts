@@ -7,6 +7,7 @@
  */
 import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { getSession } from "@/lib/accounts/server/session";
+import { clientForAccount } from "@/lib/accounts/server/test-view";
 import { isOrderRef } from "@/lib/accounts/shared/view-models";
 
 const PRIVATE_HEADERS = {
@@ -32,7 +33,7 @@ export async function GET(request: Request, context: { params: Promise<{ ref: st
   const session = await getSession();
   if (session.state === "unavailable" || session.state === "not_configured") return text("This is not available right now.", 503);
   if (session.state !== "signed_in") return text("Not found", 404);
-  const { supabase } = session;
+  const supabase = await clientForAccount(session.supabase, session.user.id, session.user.email);
 
   const file = await supabase.rpc("my_attachment_download", { p_receipt_id: params.id });
   if (file.error) return text("Something went wrong.", 500);

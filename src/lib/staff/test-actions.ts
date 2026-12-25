@@ -56,6 +56,15 @@ export async function createTestAccountAction(_previous: StaffFormState, formDat
   });
 }
 
+export async function loadSampleDataAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  return run(formData, async ({ api }): Promise<StaffFormState> => {
+    const userId = field(formData, "user_id");
+    if (!isUuid(userId)) return { status: "error", message: "That account could not be found." };
+    const code = await api.testAccountLoadSample(userId);
+    return { status: "success", message: `Sample data is loaded for ${code}.`, href: PATH };
+  });
+}
+
 export async function deleteTestAccountAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
   return run(formData, async ({ api }): Promise<StaffFormState> => {
     const userId = field(formData, "user_id");

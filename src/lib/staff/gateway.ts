@@ -288,6 +288,7 @@ const CALLS = {
   test_account_precheck: "select admin.test_account_precheck($1::text) as r",
   test_account_register: "select admin.test_account_register($1::uuid, $2::text, $3::boolean) as r",
   test_account_list: "select admin.test_account_list() as r",
+  test_account_load_sample: "select admin.test_account_load_sample($1::uuid) as r",
   test_account_delete: "select admin.test_account_delete($1::uuid) as r",
   test_service_order_create: "select admin.test_service_order_create($1::uuid, $2::text, $3::bigint, $4::uuid, $5::boolean, $6::text) as r",
   // Sign-in security (PLAT-0021): reachable only through authCall below, with the claims of the token the server verified.
@@ -349,7 +350,7 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
   "set_package_contents", "delete_order_package", "add_order_paid_now", "void_order_paid_now",
   "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "create_simple_order_priced_numbered",
-  "create_service_order", "complete_service_order", "test_account_register", "test_account_delete", "test_service_order_create",
+  "create_service_order", "complete_service_order", "test_account_register", "test_account_load_sample", "test_account_delete", "test_service_order_create",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([

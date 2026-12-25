@@ -7,7 +7,6 @@ import { loadLoyalty, loadOrders, loadStatuses, loadWorkflowStages } from "@/lib
 import { requireCustomerContext } from "@/lib/accounts/server/guard";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
 import { ensureProfileFromSignup } from "@/lib/accounts/server/signup-profile";
-import { TestAccountHome } from "@/components/account/TestAccountHome";
 import { buildOverview } from "@/lib/accounts/shared/view-models";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -18,10 +17,8 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
   let context = await requireCustomerContext("/account");
   // PLAT-0024: there is no separate set-up screen. A new customer's profile, typed into Create account, is made on this first visit (once: the database refuses a second one) and the dashboard is drawn with it.
   // Not a redirect: this page streams, and a redirect from inside a streamed page is only a timed refresh.
-  // PLAT-0031: a test account or a staff login is not a new customer. Both are recognised BEFORE any profile is made, so neither uses up a customer number.
+  // PLAT-0031: a staff login is not a new customer. It is recognised BEFORE any profile is made, so it never uses up a customer number.
   if (!context.customer) {
-    const test = await context.supabase.rpc("my_test_account");
-    if (test.data) return <TestAccountHome email={context.user.email} account={test.data} />;
     const route = await resolveAfterSignIn("");
     if (route.kind === "go" && route.to.startsWith("/admin")) redirect(route.to);
     if (route.kind === "unavailable") {

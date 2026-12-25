@@ -102,6 +102,17 @@ suite("services, test accounts and numbering safeguards (PLAT-0031)", () => {
     assert.equal(q(`begin; ${asUser(U(1))}select count(*) from public.orders; commit;`), "0", "sees no real order");
     assert.equal(q(`begin; ${asUser(U(1))}select count(*) from public.customers; commit;`), "0");
     assert.ok(!staff("select admin.list_unlinked_accounts(null, 200)::text;").includes(U(1)));
+    // PLAT-0032: the sample switch is staff-only, and the test login can change only its own profile text
+    fails(`${asUser(U(1))}select admin.test_account_load_sample('${U(1)}');`, /permission|denied/i);
+    assert.equal(staff(`select admin.test_account_load_sample('${U(1)}');`), "TEST-0001");
+    assert.equal(q(`begin; ${asUser(U(1))}select (public.my_test_account() ->> 'sample_loaded_at') is not null; commit;`), "t");
+    const stored = () => q("select md5(coalesce(string_agg(x, '|' order by x), '')) from (select to_jsonb(c)::text x from public.customers c union all select to_jsonb(o)::text from public.orders o union all select to_jsonb(p)::text from public.payments p union all select to_jsonb(l)::text from public.loyalty_ledger l) t;");
+    const storedBefore = stored();
+    const save = (uid) => run(`begin; ${asUser(uid)}select public.save_my_test_profile('{"full_name":"Changed Name","marketing_consent":true,"customer_code":"C2600001"}'::jsonb); commit;`);
+    const mineSaved = save(U(1));
+    if (mineSaved.ok) assert.equal(q(`select profile::text from private.test_accounts where user_id = '${U(1)}';`), '{"full_name": "Changed Name", "marketing_consent": true}');
+    else assert.match(mineSaved.err, /second sign-in step/);
+    assert.equal(stored(), storedBefore, "no real record is written");
     assert.equal(staff(`select admin.test_account_delete('${U(1)}');`), "TEST-0001");
     assert.equal(q(`select count(*) from auth.users where id = '${U(1)}';`), "0");
     assert.equal(counters(), before_);

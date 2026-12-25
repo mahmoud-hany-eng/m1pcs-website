@@ -72,7 +72,7 @@ const STATUS_TRACKING_STATEMENTS = ["correct_package_update", "list_customer_acc
   "add_order_paid_now", "delete_order_package", "order_package_labels", "order_paid_now", "preview_deposit_after_discount", "set_package_contents", "void_order_paid_now", // PLAT-0028: recurring expenses and the daily job (additive; earlier websites never call them)
   "add_recurring_expense", "customer_code_notice", "expense_entry_info", "list_recurring_expenses", "run_recurring_expenses_job", "stop_recurring_expense",
   // PLAT-0031: services and test accounts (additive)
-  "complete_service_order", "create_service_order", "service_orders_among", "test_account_delete", "test_account_list", "test_account_precheck", "test_account_register", "test_service_order_create"];
+  "complete_service_order", "create_service_order", "service_orders_among", "test_account_delete", "test_account_list", "test_account_load_sample", "test_account_precheck", "test_account_register", "test_service_order_create"];
 const RECORDS_DELETE_STATEMENTS = ["assign_order_reference", "proposed_reference_mapping", "records_delete", "records_delete_preview"];
 /** PLAT-0013: the simplified order, packages, vendor costs and PayLater. */
 const SIMPLIFY_RELEASE_STATEMENTS = ["add_order_cost_simple", "add_order_package", "create_simple_order", "order_cost_vendors", "order_packages", "order_paylater", "record_paylater", "update_order_package", "add_order_cashback", "create_simple_order_priced", "order_cashback", "update_order_package_located", "void_order_cashback"];

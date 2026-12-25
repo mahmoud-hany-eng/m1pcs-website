@@ -9,6 +9,7 @@ import { signInUrl } from "../shared/redirect";
 import { customerAccountsGate } from "../shared/flag";
 import type { AppSupabaseClient } from "./client";
 import { loadCustomers } from "./data";
+import { clientForAccount } from "./test-view";
 import { getSession, type SessionUser } from "./session";
 import { isSecondStepEnforced } from "../shared/second-step";
 import { getAuthStatus } from "./second-step";
@@ -47,7 +48,8 @@ export async function requireSignedIn(nextPath: string): Promise<SignedIn> {
           return redirect("/auth/verify");
         }
       }
-      return { user: session.user, supabase: session.supabase };
+      // PLAT-0032: a test login reads the same screens from its own made-up data; every real account gets its own client back unchanged.
+      return { user: session.user, supabase: await clientForAccount(session.supabase, session.user.id, session.user.email) };
     }
     case "signed_out":
       return redirect(signInUrl("required", nextPath));

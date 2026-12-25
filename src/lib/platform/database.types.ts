@@ -328,7 +328,11 @@ export interface LoyaltyBalanceRow {
  */
 export interface TestAccountView {
   code: string;
-  orders: { ref: string; description: string; price_minor: number; created_at: Timestamp; completed_at: Timestamp | null }[];
+  created_at: Timestamp;
+  /** Set when staff loaded the sample orders, receipt and points. */
+  sample_loaded_at: Timestamp | null;
+  profile: { full_name?: string; phone?: string; preferred_language?: PreferredLanguage; delivery_address?: string; marketing_consent?: boolean };
+  orders: { ref: string; description: string; price_minor: number; method: PaymentMethod | null; created_at: Timestamp; completed_at: Timestamp | null }[];
 }
 
 export interface CustomerFunctions {
@@ -345,6 +349,8 @@ export interface CustomerFunctions {
   claim_customer_profile: { args: { p_code: string }; returns: Uuid | null };
   /** The caller's own test account (PLAT-0031) with its test service orders, or null for every real account. */
   my_test_account: { args: Record<string, never>; returns: TestAccountView | null };
+  /** A test login saving its own "My profile" fields (PLAT-0032). */
+  save_my_test_profile: { args: { p_profile: Record<string, unknown> }; returns: boolean };
   /** Shared attachments (receipts, invoices, warranty documents) of the caller's own orders: metadata only, checked on every call. */
   my_attachments: { args: { p_order_id?: Uuid | null }; returns: { id: Uuid; order_id: Uuid; file_name: string; category: string; size_bytes: number; uploaded_at: Timestamp }[] };
   /** One shared attachment of the caller's own order, or null. */

@@ -7,6 +7,7 @@
  */
 import { customerAccountsGate } from "@/lib/accounts/shared/flag";
 import { getSession } from "@/lib/accounts/server/session";
+import { clientForAccount } from "@/lib/accounts/server/test-view";
 import { isOrderRef } from "@/lib/accounts/shared/view-models";
 import { buildRefundReceiptPdf } from "@/lib/platform/refund-pdf";
 
@@ -30,7 +31,7 @@ export async function GET(request: Request, context: { params: Promise<{ ref: st
   const session = await getSession();
   if (session.state === "unavailable" || session.state === "not_configured") return text("This is not available right now.", 503);
   if (session.state !== "signed_in") return text("Not found", 404);
-  const { supabase } = session;
+  const supabase = await clientForAccount(session.supabase, session.user.id, session.user.email);
 
   const order = await supabase.from("orders").select("id, order_ref, customer_id, net_payable_minor").eq("order_ref", orderRef).maybeSingle();
   if (order.error) return text("Something went wrong.", 500);

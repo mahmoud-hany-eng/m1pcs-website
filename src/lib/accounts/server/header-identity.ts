@@ -21,6 +21,7 @@ import { getStaffProfileFor } from "@/lib/staff/session";
 import { headerLabel, type HeaderIdentity } from "@/lib/account-nav";
 import { loadCustomerDisplayName } from "@/lib/accounts/server/data";
 import { getSession } from "@/lib/accounts/server/session";
+import { clientForAccount } from "@/lib/accounts/server/test-view";
 
 const AUTH_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
 
@@ -39,7 +40,7 @@ export const readHeaderIdentity = cache(async (): Promise<HeaderIdentityAnswer> 
   if (staff.state === "unavailable") return { state: "signed_in", kind: "unknown", label: headerLabel("unknown", null), href: "/auth/continue" };
 
   try {
-    const name = await loadCustomerDisplayName(session.supabase, session.user.id);
+    const name = await loadCustomerDisplayName(await clientForAccount(session.supabase, session.user.id, session.user.email), session.user.id);
     return { state: "signed_in", kind: "customer", label: headerLabel("customer", name), href: "/account" };
   } catch {
     // The profile could not be read: still a signed-in customer (the staff check said so), just without a name for now.
