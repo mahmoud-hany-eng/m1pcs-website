@@ -68,6 +68,8 @@ const NEW_STATEMENTS = [
   // PLAT-0025 (migration 20261223120000): package labels and deletion, the private Amount paid now tracker, the deposit preview with a discount; additive; earlier websites never call them
   "add_order_paid_now", "delete_order_package", "order_package_labels", "order_paid_now", "preview_deposit_after_discount", "set_package_contents", "void_order_paid_now",
   "add_recurring_expense", "customer_code_notice", "expense_entry_info", "list_recurring_expenses", "run_recurring_expenses_job", "stop_recurring_expense",
+  // PLAT-0031: services and test accounts (additive)
+  "complete_service_order", "create_service_order", "service_orders_among", "test_account_delete", "test_account_list", "test_account_precheck", "test_account_register", "test_service_order_create",
 ];
 /** Keys the historical-import release adds to the order rows of staff reads, so a historical order is listed by the day it was completed (additive; the deployed pages ignore keys they do not know). */
 const HISTORICAL_ADDED_KEYS = new Set(["order_date", "origin"]);

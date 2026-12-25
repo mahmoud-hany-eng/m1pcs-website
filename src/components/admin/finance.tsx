@@ -459,7 +459,7 @@ function CostMix({ bucket }: { bucket: FinancialBucket }) {
 // Customer page: order history with the final net payable up front
 // ---------------------------------------------------------------------------------------------------------------
 
-export function CustomerOrderHistory({ orders, total, canSeePayments }: { orders: CustomerOrderDetail[]; total: number; canSeePayments: boolean }) {
+export function CustomerOrderHistory({ orders, total, canSeePayments, serviceIds }: { orders: CustomerOrderDetail[]; total: number; canSeePayments: boolean; serviceIds?: ReadonlySet<string> }) {
   if (orders.length === 0) return <Empty>This customer has no orders yet.</Empty>;
   return (
     <ol className="flex flex-col gap-4" data-testid="customer-orders">
@@ -473,7 +473,7 @@ export function CustomerOrderHistory({ orders, total, canSeePayments }: { orders
                   {o.order_ref}
                 </Link>
                 <p className="mt-0.5 text-xs text-text-muted">
-                  {orderDateParts(o).historical ? `Historical WhatsApp order · completed ${formatDay(orderDateParts(o).iso)}` : `${orderTypeText(o)} · placed ${formatDay(o.created_at)}`}
+                  {orderDateParts(o).historical ? `Historical WhatsApp order · completed ${formatDay(orderDateParts(o).iso)}` : `${serviceIds?.has(o.id) ? "Service" : orderTypeText(o)} · placed ${formatDay(o.created_at)}`}
                   {orderDateParts(o).historical ? "" : o.completed_at ? ` · completed ${formatDay(o.completed_at)}` : o.needs_completion_verification ? " · completion date to be verified" : ""}
                 </p>
               </div>

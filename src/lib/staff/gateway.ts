@@ -281,6 +281,15 @@ const CALLS = {
   next_order_ref_preview: "select admin.next_order_ref_preview() as r",
   check_order_ref: "select admin.check_order_ref($1::text) as r",
   create_simple_order_priced_numbered: "with s as materialized (select set_config('m1.requested_order_ref', $11::text, true) as v), c as materialized (select admin.create_simple_order($1::uuid, $2::text, $3::text, $4::integer, $5::bigint, $6::text, $7::jsonb, $8::bigint, $9::bigint, $10::bigint) as r from s) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  // PLAT-0031: services and test accounts
+  create_service_order: "with c as materialized (select admin.create_service_order($1::uuid, $2::text, $3::bigint, $4::text, $5::boolean, $6::text, $7::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  complete_service_order: "with c as materialized (select admin.complete_service_order($1::uuid, $2::text, $3::bigint, $4::boolean, $5::text) as r) select r, coalesce(current_setting('m1.replayed', true), '') = 'true' as replayed from c",
+  service_orders_among: "select admin.service_orders_among($1::uuid[]) as r",
+  test_account_precheck: "select admin.test_account_precheck($1::text) as r",
+  test_account_register: "select admin.test_account_register($1::uuid, $2::text, $3::boolean) as r",
+  test_account_list: "select admin.test_account_list() as r",
+  test_account_delete: "select admin.test_account_delete($1::uuid) as r",
+  test_service_order_create: "select admin.test_service_order_create($1::uuid, $2::text, $3::bigint, $4::uuid, $5::boolean, $6::text) as r",
   // Sign-in security (PLAT-0021): reachable only through authCall below, with the claims of the token the server verified.
   auth_issue_login_code: "select admin.auth_issue_login_code($1::boolean, $2::text) as r",
   auth_cancel_login_code: "select admin.auth_cancel_login_code($1::uuid)::text as r",
@@ -340,12 +349,14 @@ const WRITE_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "update_order_package_located",
   "set_package_contents", "delete_order_package", "add_order_paid_now", "void_order_paid_now",
   "correct_package_update", "transition_order_override", "set_test_order", "update_order_package_shared", "unlink_customer_account", "merge_customer_profiles", "reverse_customer_merge", "add_order_receipt_kind", "set_receipt_visibility", "create_simple_order_priced_numbered",
+  "create_service_order", "complete_service_order", "test_account_register", "test_account_delete", "test_service_order_create",
 ]);
 /** The writes that carry an idempotency key: sending the same form again within the replay window cannot save it twice. */
 const KEYED_CALLS: ReadonlySet<StaffCallName> = new Set<StaffCallName>([
   "create_order", "create_order_priced", "create_order_costed", "record_payment", "add_order_cost", "edit_order_cost", "void_order_cost", "set_order_costs_complete",
   "add_order_receipt", "remove_order_receipt", "create_refund", "confirm_refund", "cancel_refund", "correct_refund", "decide_refund_loyalty", "record_refund_recovery",
   "create_simple_order", "add_order_cost_simple", "create_simple_order_priced", "add_order_cashback", "void_order_cashback", "create_simple_order_priced_numbered",
+  "create_service_order", "complete_service_order", "test_service_order_create",
 ]);
 export const isWriteCall = (name: StaffCallName): boolean => WRITE_CALLS.has(name);
 

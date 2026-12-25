@@ -1,3 +1,4 @@
+import { serviceIds, serviceStatusLabel } from "@/lib/staff/service-labels";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -57,6 +58,7 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
     );
   }
   const o = result.value;
+  const services = await serviceIds(api, (o.recent_orders ?? []).map((r) => r.id));
   const orders = can("orders.read");
   const fin = o.financial;
   // The owner's refund figures for the same year (gross sales, refunds by refund date, net revenue, profit after refunds). A failure never hides the overview.
@@ -163,7 +165,7 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
 
       <Section title="Recent orders" aside={orders ? <Link href="/admin/orders" className="text-sm font-semibold text-accent hover:underline">All orders</Link> : null}>
         <DataTable
-          rows={o.recent_orders}
+          rows={o.recent_orders.map((r) => (services.has(r.id) ? { ...r, status_label: serviceStatusLabel(r.status) } : r))}
           rowKey={(r) => r.id}
           rowHref={(r) => `/admin/orders/${r.id}`}
           empty="No orders yet."

@@ -21,7 +21,31 @@ export const ORDER_TYPES = [
   { value: "bundle", label: "Bundle Deal" },
 ] as const;
 export type OrderType = (typeof ORDER_TYPES)[number]["value"];
-export const orderTypeLabel = (type: string | null | undefined): string => ORDER_TYPES.find((t) => t.value === type)?.label ?? "Not recorded";
+export const orderTypeLabel = (type: string | null | undefined): string => (type === "service" ? "Service" : ORDER_TYPES.find((t) => t.value === type)?.label ?? "Not recorded");
+
+// ---- services (PLAT-0031) ---------------------------------------------------------------------------------------------------------------
+export interface ServiceOrderInput {
+  description: string;
+  priceMinor: number;
+  /** The explicit confirmation that the full price has been received: the order is then paid and completed in the same step. */
+  complete: boolean;
+  method: SimpleMethod | null;
+  reference: string | null;
+}
+export function parseServiceOrder(form: FormData): Parsed<ServiceOrderInput> {
+  const errors: StaffFieldErrors = {};
+  const description = text(form, "description");
+  if (description.length < 3 || description.length > 200 || /[\r\n]/.test(description)) errors.description = "Describe the service in one line (3 to 200 characters).";
+  const priceMinor = parseQarToMinor(text(form, "price"));
+  if (priceMinor === null || priceMinor <= 0) errors.price = "Enter the full price in QAR, like 250 or 1,250.50.";
+  const complete = form.get("received") === "yes";
+  const method = text(form, "method");
+  if (complete && !SIMPLE_PAYMENT_METHODS.some((m) => m.value === method)) errors.method = "Choose how the payment was received.";
+  const reference = text(form, "reference");
+  if (reference.length > 100) errors.reference = "The reference is too long (100 characters at most).";
+  if (Object.keys(errors).length || priceMinor === null) return { ok: false, errors };
+  return { ok: true, value: { description, priceMinor, complete, method: complete ? (method as SimpleMethod) : null, reference: complete ? reference || null : null } };
+}
 
 export interface SimpleOrderInput {
   customerId: string;

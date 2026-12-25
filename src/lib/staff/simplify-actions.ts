@@ -12,7 +12,7 @@ import { echoValues, type StaffFormState } from "./form-state";
 import { StaffOperationError } from "./gateway";
 import { DENIED, failureState } from "./outcomes";
 import { isUuid, parseEntryId, parseExpectedPaid, parseExpectedVersion, parseIdempotencyKey, parsePricing, STALE_FORM_MESSAGE } from "./validation";
-import { LEDGER_PURPOSE, entryType, parseCashback, parsePackageContents, parsePackageUpdate, parsePaidNow, parseSimpleCost, parseSimpleOrder, parseSimplePayment } from "./simplify";
+import { LEDGER_PURPOSE, entryType, parseCashback, parsePackageContents, parsePackageUpdate, parsePaidNow, parseServiceOrder, parseSimpleCost, parseSimpleOrder, parseSimplePayment } from "./simplify";
 
 const field = (form: FormData, name: string): string => {
   const value = form.get(name);
@@ -98,6 +98,40 @@ export async function createSimpleOrderAction(_previous: StaffFormState, formDat
     const { id, replayed } = created;
     // No revalidatePath (as for order status and deletion): it could leave the button on "Creating…" after the order was saved. The form opens the new order with a full load.
     return { status: "success", message: replayed ? "This order was already created, so nothing was added again." : "The order was created.", href: `/admin/orders/${id}` };
+  });
+}
+
+export async function createServiceOrderAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  return run("/admin/orders/new", "orders.create", formData, async ({ api, can }): Promise<StaffFormState> => {
+    const customerId = field(formData, "customer_id");
+    if (!isUuid(customerId)) return { status: "error", fieldErrors: { customer_id: "Choose the customer first." } };
+    const parsed = parseServiceOrder(formData);
+    if (!parsed.ok) return { status: "error", fieldErrors: parsed.errors };
+    const key = parseIdempotencyKey(formData);
+    if (!key) return { status: "error", message: STALE_FORM_MESSAGE };
+    if (parsed.value.complete && !(can("payments.record") && can("orders.transition"))) return { status: "error", message: DENIED };
+    const { id, replayed } = await api.createServiceOrder(customerId, parsed.value.description, parsed.value.priceMinor, key, parsed.value.complete, parsed.value.method, parsed.value.reference);
+    const done = parsed.value.complete ? "The service was recorded, paid and completed." : "The service was recorded. Record the payment on the order when it arrives.";
+    return { status: "success", message: replayed ? "This service was already recorded, so nothing was added again." : done, href: `/admin/orders/${id}` };
+  });
+}
+
+export async function completeServiceOrderAction(_previous: StaffFormState, formData: FormData): Promise<StaffFormState> {
+  const orderId = field(formData, "order_id");
+  return run(`/admin/orders/${isUuid(orderId) ? orderId : ""}`, "orders.transition", formData, async ({ api, can }): Promise<StaffFormState> => {
+    if (!isUuid(orderId)) return badId();
+    const owed = parseExpectedPaid(formData);
+    if (owed === null) return { status: "error", message: STALE_FORM_MESSAGE };
+    const received = formData.get("received") === "yes";
+    const method = field(formData, "method");
+    if (owed > 0) {
+      if (!can("payments.record")) return { status: "error", message: DENIED };
+      if (!received) return { status: "error", fieldErrors: { received: "Tick the box to confirm the payment was received." } };
+      if (!["cash", "card", "fawran"].includes(method)) return { status: "error", fieldErrors: { method: "Choose how the payment was received." } };
+    }
+    const { replayed } = await api.completeServiceOrder(orderId, owed > 0 ? method : null, owed, received, field(formData, "reference").slice(0, 100) || null);
+    // No revalidatePath (as for creating an order): it can leave the button on "Saving…". The form reloads the order with a full load.
+    return { status: "success", message: replayed ? "This service was already completed, so nothing was added again." : "The service is completed.", href: `/admin/orders/${orderId}` };
   });
 }
 

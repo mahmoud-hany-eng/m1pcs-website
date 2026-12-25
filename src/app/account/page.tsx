@@ -7,6 +7,7 @@ import { loadLoyalty, loadOrders, loadStatuses, loadWorkflowStages } from "@/lib
 import { requireCustomerContext } from "@/lib/accounts/server/guard";
 import { resolveAfterSignIn } from "@/lib/accounts/server/post-auth";
 import { ensureProfileFromSignup } from "@/lib/accounts/server/signup-profile";
+import { TestAccountHome } from "@/components/account/TestAccountHome";
 import { buildOverview } from "@/lib/accounts/shared/view-models";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -17,27 +18,27 @@ export default async function AccountOverviewPage({ searchParams }: { searchPara
   let context = await requireCustomerContext("/account");
   // PLAT-0024: there is no separate set-up screen. A new customer's profile, typed into Create account, is made on this first visit (once: the database refuses a second one) and the dashboard is drawn with it.
   // Not a redirect: this page streams, and a redirect from inside a streamed page is only a timed refresh.
+  // PLAT-0031: a test account or a staff login is not a new customer. Both are recognised BEFORE any profile is made, so neither uses up a customer number.
+  if (!context.customer) {
+    const test = await context.supabase.rpc("my_test_account");
+    if (test.data) return <TestAccountHome email={context.user.email} account={test.data} />;
+    const route = await resolveAfterSignIn("");
+    if (route.kind === "go" && route.to.startsWith("/admin")) redirect(route.to);
+    if (route.kind === "unavailable") {
+      return (
+        <AccountShell active="overview" email={context.user.email} title="We could not open your account" description="Nothing was changed." minimal>
+          <Notice tone="error">We could not check your account just now. Please try again in a moment.</Notice>
+        </AccountShell>
+      );
+    }
+  }
   if (!context.customer && (await ensureProfileFromSignup(context.supabase))) {
     context = await requireCustomerContext("/account", { fresh: true });
     if (!context.customer) console.error("[accounts] profile made but not readable yet");
   }
   const { user, supabase, customer, customers } = context;
 
-  // A new account has no customer profile yet. It must choose: link an earlier (WhatsApp) customer record with a code,
-  // or start a new profile. Either way, earlier records can still be linked later with a claim code.
   if (!customer) {
-    // A staff member with no customer profile is not a new customer: they belong in the staff dashboard (through the second step), not on this set-up
-    // screen. This is the same check the sign-in router makes, and it is asked only here (an account that already has a profile never pays for it). If
-    // the check cannot be completed, the set-up screen is NOT shown: a failed lookup is never read as "customer".
-    const route = await resolveAfterSignIn("");
-    if (route.kind === "go" && route.to.startsWith("/admin")) redirect(route.to);
-    if (route.kind === "unavailable") {
-      return (
-        <AccountShell active="overview" email={user.email} title="We could not open your account" description="Nothing was changed." minimal>
-          <Notice tone="error">We could not check your account just now. Please try again in a moment.</Notice>
-        </AccountShell>
-      );
-    }
     return (
       <AccountShell active="overview" email={user.email} title="We could not finish setting up your account" description="Nothing was lost." minimal>
         <Notice tone="error">We could not create your profile just now. Reload this page in a moment.</Notice>

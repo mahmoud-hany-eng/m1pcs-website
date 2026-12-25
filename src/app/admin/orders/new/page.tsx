@@ -5,6 +5,7 @@ import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { DataTable, SearchBar, Section } from "@/components/admin/ui";
 import { SimpleOrderForm } from "@/components/admin/simple-forms";
+import { OrderKindSwitch, ServiceOrderForm } from "@/components/admin/service-forms";
 import { StaffOperationError, StaffUnavailableError } from "@/lib/staff/gateway";
 import { Notice } from "@/components/account/ui";
 import { isUuid } from "@/lib/staff/validation";
@@ -42,10 +43,14 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
       throw error;
     }
     return (
-      <AdminShell {...shell} title="New order" description="Order details and the selling price. Costs and payments are added afterwards, on the order.">
+      <AdminShell {...shell} title="New order" description="A PC or parts order, or a one-time service. Costs are added afterwards, on the order.">
         <Section title="Order details" aside={<Link href="/admin/orders/new" className="text-sm font-semibold text-accent hover:underline">Change customer</Link>}>
           {/* keyed by the customer: a different customer is a different form */}
-          <SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} suggestedOrderNumber={suggested} />
+          <OrderKindSwitch
+            key={customer.id}
+            goods={<SimpleOrderForm key={customer.id} customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} pricing={toContextView(pricing)} suggestedOrderNumber={suggested} />}
+            service={<ServiceOrderForm customerId={customer.id} customerName={customer.full_name} idempotencyKey={randomUUID()} canTakePayment={can("payments.record") && can("orders.transition")} />}
+          />
         </Section>
       </AdminShell>
     );

@@ -40,6 +40,16 @@ export interface KeyedResult {
   replayed: boolean;
 }
 
+export interface TestAccount {
+  user_id: string;
+  code: string;
+  email: string;
+  verified: boolean;
+  created_at: string;
+  last_sign_in_at: string | null;
+  orders: { ref: string; description: string; price_minor: number; completed_at: string | null }[];
+}
+
 export function staffApi(staff: VerifiedStaff) {
   const call = <T>(name: Parameters<typeof staffCall>[1], params: readonly unknown[] = []) => staffCall<T>(staff, name, params);
   return {
@@ -252,6 +262,22 @@ export function staffApi(staff: VerifiedStaff) {
       const { value, replayed } = await staffCallMeta<string>(staff, "record_payment", [orderId, purpose, amountMinor, method, reference, notes, idempotencyKey, expectedPaidMinor]);
       return { id: value, replayed };
     },
+    // ---- services and test accounts (PLAT-0031)
+    createServiceOrder: async (customerId: string, description: string, priceMinor: number, idempotencyKey: string, complete: boolean, method: string | null, reference: string | null): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "create_service_order", [customerId, description, priceMinor, idempotencyKey, complete, method, reference]);
+      return { id: value, replayed };
+    },
+    completeServiceOrder: async (orderId: string, method: string | null, owedMinor: number, confirm: boolean, reference: string | null): Promise<KeyedResult> => {
+      const { value, replayed } = await staffCallMeta<string>(staff, "complete_service_order", [orderId, method, owedMinor, confirm, reference]);
+      return { id: value, replayed };
+    },
+    serviceOrdersAmong: (orderIds: readonly string[]) => call<string[]>("service_orders_among", [orderIds]),
+    testAccountPrecheck: (email: string) => call<boolean>("test_account_precheck", [email]),
+    testAccountRegister: (userId: string, email: string, verify: boolean) => call<string>("test_account_register", [userId, email, verify]),
+    testAccountList: () => call<TestAccount[]>("test_account_list", []),
+    testAccountDelete: (userId: string) => call<string>("test_account_delete", [userId]),
+    testServiceOrderCreate: (userId: string, description: string, priceMinor: number, requestKey: string, complete: boolean, method: string | null) =>
+      call<string>("test_service_order_create", [userId, description, priceMinor, requestKey, complete, method]),
     // ---- the simplified workflow (PLAT-0013) ----
     createSimpleOrder: async (customerId: string, orderType: string, description: string, packages: number, totalMinor: number, idempotencyKey: string, expectedDepositMinor: number): Promise<KeyedResult> => {
       const { value, replayed } = await staffCallMeta<string>(staff, "create_simple_order", [customerId, orderType, description, packages, totalMinor, idempotencyKey, expectedDepositMinor]);

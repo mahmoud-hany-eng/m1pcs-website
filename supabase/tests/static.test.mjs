@@ -114,6 +114,8 @@ describe("migrations are well formed", () => {
       // PLAT-0030: a claim keeps the existing record; reversing it takes that link away again (the sign-up link is put back)
       "20261225120000_permanent_customer_numbers.sql: public.customer_accounts",
       "20261225120000_permanent_customer_numbers.sql: public.customer_accounts",
+      // PLAT-0031: the owner removes a disposable test website account (only a login flagged as test, linked to nothing)
+      "20261226120000_services_test_accounts_numbering.sql: auth.users",
     ]);
   });
 
@@ -364,7 +366,7 @@ describe("the staff gateway keeps its privileged path narrow", () => {
       const text = read(p);
       if (!/^\s*["']use client["']/.test(text)) continue;
       seen += 1;
-      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|simplify|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|expense-actions|expenses(?=["'])|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|account-actions(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/staff\/(?!form-state|validation|format|simplify|actions|mfa-actions|idempotency-client|pricing-form|finance|receipts|types|refund-actions|reference-actions|refund-types|expense-actions|expenses(?=["'])|refunds(?=["'])|(?:synthetic-(?:actions|cleanup)|selection)(?=["'])|account-actions(?=["'])|test-actions(?=["'])|historical\/(?:actions|choices|types))/, `${p}: a client component may import only the staff form helpers and server actions`);
       assert.doesNotMatch(text, /from\s+["']pg["']/, p);
     }
     assert.ok(seen >= 8);

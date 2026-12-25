@@ -105,6 +105,8 @@ export interface OrderSummaryView {
   dateLabel: "Placed" | "Completed";
   /** True for a purchase made on WhatsApp before the website existed: it has no tracking steps and no deposit stage to show. */
   isHistorical: boolean;
+  /** A one-time service: it has a payment and a completion, and no shipping, packages, tracking steps or deposit stage. */
+  isService: boolean;
   status: StatusView;
   /** The order value BEFORE any discount or loyalty credit (the gross value). It picks the deposit rate; the deposit itself is worked out on the total after the discount. */
   total: string;
@@ -131,12 +133,24 @@ export function buildOrderSummary(order: OrderRow, statuses: readonly OrderStatu
   const credit = order.loyalty_credit_minor ?? 0;
   const net = order.net_payable_minor ?? order.total_minor - discount - credit;
   const historical = order.origin === "historical_import";
+  const service = order.order_type === "service";
+  const view = buildStatusView(order.status, statuses, pathCodes);
+  const status: StatusView = !service
+    ? view
+    : {
+        ...view,
+        step: null,
+        steps: 0,
+        label: order.completed_at ? "Completed" : view.tone === "cancelled" ? "Cancelled" : "Service booked",
+        description: order.completed_at ? "This service is completed." : view.tone === "cancelled" ? "This service was cancelled." : "This service is booked. It is marked completed once your payment is received.",
+      };
   return {
     ref: order.order_ref,
     placedOn: formatDate(historical ? (order.order_date ?? order.completed_at ?? order.created_at) : order.created_at),
     dateLabel: historical ? "Completed" : "Placed",
     isHistorical: historical,
-    status: buildStatusView(order.status, statuses, pathCodes),
+    isService: service,
+    status,
     total: formatQar(order.total_minor),
     adjusted: discount > 0 || credit > 0,
     netPayable: formatQar(net),
@@ -150,7 +164,7 @@ export function buildOrderSummary(order: OrderRow, statuses: readonly OrderStatu
     depositRequired: formatQar(order.deposit_required_minor),
     paid: formatQar(order.amount_paid_minor),
     balanceDue: formatQar(order.balance_due_minor),
-    depositOutstanding: outstanding > 0 && order.total_minor > 0 && DEPOSIT_PENDING_STATUSES.includes(order.status) ? formatQar(outstanding) : null,
+    depositOutstanding: !service && outstanding > 0 && order.total_minor > 0 && DEPOSIT_PENDING_STATUSES.includes(order.status) ? formatQar(outstanding) : null,
     fullyPaid: order.total_minor > 0 && order.balance_due_minor === 0,
     href: `/account/orders/${encodeURIComponent(order.order_ref)}`,
   };

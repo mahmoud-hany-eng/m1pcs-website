@@ -1,3 +1,4 @@
+import { serviceIds } from "@/lib/staff/service-labels";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -75,6 +76,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       ? await api.refundSummaries(pageResult.value.rows.map((r) => r.id)).catch(() => ({}) as Record<string, RefundSummary>)
       : {};
   const canIssueRefunds = can("refunds.manage");
+  // PLAT-0031: which of these rows are one-time services, to say so (and whether each is completed).
+  const services = await serviceIds(api, pageResult?.ok ? pageResult.value.rows.map((r) => r.id) : []);
   const report = reportResult?.ok ? reportResult.value : null;
   const reportError = reportResult && !reportResult.ok ? reportResult.error : null;
   const page = pageResult?.ok ? pageResult.value : null;
@@ -102,6 +105,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           <span className="flex flex-col items-start gap-1">
             <span className="whitespace-nowrap">{r.order_ref}</span>
             <OrderRefundBadge status={refundSummaries[r.id]?.refund_status} />
+            {services.has(r.id) ? <Badge tone="neutral">Service</Badge> : null}
           </span>
         ),
         primary: true,

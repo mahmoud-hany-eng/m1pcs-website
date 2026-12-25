@@ -30,7 +30,7 @@ export function OrderCard({ order }: { order: OrderSummaryView }) {
         <StatusPill status={order.status} />
       </div>
       {/* A historical WhatsApp order has no tracking stages to show: it is shown as completed, never as a journey that did not happen on this system. */}
-      {order.isHistorical ? null : <ProgressSteps status={order.status} />}
+      {order.isHistorical || order.isService ? null : <ProgressSteps status={order.status} />}
       <dl className="grid grid-cols-3 gap-3 text-sm">
         <div>
           <dt className="text-text-muted">{order.adjusted ? "Total payable" : "Total"}</dt>

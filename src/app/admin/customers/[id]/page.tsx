@@ -1,3 +1,4 @@
+import { serviceIds, serviceStatusLabel } from "@/lib/staff/service-labels";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminMissing } from "@/components/admin/Missing";
 import { Badge, DataTable, Empty, KeyValues, LinkButton, Money, Section, StatusBadge } from "@/components/admin/ui";
@@ -42,6 +43,9 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
   // The full history (final net payable, payments, items with the discount and credit spread over them, tracking) needs the right to read orders.
   // A person without it keeps the summary table the page always had. Neither ever carries a cost, a margin or a supplier.
   const history = can("orders.read") ? await settle(() => api.customerOrders(id, 25, 0)) : null;
+  // A one-time service says "Completed" and "Service", never a delivery or a fulfilment type (PLAT-0031).
+  const services = await serviceIds(api, [...orders.map((o) => o.id), ...(history?.ok ? history.value.orders.map((o) => o.id) : [])]);
+  const relabel = <T extends { id: string; status: string; status_label: string }>(rows: readonly T[]): T[] => rows.map((o) => (services.has(o.id) ? { ...o, status_label: serviceStatusLabel(o.status) } : o));
   // Refunds and net spending (owner only: refunds.read). A failure never hides the profile.
   const refunds = can("refunds.read") ? await settle(() => api.customerRefunds(id)) : null;
   // SYNTHETIC DEV ONLY: the owner's way into the deletion preview (never shown on Production, and never to anyone without synthetic.cleanup).
@@ -146,13 +150,13 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
       <Section title="Order history" aside={history?.ok ? <span className="text-xs text-text-muted">{history.value.total} {history.value.total === 1 ? "order" : "orders"}</span> : null}>
         {history ? (
           history.ok ? (
-            <CustomerOrderHistory orders={history.value.orders} total={history.value.total} canSeePayments={can("payments.read")} />
+            <CustomerOrderHistory orders={relabel(history.value.orders)} serviceIds={services} total={history.value.total} canSeePayments={can("payments.read")} />
           ) : (
             <Notice tone="error">{history.error} The order history could not be loaded.</Notice>
           )
         ) : (
           <DataTable
-            rows={orders}
+            rows={relabel(orders)}
             rowKey={(o) => o.id}
             rowHref={(o) => `/admin/orders/${o.id}`}
             empty="This customer has no orders yet."

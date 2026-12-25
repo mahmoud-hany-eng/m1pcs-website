@@ -15,6 +15,7 @@ import { CompletionBanner } from "@/components/admin/finance";
 import { CostsPanel, OrderSummaryCards, PaymentsPanel } from "@/components/admin/order-sections";
 import { AddPackageButton, DeletePackageButton, MoneySections, PackageUpdateCompactForm, TestOrderToggle } from "@/components/admin/simple-forms";
 import { orderTypeLabel } from "@/lib/staff/simplify";
+import { CompleteServiceForm } from "@/components/admin/service-forms";
 import { HistoricalOrderNote, HistoricalOrderPanel } from "@/components/admin/historical-review";
 import { OrderRefundBadge, OrderRefundsSection } from "@/components/admin/refund-panels";
 import { AssignReferenceForm } from "@/components/admin/reference-form";
@@ -76,6 +77,10 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const payLater = payLaterResult?.ok ? payLaterResult.value : [];
   const cashback = cashbackResult?.ok ? cashbackResult.value : null;
   const paidNow = paidNowResult?.ok ? paidNowResult.value : null;
+  // PLAT-0031: a one-time service has no packages, tracking, delivery, deposit step or fulfilment branch.
+  const isService = packagesResult?.ok ? packagesResult.value.order_type === "service" : false;
+  const owedMinor = Math.max(0, order.total_minor - (order.discount_minor ?? 0) - (order.loyalty_credit_minor ?? 0) - order.amount_paid_minor);
+  const statusLabel = isService ? (order.status === "delivered" ? "Completed" : order.status === "cancelled" ? "Cancelled" : "Open service") : order.status_label;
   const historicalInfo = historical && can("import.manage") ? await settle(() => api.histOrderInfo(id)) : null;
   const historicalPayments = historical && can("import.manage") ? await settle(() => api.histPayments(id)) : null;
   const fixed = order.deposit_fixed_at !== null;
@@ -176,7 +181,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         <div className="flex flex-wrap items-center gap-2">
           {historical ? <Badge tone="neutral">Historical WhatsApp order</Badge> : null}
           {testMark?.marked ? <Badge tone="paused">Test order</Badge> : null}
-          <StatusBadge code={order.status} label={order.status_label} />
+          <StatusBadge code={order.status} label={statusLabel} />
           {refunds?.ok ? <OrderRefundBadge status={refunds.value.eligibility.refund_status} /> : null}
           {refunds?.ok && can("refunds.manage") && refunds.value.eligibility.eligible ? (
             <Link href={`/admin/orders/${order.id}/refund`} className="btn-sheen btn-red inline-flex min-h-[2.75rem] items-center justify-center rounded-full px-5 text-sm font-semibold" data-testid="issue-refund-button">
@@ -210,7 +215,17 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       )}
       {costs && !costs.ok ? <Notice tone="error">{costs.error} The order costs could not be loaded. Nothing was changed.</Notice> : null}
 
-      {historical ? null : (
+      {isService ? (
+        <Section title="Service">
+          {order.status === "pending_confirmation" ? (
+            can("orders.transition") ? <CompleteServiceForm orderId={order.id} owedMinor={owedMinor} canTakePayment={can("payments.record")} /> : <p className="text-sm text-text-muted">Your role cannot complete orders.</p>
+          ) : (
+            <p className="text-sm text-text-secondary" data-testid="service-state">{order.status === "delivered" ? "This service is completed." : "This service was cancelled."} {owedMinor > 0 && order.status === "delivered" ? "An amount is still owed." : ""}</p>
+          )}
+        </Section>
+      ) : null}
+
+      {historical || isService ? null : (
         <Section title={onCurrentWorkflow ? "Order progress" : "Package tracking"} aside={onCurrentWorkflow || packages.length > 0 ? undefined : <Badge tone="paused">Earlier workflow</Badge>}>
           <PackageSelectionProvider initialId={packages[0]?.id ?? null}>
           {timeline && (onCurrentWorkflow || packages.length === 0) ? (
@@ -297,12 +312,12 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           ) : null}
           {historicalInfo && !historicalInfo.ok ? <Notice tone="error">{historicalInfo.error} The import details could not be loaded.</Notice> : null}
           {refunds?.ok ? <OrderRefundsSection data={refunds.value} orderId={order.id} canManage={can("refunds.manage")} /> : refunds ? <Notice tone="error">{refunds.error} The refunds could not be loaded.</Notice> : null}
-          {onCurrentWorkflow && !historical ? (
+          {onCurrentWorkflow && !historical && !isService ? (
             <Section title="Fulfilment type">
               {can("orders.transition") ? <FulfillmentTypeForm orderId={order.id} current={type} locked={order.fulfillment_locked === true || order.status === "cancelled"} /> : <p className="text-sm text-text-secondary">{fulfillmentLabel(type)}</p>}
             </Section>
           ) : null}
-          {order.adoption_options && order.adoption_options.length > 0 && can("orders.adopt") && !historical ? (
+          {order.adoption_options && order.adoption_options.length > 0 && can("orders.adopt") && !historical && !isService ? (
             <Section title="Move to the current workflow">
               <AdoptWorkflowForm orderId={order.id} options={order.adoption_options} />
             </Section>
@@ -347,7 +362,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               </p>
             </Section>
           ) : null}
-          {historical ? null : (
+          {historical || isService ? null : (
             <Section title="Deposit">
               <p className="text-sm text-text-secondary">
                 {fixed ? <>Recommended deposit <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>{order.deposit_rate_bps !== null ? ` (${percentLabel(order.deposit_rate_bps)} of the total after discount, rate set by the original total)` : ""}.</> : <>Recommended deposit (provisional): <span className="font-semibold text-white"><Money minor={order.deposit_required_minor} /></span>, fixed when the order is confirmed.</>}{" "}
@@ -361,9 +376,11 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               ) : null}
             </Section>
           )}
-          <Section title="Delivery">
-            <p className="text-sm text-text-secondary">{order.delivery_method ? order.delivery_method : "Not decided"}{order.delivery_address ? ` · ${order.delivery_address}` : ""}</p>
-          </Section>
+          {isService ? null : (
+            <Section title="Delivery">
+              <p className="text-sm text-text-secondary">{order.delivery_method ? order.delivery_method : "Not decided"}{order.delivery_address ? ` · ${order.delivery_address}` : ""}</p>
+            </Section>
+          )}
           {historical ? null : (
             <Section title="Status history">
               <DataTable

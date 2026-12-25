@@ -57,7 +57,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
   const description = detail.items[0]?.description ?? "";
 
   return (
-    <AccountShell active="orders" email={user.email} title={`Order ${summary.ref}`} description={`${summary.dateLabel} ${summary.placedOn}${summary.isHistorical ? " · Historical WhatsApp order" : ""}`}>
+    <AccountShell active="orders" email={user.email} title={`Order ${summary.ref}`} description={`${summary.dateLabel} ${summary.placedOn}${summary.isHistorical ? " · Historical WhatsApp order" : ""}${summary.isService ? " · Service" : ""}`}>
       <Link href="/account/orders" className="text-sm font-semibold text-accent underline-offset-2 hover:underline">
         ← All orders
       </Link>
@@ -108,8 +108,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ re
         )}
       </Panel>
 
-      {/* D. Order tracking, exactly as it was: the status journey, the nested Live Tracking and the package tabs */}
-      {summary.isHistorical ? (
+      {/* D. Order tracking, exactly as it was: the status journey, the nested Live Tracking and the package tabs. A service has nothing to ship, so it says only whether it is done. */}
+      {summary.isService ? (
+        <Panel title="Service status" aside={<StatusPill status={summary.status} />}>
+          <p className="text-sm text-text-secondary" data-testid="service-note">{summary.status.description}</p>
+        </Panel>
+      ) : summary.isHistorical ? (
         <Panel title="Order tracking" aside={<StatusPill status={summary.status} />}>
           <p className="text-sm text-text-secondary" data-testid="historical-note">
             You bought this from M1 on WhatsApp, before our website existed. It was completed on {summary.placedOn}. Tracking updates were not recorded for it, and nothing is outstanding.

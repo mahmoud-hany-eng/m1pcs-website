@@ -332,7 +332,8 @@ describe("what the public header is told about who is signed in (/auth/header-id
 describe("the account overview: a staff member with no customer profile is not a new customer", () => {
   const USER = { id: "22222222-2222-4222-8222-222222222222", email: "staff.person@example.test" };
   const CUSTOMER_ROW = { id: "33333333-3333-4333-8333-333333333333", full_name: "Alice Test", customer_code: "C-0001" };
-  const context = (customers) => ({ user: USER, supabase: {}, customer: customers[0] ?? null, customers });
+  // not a test account (PLAT-0031)
+  const context = (customers) => ({ user: USER, supabase: { rpc: async () => ({ data: null, error: null }) }, customer: customers[0] ?? null, customers });
   const open = (staff, customers = []) => {
     const nav = install({ pathname: "/account", customerContext: context(customers), staff });
     return { nav, run: () => visit(() => accountPage({ searchParams: Promise.resolve({}) })) };

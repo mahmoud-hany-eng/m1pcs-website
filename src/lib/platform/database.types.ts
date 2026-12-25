@@ -121,7 +121,7 @@ export interface OrderRow {
   id: Uuid;
   order_ref: string;
   /** Whole PC / component / bundle (PLAT-0013); null on an order created before the simplified form. */
-  order_type: "whole_pc" | "component" | "bundle" | null;
+  order_type: "whole_pc" | "component" | "bundle" | "service" | null;
   /** The order reference before its official number was assigned (still found by search), or null. */
   legacy_ref: string | null;
   customer_id: Uuid;
@@ -326,6 +326,11 @@ export interface LoyaltyBalanceRow {
  * Functions a signed-in customer may call (schema `public`). Every other write is made by staff through the
  * `admin` functions, which are not exposed through the API in this phase.
  */
+export interface TestAccountView {
+  code: string;
+  orders: { ref: string; description: string; price_minor: number; created_at: Timestamp; completed_at: Timestamp | null }[];
+}
+
 export interface CustomerFunctions {
   /** Creates the caller's own customer record and links it. Returns the new customer id. */
   create_my_customer_profile: {
@@ -338,6 +343,8 @@ export interface CustomerFunctions {
    * not described.
    */
   claim_customer_profile: { args: { p_code: string }; returns: Uuid | null };
+  /** The caller's own test account (PLAT-0031) with its test service orders, or null for every real account. */
+  my_test_account: { args: Record<string, never>; returns: TestAccountView | null };
   /** Shared attachments (receipts, invoices, warranty documents) of the caller's own orders: metadata only, checked on every call. */
   my_attachments: { args: { p_order_id?: Uuid | null }; returns: { id: Uuid; order_id: Uuid; file_name: string; category: string; size_bytes: number; uploaded_at: Timestamp }[] };
   /** One shared attachment of the caller's own order, or null. */

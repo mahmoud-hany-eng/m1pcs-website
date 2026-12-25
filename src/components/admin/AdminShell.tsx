@@ -4,7 +4,7 @@ import { signOutAction } from "@/lib/accounts/server/actions";
 
 import { isSyntheticCleanupAvailable } from "@/lib/staff/synthetic-cleanup";
 
-export type AdminSection = "overview" | "customers" | "orders" | "payments" | "expenses" | "loyalty" | "import" | "test-data" | "policies" | "audit";
+export type AdminSection = "overview" | "customers" | "orders" | "payments" | "expenses" | "loyalty" | "import" | "test-data" | "test-customers" | "policies" | "audit";
 
 interface NavItem {
   key: AdminSection;
@@ -28,6 +28,8 @@ const NAV: NavItem[] = [
   { key: "import", href: "/admin/import", label: "Import orders", permission: "import.manage", icon: "M12 16V4M7 9l5-5 5 5M4 20h16" },
   // SYNTHETIC DEV ONLY and owner only: shown only when the website's own gate is open (never on Production) AND the person holds synthetic.cleanup. Permanent deletion of test records.
   { key: "test-data", href: "/admin/test-data", label: "Test data", permission: "synthetic.cleanup", icon: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6", when: () => isSyntheticCleanupAvailable(process.env) },
+  // Owner only (testing.manage): disposable website accounts, kept apart from every real record.
+  { key: "test-customers", href: "/admin/test-customers", label: "Test Customers", permission: "testing.manage", icon: "M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8" },
   { key: "policies", href: "/admin/policies", label: "Policies", permission: "policies.read", icon: "M12 3 4 6v6c0 4.5 3.4 7.7 8 9 4.6-1.3 8-4.5 8-9V6l-8-3Zm-3 9 2 2 4-4" },
   { key: "audit", href: "/admin/audit", label: "Audit log", permission: "audit.read", icon: "M7 3h8l4 4v14H7V3Zm8 0v4h4M10 12h6M10 16h6" },
 ];
